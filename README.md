@@ -3,50 +3,64 @@
 </p>
 
 <h1 align="center">SuzumeMCP</h1>
-<p align="center"><b>💎 core — コアエンジン・共通プロトコル実装（予定: Go）</b></p>
+<p align="center"><b>💎 core — Core engine and shared protocol implementation (Go planned)</b></p>
 
 <p align="center">
-  <a href="https://suzumemcp.dttjp.com">🌐 公式サイト</a> ・
+  <a href="https://suzumemcp.dttjp.com">🌐 Official site</a> ・
   <a href="https://github.com/SuzumeMCP">♡ GitHub Organization</a> ・
   <a href="https://github.com/SuzumeMCP/suzumemcp/releases">🎁 Releases</a> ・
   <a href="https://github.com/SuzumeMCP/plugins">🧸 Plugins</a>
 </p>
 
-> 💎 **SuzumeMCP のコアエンジン・共通プロトコル実装** リポジトリです。
+<p align="center">
+  <b>English</b> ・ <a href="README.ja.md">日本語</a>
+</p>
+
+> 💎 This is the repository for **SuzumeMCP's core engine and shared protocol implementation**.
 >
-> ✨ *MCP を、どの端末からでも。*
+> ✨ *MCP, from any device.*
 
-## ✨ core について
+> 🚧 **SuzumeMCP is self-hosted only.** There is NO official cloud, hosted, or SaaS edition. See the "Self-hosted only" section below and [NOTICE](NOTICE) for the trademark terms.
 
-- 🐤 予定言語: **Go**
-- 🧩 位置づけ: MCP（Model Context Protocol）の中核ロジックと、各クライアント・プラグインが共有するプロトコル実装
-- 🚧 現状: 初期構築済み（実装はこれから）
+## ✨ About core
 
-## 🏷️ リポジトリ名について
+- 🐤 Planned language: **Go**
+- 🧩 Role: Core MCP (Model Context Protocol) logic and the protocol implementation shared by clients and plugins
+- 🚧 Status: repository initialized (implementation is up next)
 
-リポジトリ名は言語非依存の `core` としています（言語名を含めない）。言語移行時は隣に `core-<新言語>` を立て、切替日に旧リポジトリを `core-<旧言語>` へリネーム＆Archive する運用です。
+## 🏷️ About the repository name
 
-## 🎁 リリース
+The repository is named `core` without a language name. When migrating languages, a `core-<new-language>` repository is created alongside, and on the switchover day the old repository is renamed to `core-<old-language>` and archived.
 
-- 🧪 **Alpha / Nightly（実験ビルド）**: このリポジトリの Releases（例: `v1.1.0-alpha.1`）。手動ダウンロードのみで、自動更新やパッケージリポジトリ（APT / DNF / AUR）には流しません
-- 🚀 **PreRelease / Stable（統合リリース）**: [`SuzumeMCP/suzumemcp`](https://github.com/SuzumeMCP/suzumemcp/releases) から公開します
+## 🎁 Releases
 
-## 🔗 関連リンク
+- 🧪 **Alpha / Nightly (experimental builds)**: Releases of this repository (e.g. `v1.1.0-alpha.1`). Manual download only; they are never sent to auto-update or the package repositories (APT / DNF / AUR)
+- 🚀 **PreRelease / Stable (integrated releases)**: published from [`SuzumeMCP/suzumemcp`](https://github.com/SuzumeMCP/suzumemcp/releases)
 
-- 🏠 総括・仕様: <https://github.com/SuzumeMCP/suzumemcp>
-- 📚 アーキテクチャ確定仕様: <https://github.com/SuzumeMCP/suzumemcp/blob/main/docs/architecture.md>
-- 🗂️ API の Single Source of Truth: <https://github.com/SuzumeMCP/suzumemcp/tree/main/api>
-- 🫧 WebUI クライアント: <https://github.com/SuzumeMCP/web>
-- 🧸 プラグインレジストリ: <https://github.com/SuzumeMCP/plugins>
-- 🌐 公式サイト: <https://suzumemcp.dttjp.com>
+## 🔗 Related links
 
-## 🤝 コントリビューション
+- 🏠 Overview & specs: <https://github.com/SuzumeMCP/suzumemcp>
+- 📚 Confirmed architecture spec: <https://github.com/SuzumeMCP/suzumemcp/blob/main/docs/architecture.md>
+- 🗂️ API Single Source of Truth: <https://github.com/SuzumeMCP/suzumemcp/tree/main/api>
+- 🫧 WebUI client: <https://github.com/SuzumeMCP/web>
+- 🧸 Plugin registry: <https://github.com/SuzumeMCP/plugins>
+- 🌐 Official site: <https://suzumemcp.dttjp.com>
 
-- [コントリビューションガイド](https://github.com/SuzumeMCP/.github/blob/main/CONTRIBUTING.md)
-- [サポート](https://github.com/SuzumeMCP/.github/blob/main/SUPPORT.md)
-- [セキュリティポリシー](https://github.com/SuzumeMCP/.github/blob/main/SECURITY.md)（脆弱性は Issue ではなく非公開で報告）
-- [行動規範](https://github.com/SuzumeMCP/.github/blob/main/CODE_OF_CONDUCT.md)
+## 🐤 Self-hosted only
 
-## 📜 ライセンス
+SuzumeMCP is **self-hosted software**. There is **no official cloud, hosted, or managed SaaS edition** of SuzumeMCP, and the SuzumeMCP Organization does not operate or endorse any third-party hosted service that uses the SuzumeMCP name.
 
-MIT — Copyright (c) 2026 SuzumeMCP Contributors
+- ✅ Running SuzumeMCP on your own servers, modifying it, embedding it in your own products, or offering it to your own customers or employees is welcome under the Apache License 2.0 — including use by reputable companies.
+- ⚠️ If you run a service based on SuzumeMCP, do not present it as an official SuzumeMCP service or imply endorsement, partnership, or affiliation.
+- 🚫 Under **Apache License 2.0 Section 6**, the "SuzumeMCP" name, wordmark, and logos may not be used in the name, domain, or branding of a hosted service, or in claims of official endorsement / affiliation, without prior written permission. See [NOTICE](NOTICE).
+
+## 🤝 Contributing
+
+- [Contributing guide](https://github.com/SuzumeMCP/.github/blob/main/CONTRIBUTING.md)
+- [Support](https://github.com/SuzumeMCP/.github/blob/main/SUPPORT.md)
+- [Security policy](https://github.com/SuzumeMCP/.github/blob/main/SECURITY.md) (report vulnerabilities privately, not in Issues)
+- [Code of Conduct](https://github.com/SuzumeMCP/.github/blob/main/CODE_OF_CONDUCT.md)
+
+## 📜 License
+
+**Apache License 2.0** — Copyright 2026 SuzumeMCP Contributors. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
