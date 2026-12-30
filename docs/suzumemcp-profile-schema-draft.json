@@ -1,0 +1,650 @@
+{
+  "well_known": {
+    "schema": "suzumemcp.well-known/0.1",
+    "index_only": true,
+    "canonical": "profiles/{id}/profile.json",
+    "server": {
+      "name": "SuzumeMCP",
+      "version": "0.1.0",
+      "experimental": {
+        "enabled": false,
+        "master_config_key": "experimental.enabled",
+        "when_master_off": {
+          "individual_toggles_effective": false,
+          "well_known_listing": "enabled_false"
+        }
+      },
+      "lifecycle": {
+        "deprecation_header": "Deprecation",
+        "deprecation_rfc": "RFC 9745",
+        "sunset_header": "Sunset",
+        "sunset_rfc": "RFC 8594",
+        "sunset_http_status": 410,
+        "sunset_error_code": "SV_REQ108",
+        "deprecation_notice_from": "deprecated_at (status == \"deprecated\")",
+        "deprecation_header_format": "@<unix-seconds> (RFC 9745 Structured Field Date)",
+        "sunset_header_format": "HTTP-date (IMF-fixdate)",
+        "headers_on_all_responses_while_deprecated": [
+          "Deprecation",
+          "Sunset"
+        ],
+        "sunset_at_reached": "all requests -> HTTP 410 + SV_REQ108 with the same Deprecation/Sunset headers",
+        "note": "Deprecation(RFC 9745) と Sunset(RFC 8594) は sunset_at 到達後ではなく、status が deprecated（deprecated_at 到達）になった時点から全レスポンスに予告付与する。sunset_at 未設定なら Sunset は省略。"
+      },
+      "token_format": {
+        "type": "opaque",
+        "note": "単一Serverコア構成のため全Access/Refresh TokenをOpaqueトークンに統一。JWTは使わず、公開鍵配布エンドポイント(JWKS)も提供しない。"
+      },
+      "errors": {
+        "common": {
+          "prefix": "SV_",
+          "code_format": "^SV_[A-Z]{3}[0-9]{3}$",
+          "count": 57,
+          "url": "/errors/sv.json"
+        },
+        "node_protocol": {
+          "prefix": "NP_",
+          "code_format": "^NP_[A-Z]{3}[0-9]{3}$",
+          "source_code_format": "^[A-Z]{3}[0-9]{3}$",
+          "count": 55,
+          "url": "/errors/np.json",
+          "source": "https://github.com/SuzumeMCP/suzume-node-protocol/releases"
+        }
+      }
+    },
+    "profiles": [
+      {
+        "id": "mcp",
+        "endpoint": "/mcp",
+        "manifest_url": "/profiles/mcp/profile.json",
+        "errors_url": "/profiles/mcp/errors.json",
+        "enabled": true
+      },
+      {
+        "id": "admin",
+        "endpoint": "/admin/v0",
+        "manifest_url": "/profiles/admin/profile.json",
+        "errors_url": "/profiles/admin/errors.json",
+        "enabled": true
+      },
+      {
+        "id": "api",
+        "endpoint": "/api/v0",
+        "manifest_url": "/profiles/api/profile.json",
+        "errors_url": "/profiles/api/errors.json",
+        "enabled": true
+      },
+      {
+        "id": "board",
+        "endpoint": "/board/v0",
+        "manifest_url": "/profiles/board/profile.json",
+        "errors_url": "/profiles/board/errors.json",
+        "enabled": true
+      }
+    ]
+  },
+  "profile_manifests": {
+    "mcp": {
+      "id": "mcp",
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "deprecated_at": null,
+      "sunset_at": null,
+      "replaced_by": null,
+      "endpoint": "/mcp",
+      "manifest_url": "/profiles/mcp/profile.json",
+      "errors": {
+        "prefix": "MC_",
+        "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+        "count": 8,
+        "url": "/profiles/mcp/errors.json"
+      },
+      "supported_snp": {
+        "range": ">=0.2.0 <1.0.0",
+        "current_contract": "0.2.0",
+        "live_fps_max": 10,
+        "live_fps_roadmap": "次期SNP minor更新（v0.3.0予定）で上限20 fpsへ引き上げ予定。先行テストベッドsMCPHubの60 fpsは暫定逸脱であり、本実装では10 fpsに制限する。",
+        "optional_dev_ops": []
+      },
+      "protocol_versions": {
+        "modern": "2026-07-28",
+        "legacy_supported": [
+          "2025-11-25",
+          "2025-06-18",
+          "2025-03-26"
+        ],
+        "legacy_session_delete_endpoint": "DELETE /mcp (2025-11-25以前のステートフル互換向け)",
+        "jsonrpc_error_codes": {
+          "-32020": "MC_PRO103 (HeaderMismatch, HTTP 400)",
+          "-32021": "MC_PRO104 (MissingRequiredClientCapability, HTTP 400, data.requiredCapabilities)",
+          "-32022": "MC_PRO101 (UnsupportedProtocolVersion, HTTP 400, data.supported/requested)",
+          "-32602": "MC_TOL101 (unknown tool/resource/prompt) and MC_TOL102 (invalid arguments)",
+          "-32601": "method not found only; no Suzume code is assigned to unknown tools/targets (use -32602)",
+          "-32002": "legacy 2025-11-25 and earlier only; not emitted (use -32602)",
+          "-32042": "legacy 2025-11-25 only; not emitted (input_required resultType is used)"
+        }
+      },
+      "base_specs": [
+        {
+          "name": "MCP",
+          "version": "2026-07-28",
+          "title": "Model Context Protocol (Modern / Stateless)"
+        },
+        {
+          "name": "MCP",
+          "version": "2025-11-25",
+          "title": "Model Context Protocol (Legacy compatibility)"
+        },
+        {
+          "name": "MCP",
+          "version": "2025-06-18",
+          "title": "Model Context Protocol (Legacy compatibility)"
+        },
+        {
+          "name": "MCP",
+          "version": "2025-03-26",
+          "title": "Model Context Protocol (Legacy compatibility)"
+        },
+        {
+          "name": "RFC 6749",
+          "title": "The OAuth 2.0 Authorization Framework"
+        },
+        {
+          "name": "RFC 7636",
+          "title": "Proof Key for Code Exchange by OAuth Public Clients"
+        },
+        {
+          "name": "RFC 8707",
+          "title": "Resource Indicators for OAuth 2.0"
+        },
+        {
+          "name": "RFC 9207",
+          "title": "OAuth 2.0 Authorization Server Issuer Identification"
+        },
+        {
+          "name": "RFC 6750",
+          "title": "The OAuth 2.0 Authorization Framework: Bearer Token Usage"
+        },
+        {
+          "name": "RFC 9728",
+          "title": "OAuth 2.0 Protected Resource Metadata"
+        },
+        {
+          "name": "RFC 8414",
+          "title": "OAuth 2.0 Authorization Server Metadata"
+        },
+        {
+          "name": "RFC 7591",
+          "title": "OAuth 2.0 Dynamic Client Registration Protocol"
+        },
+        {
+          "name": "RFC 7009",
+          "title": "OAuth 2.0 Token Revocation"
+        },
+        {
+          "name": "RFC 9449",
+          "title": "OAuth 2.0 Demonstrating Proof of Possession (DPoP)"
+        }
+      ],
+      "auth_modes": [
+        "oauth_pkce_s256",
+        "bearer_token",
+        "device_key_dpop"
+      ],
+      "divergences": [
+        {
+          "id": "oauth_builtin_8digit_approval",
+          "kind": "extension",
+          "summary": "認可同意は Server 内蔵の 8 桁コード 2 ステップ承認（POST /admin/v0/oauth/code/lookup → POST /admin/v0/oauth/code/decide、一覧 API なし）のみ。lookup は認証済み Admin セッション必須で redirect_host / resource(aud) / registration_method(preregistered|dcr|cimd) / phishing_warning を返す。コードは数字 0-9 の 8 桁・TTL 600 秒・単回・照会失敗 5 回/15 分で AD_AUT106（(admin_principal_id, IP) 単位）。待機画面は HttpOnly; Secure; SameSite=Lax Cookie suzume_oauth_wait と GET /authorize/status で紐付け。DCR/CIMD には aud=admin を絶対に発行しない。承認は認証済み Admin セッション（reauth 単発消費 oauth.decide）またはサーバー端末のローカル suzumectl CLI（Unix socket 0600 / SO_PEERCRED）。",
+          "reason": "外部 WebUI を持たず URL 流出・フィッシングによるトークン窃取と管理者昇格を防ぐため（コードは照合専用の短命コード、決裁は別途認証必須、常時利用可能）。"
+        },
+        {
+          "id": "static_bearer_aud_mcp",
+          "kind": "extension",
+          "summary": "OAuth に加えて静的 Bearer トークン（Opaque・aud=mcp・ハッシュ保存・scope/期限/即時失効付き）を /mcp で受け付ける。",
+          "reason": "OAuth 非対応の MCP クライアント向けの明示的な代替手段。トークンは監査可能な発行口（Admin API）から発行し、他 Audience への流用は禁止する。"
+        },
+        {
+          "id": "opaque_tokens_only",
+          "kind": "extension",
+          "summary": "Access Token / Refresh Token はすべて Opaque トークン（CSPRNG 256 bit・DBハッシュ保存）で統一し、JWT および公開鍵配布エンドポイント（JWKS）は使用しない。",
+          "reason": "単一 Server コア構成で毎リクエスト stops/grants/guardrails を評価するため、即時失効（revoke-all・RT再利用即失効）と実装の単純さを優先。"
+        }
+      ],
+      "features": [
+        {
+          "id": "dcr",
+          "config_key": "oauth.dcr_mode",
+          "default": "disabled",
+          "values": [
+            "disabled",
+            "approval_required",
+            "open",
+            "initial_access_token"
+          ],
+          "experimental": false,
+          "approval_required_flow": {
+            "pending_list": "GET /admin/v0/oauth/dcr/pending",
+            "approve": "POST /admin/v0/oauth/dcr/{client_id}/approve",
+            "deny": "POST /admin/v0/oauth/dcr/{client_id}/deny",
+            "reauth_action_scope": "oauth.decide",
+            "requires_authenticated_admin_session": true,
+            "pending_ttl_sec": 86400,
+            "unapproved_authorize_error": "SV_OAU105",
+            "admin_audience_forbidden": true
+          }
+        },
+        {
+          "id": "cimd",
+          "config_key": "oauth.cimd_enabled",
+          "default": true,
+          "experimental": false
+        },
+        {
+          "id": "static_bearer",
+          "config_key": "mcp.static_bearer_enabled",
+          "default": true,
+          "experimental": false
+        },
+        {
+          "id": "ai_tools",
+          "config_key": "mcp.ai_tools_enabled",
+          "default": false,
+          "experimental": false,
+          "description": "ai_* ツール群（ai_models_list / ai_task / ai_tasks_list / ai_result）。標準ではなくオプション機能。guides_* は常時標準。"
+        }
+      ],
+      "error_model": {
+        "rule": "プロトコル層=JSON-RPC error(error.code は標準コードのみ、error.data.suzume_code に MC_*) / ツール実行失敗=result.isError:true(HTTP 200、content[].text に共通エラー JSON) / HTTPトランスポート層=HTTPステータス+WWW-Authenticate+JSON",
+        "suzume_code_location": "error.data.suzume_code (never in error.code numeric)",
+        "protocol_layer_jsonrpc_codes": {
+          "parse_error": "-32700",
+          "invalid_request": "-32600",
+          "method_not_found": "-32601",
+          "invalid_params": "-32602 (MC_TOL101, MC_TOL102)",
+          "internal_error": "-32603",
+          "header_mismatch": "-32020 (MC_PRO103)",
+          "missing_required_client_capability": "-32021 (MC_PRO104)",
+          "unsupported_protocol_version": "-32022 (MC_PRO101)"
+        },
+        "tool_execution_errors": {
+          "carrier": "result.isError == true (HTTP 200)",
+          "codes": "MC_TOL103, MC_TOL104, all NP_* (55), all SV_* raised during tool execution",
+          "np_scope_normalization": "SNP scope http/both/result only describes /node/v0; at /mcp every NP_* is normalized to result.isError:true"
+        },
+        "legacy_only": {
+          "MC_PRO102": "MCP_SESSION_NOT_FOUND (legacy stateful modes only; never emitted on 2026-07-28)"
+        }
+      },
+      "oauth_authorization_approval": {
+        "flow": "GET /authorize (8-digit code + wait session cookie) -> POST /admin/v0/oauth/code/lookup -> POST /admin/v0/oauth/code/decide",
+        "code": {
+          "length": 8,
+          "charset": "digits 0-9 (leading zero allowed)",
+          "keyspace": 100000000,
+          "generation": "CSPRNG uniform",
+          "storage": "HMAC-SHA-256 with server secret (plaintext shown once on waiting screen)",
+          "single_use": true,
+          "ttl_sec": 600
+        },
+        "lookup": {
+          "endpoint": "POST /admin/v0/oauth/code/lookup",
+          "requires_authenticated_admin_session": true,
+          "auth": "Admin session cookie + CSRF/Origin, or admin device-key DPoP/RFC 9421; AI tokens forbidden (403 AD_AUT101)",
+          "required_response_fields": [
+            "request_id",
+            "client_id",
+            "client_name",
+            "redirect_uri",
+            "redirect_host",
+            "resource",
+            "registration_method",
+            "scope",
+            "created_at",
+            "expires_at",
+            "remaining_sec",
+            "phishing_warning"
+          ],
+          "registration_method_values": [
+            "pre_registered",
+            "dcr",
+            "cimd"
+          ],
+          "phishing_warning": {
+            "levels": [
+              "none",
+              "caution",
+              "danger"
+            ],
+            "reasons": [
+              "dcr_or_cimd_registration",
+              "high_privilege_resource_or_scope",
+              "non_loopback_redirect_host",
+              "similar_to_trusted_client_name"
+            ],
+            "danger_requires": "decide に acknowledge_redirect_host=true が無ければ 400 SV_REQ102"
+          }
+        },
+        "decide": {
+          "endpoint": "POST /admin/v0/oauth/code/decide",
+          "requires_authenticated_admin_session": true,
+          "reauth": {
+            "action_scope": "oauth.decide",
+            "single_use": true,
+            "target_id": "request_id"
+          },
+          "decisions": [
+            "approve",
+            "deny"
+          ]
+        },
+        "attempt_limit": {
+          "lookup_failures": 5,
+          "window_sec": 900,
+          "lock_unit": "(admin_principal_id, IP)",
+          "lockout_error": "429 AD_AUT106 with Retry-After",
+          "backoff": "60s doubling, max 15min, auto-release on time",
+          "per_code_max_failures": 10,
+          "on_per_code_exceeded": "code invalidated -> 410 SV_OAU117"
+        },
+        "wait_session_cookie": {
+          "name": "suzume_oauth_wait",
+          "flags": "HttpOnly; Secure; SameSite=Lax",
+          "path": "/authorize",
+          "ttl_sec": 600,
+          "binding": "1:1 with authorization request; DB stores hash",
+          "poll_endpoint": "GET /authorize/status?request_id=...",
+          "poll_mismatch_error": "404 SV_OAU107",
+          "consumed_on": "first terminal result delivery"
+        },
+        "dcr_or_cimd_admin_audience_forbidden": true,
+        "admin_audience_allowed_for": [
+          "pre_registered"
+        ],
+        "admin_audience_violation_error": "400 SV_OAU112",
+        "local_cli": {
+          "socket": "/run/suzumemcp/admin.sock",
+          "socket_mode": "0600",
+          "socket_owner": "suzumemcp",
+          "peer_check": "SO_PEERCRED uid must equal service OS user (or root)",
+          "allowed_executors": "suzumemcp OS user via SSH or sudo -u suzumemcp; root"
+        },
+        "dcr_approval_required": {
+          "registration_response": "201 with registration_status=pending_approval",
+          "before_approval_authorize_error": "403 SV_OAU105",
+          "before_approval_token_error": "401 SV_OAU109",
+          "pending_ttl_sec": 86400,
+          "admin_endpoints": [
+            "GET /admin/v0/oauth/dcr/pending",
+            "GET /admin/v0/oauth/dcr/{client_id}",
+            "POST /admin/v0/oauth/dcr/{client_id}/approve",
+            "POST /admin/v0/oauth/dcr/{client_id}/deny"
+          ],
+          "reauth": {
+            "action_scope": "oauth.decide",
+            "single_use": true,
+            "target_id": "client_id"
+          },
+          "requires_authenticated_admin_session": true
+        }
+      }
+    },
+    "admin": {
+      "id": "admin",
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "deprecated_at": null,
+      "sunset_at": null,
+      "replaced_by": null,
+      "endpoint": "/admin/v0",
+      "manifest_url": "/profiles/admin/profile.json",
+      "errors": {
+        "prefix": "AD_",
+        "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+        "count": 14,
+        "url": "/profiles/admin/errors.json"
+      },
+      "supported_snp": {
+        "range": ">=0.2.0 <1.0.0",
+        "current_contract": "0.2.0",
+        "optional_dev_ops": []
+      },
+      "base_specs": [
+        {
+          "name": "OpenAPI",
+          "version": "3.1.0"
+        },
+        {
+          "name": "SSE",
+          "version": "HTML5"
+        },
+        {
+          "name": "RFC 8707",
+          "title": "Resource Indicators for OAuth 2.0"
+        },
+        {
+          "name": "RFC 9449",
+          "title": "OAuth 2.0 Demonstrating Proof of Possession (DPoP)"
+        },
+        {
+          "name": "RFC 9421",
+          "title": "HTTP Message Signatures"
+        },
+        {
+          "name": "RFC 9530",
+          "title": "Digest Fields"
+        },
+        {
+          "name": "WebAuthn",
+          "version": "Level 2"
+        },
+        {
+          "name": "RFC 6238",
+          "title": "TOTP: Time-Based One-Time Password Algorithm"
+        }
+      ],
+      "auth_modes": [
+        "session_cookie_csrf",
+        "device_key_dpop",
+        "device_key_rfc9421"
+      ],
+      "signing_algorithms": {
+        "device_key_rfc9421": [
+          "ecdsa-p256-sha256"
+        ],
+        "dpop_jws": [
+          "ES256"
+        ],
+        "note": "SNP v0.2.0 と同一の ECDSA P-256 のみ許可（raw r||s 64 byte、none/HS* 禁止）。Ed25519 は契約署名鍵・製品リリース署名鍵専用で端末鍵署名には使わない。"
+      },
+      "passwordless": true,
+      "mfa_recovery": {
+        "recovery_codes": false,
+        "method": "local_cli_via_ssh",
+        "command": "suzumectl admin recover --principal <id>",
+        "post_action": "revoke_all_sessions_and_audit"
+      },
+      "divergences": [
+        {
+          "id": "admin_reauth_split",
+          "kind": "extension",
+          "summary": "重要操作の前に POST /admin/v0/auth/reauth で取得した操作バインド済み短命 reauth_token（X-Suzume-Reauth ヘッダ、既定 300 秒）を必須とする。高リスク操作（oauth.decide / keys.manage / stops.release / admin.credential.manage）は単発消費＋target_id バインド、連続編集系（grants.write / guardrails.write / settings.write / features.write 等）のみ同一 action_scope で 300 秒再利用可。",
+          "reason": "セッション乗っ取り時の影響を最小化しつつ、権限・ガードレール連続編集の運用性を保つため。"
+        },
+        {
+          "id": "admin_passwordless_only",
+          "kind": "extension",
+          "summary": "管理者認証は完全パスワードレス（WebAuthn/Passkey 優先＋端末鍵 ECDSA P-256、補助で TOTP）。パスワード認証・パスワード設定用の管理 API は持たず、MFA 紛失時はサーバー SSH 経由のローカル CLI で復旧する。console-web の同一オリジン Cookie セッションは sender-constrained ではない明示的な例外（__Host- 付き SameSite=Strict + CSRF/Origin 検証 + reauth 単発バインドで緩和）。",
+          "reason": "パスワード漏えい・総当たり・実装保守リスクを排除し、Passkey と単発 reauth の UX を最大化するため。"
+        }
+      ],
+      "features": [
+        {
+          "id": "mfa",
+          "config_key": "admin.mfa",
+          "default": "webauthn",
+          "values": [
+            "webauthn",
+            "totp"
+          ],
+          "experimental": false
+        },
+        {
+          "id": "reauth_ttl",
+          "config_key": "admin.reauth_ttl_sec",
+          "default": 300,
+          "min": 60,
+          "max": 300,
+          "experimental": false
+        },
+        {
+          "id": "access_token_ttl",
+          "config_key": "admin.access_token_ttl_sec",
+          "default": 600,
+          "min": 300,
+          "max": 900,
+          "experimental": false
+        },
+        {
+          "id": "session_idle_ttl",
+          "config_key": "admin.session_idle_ttl_sec",
+          "default": 43200,
+          "min": 300,
+          "max": 86400,
+          "experimental": false
+        },
+        {
+          "id": "session_max_ttl",
+          "config_key": "admin.session_max_ttl_sec",
+          "default": 86400,
+          "min": 300,
+          "max": 604800,
+          "experimental": false
+        },
+        {
+          "id": "refresh_rotation",
+          "config_key": "admin.refresh_rotation",
+          "default": true,
+          "reuse_grace_sec": 0,
+          "experimental": false
+        },
+        {
+          "id": "allowed_origins",
+          "config_key": "admin.allowed_origins",
+          "default": [],
+          "experimental": false
+        }
+      ]
+    },
+    "api": {
+      "id": "api",
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "deprecated_at": null,
+      "sunset_at": null,
+      "replaced_by": null,
+      "endpoint": "/api/v0",
+      "manifest_url": "/profiles/api/profile.json",
+      "errors": {
+        "prefix": "AP_",
+        "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+        "count": 5,
+        "url": "/profiles/api/errors.json"
+      },
+      "supported_snp": {
+        "range": ">=0.2.0 <1.0.0",
+        "current_contract": "0.2.0",
+        "optional_dev_ops": []
+      },
+      "base_specs": [
+        {
+          "name": "RFC 9110",
+          "title": "HTTP Semantics"
+        },
+        {
+          "name": "RFC 6750",
+          "title": "The OAuth 2.0 Authorization Framework: Bearer Token Usage"
+        },
+        {
+          "name": "RFC 8707",
+          "title": "Resource Indicators for OAuth 2.0"
+        },
+        {
+          "name": "RFC 9449",
+          "title": "OAuth 2.0 Demonstrating Proof of Possession (DPoP)"
+        }
+      ],
+      "auth_modes": [
+        "bearer_token",
+        "oauth_bearer",
+        "device_key_dpop"
+      ],
+      "divergences": [],
+      "features": [
+        {
+          "id": "events_long_poll",
+          "config_key": "api.events_long_poll_sec",
+          "default": 30,
+          "max": 60,
+          "experimental": false
+        },
+        {
+          "id": "uploads",
+          "config_key": "api.uploads_enabled",
+          "default": true,
+          "experimental": false
+        }
+      ]
+    },
+    "board": {
+      "id": "board",
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "deprecated_at": null,
+      "sunset_at": null,
+      "replaced_by": null,
+      "endpoint": "/board/v0",
+      "manifest_url": "/profiles/board/profile.json",
+      "errors": {
+        "prefix": "BO_",
+        "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+        "count": 6,
+        "url": "/profiles/board/errors.json"
+      },
+      "supported_snp": {
+        "range": ">=0.2.0 <1.0.0",
+        "current_contract": "0.2.0",
+        "optional_dev_ops": []
+      },
+      "base_specs": [
+        {
+          "name": "RFC 9110",
+          "title": "HTTP Semantics"
+        },
+        {
+          "name": "RFC 6750",
+          "title": "The OAuth 2.0 Authorization Framework: Bearer Token Usage"
+        },
+        {
+          "name": "RFC 8707",
+          "title": "Resource Indicators for OAuth 2.0"
+        },
+        {
+          "name": "RFC 9449",
+          "title": "OAuth 2.0 Demonstrating Proof of Possession (DPoP)"
+        }
+      ],
+      "auth_modes": [
+        "bearer_token",
+        "oauth_bearer",
+        "device_key_dpop"
+      ],
+      "divergences": [],
+      "features": []
+    }
+  }
+}
