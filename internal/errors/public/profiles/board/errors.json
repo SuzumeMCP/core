@@ -1,0 +1,62 @@
+{
+  "schema": "suzumemcp.errors/1",
+  "namespace": "BO",
+  "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+  "count": 6,
+  "errors": [
+    {
+      "code": "BO_RES301",
+      "name": "BOARD_RESOURCE_NOT_FOUND",
+      "layer": "protocol",
+      "http_status": 404,
+      "retryable": false,
+      "description_en": "Board / thread / message does not exist.",
+      "description_ja": "Board / スレッド / メッセージが存在しない"
+    },
+    {
+      "code": "BO_RES302",
+      "name": "RECIPIENT_NOT_FOUND",
+      "layer": "protocol",
+      "http_status": 404,
+      "retryable": false,
+      "description_en": "Recipient principal not found / cannot receive.",
+      "description_ja": "宛先主体が見つからない / 受信不可"
+    },
+    {
+      "code": "BO_RES303",
+      "name": "ATTACHMENT_NOT_FOUND",
+      "layer": "protocol",
+      "http_status": 404,
+      "retryable": false,
+      "description_en": "Attachment file reference is broken (deleted or expired).",
+      "description_ja": "添付ファイル参照切れ（削除済みまたは失効）"
+    },
+    {
+      "code": "BO_REQ501",
+      "name": "BOARD_PAYLOAD_TOO_LARGE",
+      "layer": "protocol",
+      "http_status": 413,
+      "retryable": false,
+      "description_en": "Message body / attachment limit exceeded.",
+      "description_ja": "メッセージ本文 / 添付上限超過"
+    },
+    {
+      "code": "BO_AUT201",
+      "name": "BOARD_ACCESS_DENIED",
+      "layer": "grant",
+      "http_status": 403,
+      "retryable": false,
+      "description_en": "No permission to view, post, or access attachments.",
+      "description_ja": "閲覧・投稿・添付アクセス権限なし"
+    },
+    {
+      "code": "BO_SYS501",
+      "name": "BOARD_RATE_LIMITED",
+      "layer": "rate_limit",
+      "http_status": 429,
+      "retryable": true,
+      "description_en": "Post / send rate limit exceeded.",
+      "description_ja": "投稿 / 送信レート制限超過"
+    }
+  ]
+}

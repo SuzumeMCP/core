@@ -1,8 +1,8 @@
 package errors
 
-// Minimal catalog entries available from PR-02. PR-04 embeds the full 146-code
-// catalog.json as the single source and keeps these constructors as thin
-// wrappers over it.
+// The CO_CFG101 INVALID_CONFIG definition introduced in PR-02 is kept as thin
+// wrappers over the embedded 146-code catalog.json (PR-04 single source), so the
+// signature and the resulting values do not change for internal/config.
 const (
 	// CodeInvalidConfig is CO_CFG101 INVALID_CONFIG (HTTP 400, layer protocol).
 	// Raised by the configuration loader for unknown keys, type mismatches,
@@ -16,12 +16,5 @@ const (
 // Callers must never pass secret values into detail (only key names, fixed
 // reasons and numeric bounds).
 func NewInvalidConfig(detail string) *Error {
-	return &Error{
-		Code:       CodeInvalidConfig,
-		Name:       NameInvalidConfig,
-		Layer:      LayerProtocol,
-		HTTPStatus: 400,
-		Retryable:  false,
-		Detail:     detail,
-	}
+	return New(CodeInvalidConfig).WithDetail(detail)
 }

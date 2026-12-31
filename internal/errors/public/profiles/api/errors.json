@@ -1,0 +1,53 @@
+{
+  "schema": "suzumemcp.errors/1",
+  "namespace": "AP",
+  "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+  "count": 5,
+  "errors": [
+    {
+      "code": "AP_UPL101",
+      "name": "UPLOAD_INVALID_CHUNK",
+      "layer": "protocol",
+      "http_status": 400,
+      "retryable": false,
+      "description_en": "Invalid chunk order / offset / size.",
+      "description_ja": "チャンク順序 / オフセット / サイズ不正"
+    },
+    {
+      "code": "AP_UPL301",
+      "name": "UPLOAD_NOT_FOUND",
+      "layer": "protocol",
+      "http_status": 404,
+      "retryable": false,
+      "description_en": "Upload session does not exist.",
+      "description_ja": "アップロードセッションが存在しない"
+    },
+    {
+      "code": "AP_UPL302",
+      "name": "UPLOAD_EXPIRED",
+      "layer": "protocol",
+      "http_status": 410,
+      "retryable": false,
+      "description_en": "Upload session expired (a normal long-poll timeout is an empty `200` response).",
+      "description_ja": "アップロードセッション期限切れ（ロングポーリングの正常タイムアウトは `200` 空応答）"
+    },
+    {
+      "code": "AP_UPL401",
+      "name": "UPLOAD_CHECKSUM_MISMATCH",
+      "layer": "protocol",
+      "http_status": 409,
+      "retryable": false,
+      "description_en": "Final SHA-256 verification mismatch (when a multipart upload completes).",
+      "description_ja": "最終 SHA-256 検証不一致（分割アップロード完了時）"
+    },
+    {
+      "code": "AP_REQ101",
+      "name": "INVALID_PAGINATION",
+      "layer": "protocol",
+      "http_status": 400,
+      "retryable": false,
+      "description_en": "Invalid `cursor` / `limit` pagination specification.",
+      "description_ja": "`cursor` / `limit` ページネーション指定不正"
+    }
+  ]
+}

@@ -1,10 +1,8 @@
 // Package errors is the L0 typed error layer shared by every SuzumeMCP layer.
 //
-// PR-02 introduces the minimal typed foundation needed by the configuration
-// loader: the typed Error value (code, name, layer, http_status, retryable,
-// detail, location) and the CO_CFG101 INVALID_CONFIG definition. PR-04 replaces
-// the hand-written catalog entries with the embedded 146-code single source
-// (catalog.json), the HTTP/JSON-RPC converters and the public JSON generator.
+// The 146-code catalog (catalog.json, embedded in catalog.go) is the single
+// source; Error is the typed value returned across layers and serialized in
+// HTTP error responses.
 //
 // Dependencies: standard library only (plan §1.3 rule 5: internal/errors may
 // depend on internal/platform and nothing else among internal packages).
@@ -15,17 +13,46 @@ import (
 	"fmt"
 )
 
-// Layer values (docs/suzumemcp-errors-draft.md). Only the layers used by the
-// minimal PR-02 foundation are declared here; PR-04 completes the set.
+// Layer values (docs/suzumemcp-errors-draft.md). Every catalog entry carries
+// one of these ten layers; NP_AUT205 lists five candidate layers in priority
+// order separated by "|" and is resolved to a single one by
+// ResolveNPForbiddenLayer.
 const (
-	LayerProtocol = "protocol"
-	LayerDisabled = "disabled"
+	LayerDisabled    = "disabled"
+	LayerStop        = "stop"
+	LayerGrant       = "grant"
+	LayerGuardrail   = "guardrail"
+	LayerSign        = "sign"
+	LayerApproval    = "approval"
+	LayerRateLimit   = "rate_limit"
+	LayerQuotaNode   = "quota_node"
+	LayerQuotaServer = "quota_server"
+	LayerProtocol    = "protocol"
 )
+
+// AllLayers returns the ten layer values in the canonical catalog order.
+func AllLayers() []string {
+	return []string{
+		LayerDisabled,
+		LayerStop,
+		LayerGrant,
+		LayerGuardrail,
+		LayerSign,
+		LayerApproval,
+		LayerRateLimit,
+		LayerQuotaNode,
+		LayerQuotaServer,
+		LayerProtocol,
+	}
+}
 
 // Error is the typed error value returned across layers. Its JSON shape is the
 // response error object defined by the plan §1.4:
 //
 //	{code, name, layer, http_status, retryable, detail?, location?}
+//
+// Detail and Location must never carry secret values (only key names, fixed
+// reasons, numeric bounds and non-secret identifiers).
 //
 // Mutating helpers return a copy so a package-level sentinel can never be
 // changed by a caller.
@@ -68,6 +95,17 @@ func (e *Error) WithLocation(location string) *Error {
 	}
 	cp := *e
 	cp.Location = location
+	return &cp
+}
+
+// WithLayer returns a copy of e with Layer replaced. It is used with
+// ResolveNPForbiddenLayer to record the single resolved layer of NP_AUT205.
+func (e *Error) WithLayer(layer string) *Error {
+	if e == nil {
+		return nil
+	}
+	cp := *e
+	cp.Layer = layer
 	return &cp
 }
 

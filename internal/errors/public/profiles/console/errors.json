@@ -1,0 +1,134 @@
+{
+  "schema": "suzumemcp.errors/1",
+  "namespace": "CO",
+  "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+  "count": 14,
+  "errors": [
+    {
+      "code": "CO_AUT201",
+      "name": "CONSOLE_CLIENT_FORBIDDEN",
+      "layer": "grant",
+      "http_status": 403,
+      "retryable": false,
+      "description_en": "Access from a client other than a trusted Console client (including DCR / CIMD clients).",
+      "description_ja": "信頼済み Console クライアント以外からのアクセス（DCR / CIMD クライアントを含む）"
+    },
+    {
+      "code": "CO_AUT202",
+      "name": "REAUTH_REQUIRED",
+      "layer": "protocol",
+      "http_status": 403,
+      "retryable": false,
+      "description_en": "For an operation requiring `reauth`, `X-Suzume-Reauth` was not performed / `action_scope` mismatch / expired / already consumed / `target_id` mismatch.",
+      "description_ja": "`reauth` 必須操作に対して `X-Suzume-Reauth` が未実施 / `action_scope` 不一致 / 期限切れ / 消費済み / `target_id` 不一致"
+    },
+    {
+      "code": "CO_AUT203",
+      "name": "CSRF_OR_ORIGIN_INVALID",
+      "layer": "protocol",
+      "http_status": 403,
+      "retryable": false,
+      "description_en": "CSRF token / `Origin` / `Sec-Fetch-Site` verification failed.",
+      "description_ja": "CSRF トークン / `Origin`・`Sec-Fetch-Site` 検証失敗"
+    },
+    {
+      "code": "CO_AUT204",
+      "name": "MFA_FAILED",
+      "layer": "protocol",
+      "http_status": 401,
+      "retryable": false,
+      "description_en": "MFA verification failed (WebAuthn / Passkey / TOTP; details not exposed).",
+      "description_ja": "MFA 検証失敗（WebAuthn / Passkey / TOTP、詳細は非露出）"
+    },
+    {
+      "code": "CO_AUT205",
+      "name": "CONSOLE_SESSION_EXPIRED",
+      "layer": "protocol",
+      "http_status": 401,
+      "retryable": false,
+      "description_en": "Admin session expired / revoked (re-login required; also returned by `/oauth/code/lookup`).",
+      "description_ja": "管理者セッション期限切れ / 失効済み（再ログイン必要。`/oauth/code/lookup` でも返る）"
+    },
+    {
+      "code": "CO_AUT206",
+      "name": "CONSOLE_INVALID_DPOP_PROOF",
+      "layer": "protocol",
+      "http_status": 401,
+      "retryable": false,
+      "description_en": "Invalid DPoP (RFC 9449) proof on the Console Profile (`/console/v0`).",
+      "description_ja": "Console Profile（`/console/v0`）での DPoP（RFC 9449）証明不正"
+    },
+    {
+      "code": "CO_AUT207",
+      "name": "CONSOLE_INVALID_HTTP_SIGNATURE",
+      "layer": "protocol",
+      "http_status": 401,
+      "retryable": false,
+      "description_en": "RFC 9421 device-key signature (ECDSA P-256) verification failed on the Console Profile (`/console/v0`).",
+      "description_ja": "Console Profile（`/console/v0`）での RFC 9421 端末鍵署名（ECDSA P-256）検証失敗"
+    },
+    {
+      "code": "CO_AUT208",
+      "name": "CONSOLE_USE_DPOP_NONCE",
+      "layer": "protocol",
+      "http_status": 401,
+      "retryable": true,
+      "description_en": "DPoP-Nonce required / expired on the Console Profile (`/console/v0`) (`DPoP-Nonce` supplied; retryable).",
+      "description_ja": "Console Profile（`/console/v0`）での DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与・再試行可）"
+    },
+    {
+      "code": "CO_AUT501",
+      "name": "CONSOLE_RATE_LIMITED",
+      "layer": "protocol",
+      "http_status": 429,
+      "retryable": true,
+      "description_en": "Failure-count limit for login, MFA, `reauth`, 8-digit code lookup, and DCR approval APIs (staged backoff, up to 15 minutes, `Retry-After` included).",
+      "description_ja": "ログイン・MFA・`reauth`・8 桁コード照会・DCR 承認 API の失敗回数上限（段階バックオフ、上限 15 分、`Retry-After` 付与）"
+    },
+    {
+      "code": "CO_CFG101",
+      "name": "INVALID_CONFIG",
+      "layer": "protocol",
+      "http_status": 400,
+      "retryable": false,
+      "description_en": "Configuration value validation error (including unknown keys).",
+      "description_ja": "設定値バリデーションエラー（未知キー含む）"
+    },
+    {
+      "code": "CO_RES301",
+      "name": "CONSOLE_RESOURCE_NOT_FOUND",
+      "layer": "protocol",
+      "http_status": 404,
+      "retryable": false,
+      "description_en": "The target node / client / rule / token does not exist.",
+      "description_ja": "対象ノード / クライアント / ルール / トークンが存在しない"
+    },
+    {
+      "code": "CO_RES401",
+      "name": "PAIRING_STATE_CONFLICT",
+      "layer": "protocol",
+      "http_status": 409,
+      "retryable": false,
+      "description_en": "Pairing is unconfirmed or already approved.",
+      "description_ja": "ペアリング未確認または既に承認済み"
+    },
+    {
+      "code": "CO_RES402",
+      "name": "LAST_ADMIN_PROTECTED",
+      "layer": "protocol",
+      "http_status": 409,
+      "retryable": false,
+      "description_en": "Refuses deletion or disabling of the last Console credential or the last MFA factor (lockout prevention).",
+      "description_ja": "最後の Console 資格情報または最後の MFA 要素の削除・停止を拒否（ロックアウト防止）"
+    },
+    {
+      "code": "CO_SSE201",
+      "name": "SSE_CHALLENGE_INVALID",
+      "layer": "protocol",
+      "http_status": 401,
+      "retryable": false,
+      "description_en": "SSE reconnection challenge mismatch / expired.",
+      "description_ja": "SSE 再接続チャレンジ不一致 / 期限切れ"
+    }
+  ]
+}
