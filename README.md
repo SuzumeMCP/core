@@ -22,11 +22,11 @@
 
 ## ✨ What server provides
 
-- 🧠 **One engine, thin entrances** — domain logic (OAuth, principals, layered guardrails, CAS, mail, board, event `seq`, node mediation, audit log) lives once in the Server engine; `/mcp`, `/node/v0`, `/admin/v0`, `/api/v0`, `/f`, and `/dav` are thin adapters on top of it.
+- 🧠 **One engine, thin entrances** — domain logic (OAuth, principals, layered guardrails, CAS, mail, board, event `seq`, node mediation, audit log) lives once in the Server engine; `/mcp`, `/node/v0`, `/console/v0`, `/api/v0`, `/f`, and `/dav` are thin adapters on top of it.
 - 🪪 **OAuth 2.0 & Opaque tokens** — all access and refresh tokens are opaque (CSPRNG 256-bit, hashed in the database); audience separation follows RFC 8707 `resource`; refresh-token reuse immediately revokes the whole token family.
-- 🔐 **Passwordless administration** — WebAuthn / Passkey first, TOTP fallback, and ECDSA P-256 device keys (DPoP `ES256` / RFC 9421 `tag: "suzume-admin"`); sensitive actions require a single-use `reauth` bound to the target.
-- 🧩 **Four mandatory Profiles** — MCP, Admin, API, and Board, each with its own manifest and error catalog under `/.well-known/suzume-mcp` and `/profiles/{id}/`.
-- ⚠️ **Unified error catalog** — 145 structured error codes across six namespaces (`NP` 55, `SV` 57, `MC` 8, `AD` 14, `AP` 5, `BO` 6), all in the `XX_XXX000` format.
+- 🔐 **Passwordless administration** — WebAuthn / Passkey first, TOTP fallback, and ECDSA P-256 device keys (DPoP `ES256` / RFC 9421 `tag: "suzume-console"`); sensitive actions require a single-use `reauth` bound to the target.
+- 🧩 **Four mandatory Profiles** — MCP, Console, API, and Board, each with its own manifest and error catalog under `/.well-known/suzume-mcp` and `/profiles/{id}/`.
+- ⚠️ **Unified error catalog** — 145 structured error codes across six namespaces (`NP` 55, `SV` 57, `MC` 8, `CO` 14, `AP` 5, `BO` 6), all in the `XX_XXX000` format.
 - 🛟 **Layered safety** — evaluation order is `disabled` / `stops` / `signs` ＞ `guardrails` ＞ `grants` ＞ default deny; emergency stops and kill switches apply immediately.
 
 ## 🧭 Profiles
@@ -34,7 +34,7 @@
 | Profile | Base path | Purpose | Authentication |
 | :--- | :--- | :--- | :--- |
 | **MCP Profile** | `/mcp` | JSON-RPC 2.0 for AI assistants (`2026-07-28` stateless, compatible with `2025-11-25` / `2025-06-18` / `2025-03-26`) | OAuth 2.0 Opaque Bearer / DPoP (`aud=mcp`) + static Bearer |
-| **Admin Profile** | `/admin/v0` | Administrative API and SSE for console-web / console-cli | Passwordless admin sessions (`session_cookie_csrf`, `device_key_dpop`, `device_key_rfc9421`) |
+| **Console Profile** | `/console/v0` | Console API and SSE for console-web / console-cli (and future native apps); clients check `api_version` / `features` via `GET /api/v0/meta` on connect | Passwordless console sessions (`session_cookie_csrf`, `device_key_dpop`, `device_key_rfc9421`) |
 | **API Profile** | `/api/v0` | Minimal HTTP API (`meta`, `events` long-poll, chunked upload) | Opaque principal token / OAuth Bearer / DPoP (`aud=api`) |
 | **Board Profile** | `/board/v0` | Board, AI mail, and attachments CRUD | Opaque principal token / OAuth Bearer / DPoP (`aud=board`) |
 
@@ -43,11 +43,12 @@
 | File | Contents |
 | :--- | :--- |
 | [`docs/suzumemcp-architecture-master.md`](docs/suzumemcp-architecture-master.md) | Parent specification: Profiles, authentication, error namespaces, signing and confirmed decisions |
-| [`docs/suzumemcp-spec-oauth-and-files.md`](docs/suzumemcp-spec-oauth-and-files.md) | OAuth, passwordless Admin authentication, `reauth`, and the virtual POSIX file system |
+| [`docs/suzumemcp-spec-oauth-and-files.md`](docs/suzumemcp-spec-oauth-and-files.md) | OAuth, passwordless Console authentication, `reauth`, and the virtual POSIX file system |
 | [`docs/suzumemcp-spec-v0.1.md`](docs/suzumemcp-spec-v0.1.md) | Complete feature list, endpoint list, MCP tools, and the `std.*` 22-operation mapping |
 | [`docs/suzumemcp-errors-draft.md`](docs/suzumemcp-errors-draft.md) | Error code system: all 145 codes with name, layer, HTTP status, and retryability |
 | [`docs/suzumemcp-profile-schema-draft.json`](docs/suzumemcp-profile-schema-draft.json) | `/.well-known/suzume-mcp` index and `profile.json` samples for the four Profiles |
 | [`docs/snp-fps-roadmap-note.md`](docs/snp-fps-roadmap-note.md) | Remote FPS policy note for Suzume Node Protocol (current 10 fps ceiling; 20 fps in minor `v0.3.0`) |
+| [`docs/suzumemcp-compatibility.md`](docs/suzumemcp-compatibility.md) | Compatibility rules, per-protocol policy (MCP / SNP / Board / Console), the `GET /api/v0/meta` check, and events & hooks |
 
 ## 🎁 Releases
 
@@ -71,13 +72,13 @@
 | Repository | Role |
 | :--- | :--- |
 | [`SuzumeMCP/.github`](https://github.com/SuzumeMCP/.github) | Organization profile and shared community health files (Issue / PR templates, security policy, contribution guide) |
-| [`SuzumeMCP/server`](https://github.com/SuzumeMCP/server) | SuzumeMCP Server — Go engine, four Profiles (MCP / Admin / API / Board), and the specifications in `docs/` |
+| [`SuzumeMCP/server`](https://github.com/SuzumeMCP/server) | SuzumeMCP Server — Go engine, four Profiles (MCP / Console / API / Board), and the specifications in `docs/` |
 | [`SuzumeMCP/suzume-node-protocol`](https://github.com/SuzumeMCP/suzume-node-protocol) | Official Suzume Node Protocol specification and machine-readable schema bundle (`v0.2.0`) |
 | [`SuzumeMCP/nodes`](https://github.com/SuzumeMCP/nodes) | Catalog registry of official and community Nodes (`registry.json`) |
 | [`SuzumeMCP/consoles`](https://github.com/SuzumeMCP/consoles) | Catalog of the administrative consoles — `console-web` and `console-cli` |
-| [`SuzumeMCP/console-web`](https://github.com/SuzumeMCP/console-web) | Administrator WebUI / PWA (Admin Profile) |
+| [`SuzumeMCP/console-web`](https://github.com/SuzumeMCP/console-web) | Administrator WebUI / PWA (Console Profile) |
 | [`SuzumeMCP/console-cli`](https://github.com/SuzumeMCP/console-cli) | `suzumectl` — GUI-free administrator CLI with cross-OS builds |
-| [`SuzumeMCP/suzumemcp`](https://github.com/SuzumeMCP/suzumemcp) | Umbrella repository: overview, architecture spec, API Single Source of Truth, and integrated Stable / PreRelease releases |
+| [`SuzumeMCP/suzumemcp`](https://github.com/SuzumeMCP/suzumemcp) | Umbrella repository: overview, release & distribution architecture, and integrated Stable / PreRelease releases |
 | [`SuzumeMCP/suzumemcp.github.io`](https://github.com/SuzumeMCP/suzumemcp.github.io) | Landing page, documentation site, and auto-update JSON (`/update/stable.json`, `/update/prerelease.json`) |
 | [`SuzumeMCP/apt`](https://github.com/SuzumeMCP/apt) | APT repository metadata and public key for Debian / Ubuntu (`/apt/`) |
 | [`SuzumeMCP/rpm`](https://github.com/SuzumeMCP/rpm) | DNF/RPM repository metadata and public key for Fedora / RHEL (`/rpm/`) |
@@ -101,7 +102,7 @@ SuzumeMCP is **self-hosted software**. There is **no official cloud, hosted, or 
 
 - ✅ Running SuzumeMCP on your own servers, modifying it, embedding it in your own products, or offering it to your own customers or employees is welcome under the Apache License 2.0 — including use by reputable companies.
 - ⚠️ If you run a service based on SuzumeMCP, do not present it as an official SuzumeMCP service or imply endorsement, partnership, or affiliation.
-- 🚫 Under **Apache License 2.0 Section 6**, the "SuzumeMCP" name, wordmark, and logos may not be used in the name, domain, or branding of a hosted service, or in claims of official endorsement / affiliation, without prior written permission. See [NOTICE](NOTICE).
+- 🚫 Under **Apache License 2.0 Section 6**, the "SuzumeMCP" name, wordmark, and logos may not be used in the name, domain, or branding of a hosted service, or in claims of official endorsement / affiliation, without prior written permission. See [TRADEMARK.md](https://github.com/SuzumeMCP/.github/blob/main/TRADEMARK.md) and [NOTICE](NOTICE).
 
 ## 📜 License
 

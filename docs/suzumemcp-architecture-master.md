@@ -3,7 +3,7 @@
 更新日: 2026-12-31（第三者レビュー・ユーザー確定決定を全反映）  
 前提: **旧 `DTT-JP/mcphub` との後方互換性は一切持たない完全新規設計**。  
 正本群（すべて `server/docs/` に配置）:
-- `suzumemcp-spec-oauth-and-files.md`（OAuth・完全パスワードレス Admin 認証・仮想 POSIX ファイル系）
+- `suzumemcp-spec-oauth-and-files.md`（OAuth・完全パスワードレス Console 認証・仮想 POSIX ファイル系）
 - `suzumemcp-spec-v0.1.md`（機能一覧・エンドポイント・MCP ツール・`std.*` 22 操作写像）
 - `suzumemcp-errors-draft.md`（エラーコード体系・全 145 件）
 - `suzumemcp-profile-schema-draft.json`（`/.well-known/suzume-mcp` 索引・4 Profile `profile.json` サンプル）
@@ -17,7 +17,7 @@
 - **`server` に閉じる仕様・設計は `server/docs/` に集約**。
 - **汎用・横並びのプロトコルや規約は独立リポ**（`suzume-node-protocol`・`.github/docs/`）。
 - **`node-<name>`** は `headless`（GUI 依存ゼロ）と `gui`（任意）を完全分離。`console-cli`（`suzumectl`）は GUI 依存ゼロ。
-- **`update/{stable,prerelease}.json`** は現行 URL（`suzumemcp.github.io/update/...`）を維持し、`suzumemcp` Release 公開時に CI が自動生成・Ed25519 署名して同期。
+- **`update/{stable,prerelease}.json`** は `https://suzumemcp.dttjp.com/update/{stable,prerelease}.json` を公開 URL とし、`suzumemcp` Release 公開時に CI が自動生成・Ed25519 署名して同期。
 
 ---
 
@@ -26,34 +26,38 @@
 | Profile | ベースパス | 主な内容 | 認証（`auth_modes`） |
 | --- | --- | --- | --- |
 | **`MCP Profile`** | `/mcp` | AI 向け JSON-RPC 2.0。**`2026-07-28`（正・ステートレス）＋互換 `2025-11-25` / `2025-06-18` / `2025-03-26`** | OAuth 2.0 Opaque Bearer / DPoP（`aud=mcp`）＋静的 Bearer（`aud=mcp`） |
-| **`Admin Profile`** | `/admin/v0` | 管理者 WebUI / CLI 向け管理 API＋SSE | **完全パスワードレス**（`session_cookie_csrf`, `device_key_dpop`, `device_key_rfc9421`） |
+| **`Console Profile`** | `/console/v0` | 管理者 WebUI / CLI（将来のネイティブアプリ含む）向け管理 API＋SSE | **完全パスワードレス**（`session_cookie_csrf`, `device_key_dpop`, `device_key_rfc9421`） |
 | **`API Profile`** | `/api/v0` | 最小 HTTP API（`meta`・`events` long-poll・分割アップロード） | Opaque 主体トークン / OAuth Bearer / DPoP（`aud=api`） |
-| **`Board Profile`** | `/board/v0` | 掲示板・AI メール・添付の CRUD | Opaque 主体トークン / OAuth Bearer / DPoP（`aud=board`） |
+| **`Board Profile`** | `/board/v0` | 掲示板・AI メール・添付の CRUD（読み手は AI と AI が作ったフックコードのみ） | Opaque 主体トークン / OAuth Bearer / DPoP（`aud=board`） |
 
 - **MCP ツール露出方針**: `guides_*` は**標準**、`ai_*`（`ai_models_list`, `ai_task`, `ai_tasks_list`, `ai_result`）は**オプション**（`mcp.ai_tools_enabled`、既定 `false`）。
 - **発見導線**: `GET /.well-known/suzume-mcp` は索引のみ（正本は `/profiles/{id}/profile.json` と `/profiles/{id}/errors.json`）。Opaque トークン統一のため、公開鍵配布エンドポイント（JWKS）は**提供しない**。
 - **`experimental.enabled`**（既定 `false`）OFF 時は、実験的 Profile・feature・`dev.*` op をすべて無効（well-known には `enabled: false` で列挙）。
 - **非推奨の予告ヘッダ（修正）**: Profile が `status: "deprecated"` になった時点（`deprecated_at` 到達以降）から、その Profile 配下の**すべてのレスポンス**に `Deprecation`（RFC 9745・SF Date `@<unix秒>`）と `Sunset`（RFC 8594・HTTP-date、`sunset_at` 設定時のみ）を**予告付与**する。`sunset_at` 到達後は `410`（`SV_REQ108`）＋同じ `Deprecation` / `Sunset` ヘッダを返す。
 
+- **プロトコル方針（要約）**: MCP は仕様が変わってもある程度の旧版互換を保ち、ツールの中身はほぼ同じに保つ。SNP は `suzume-node-protocol` で厳密に定義する。Board の読み手は AI と AI が作ったフックコードだけで、人・外部アプリ向けには設計しない。Console は Web / CLI に加えて将来 Android / iOS などのネイティブアプリを作り、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。Console のリアルタイム配信は**必要になるまで SSE のみ**。Board の更新通知は **`schema.changed` イベント（事実のみ）＋ポーリング確認のみでも可**。詳細は `suzumemcp-compatibility.md`。
+
 ---
 
 ## 3. 認証・認可サマリー
 
 - **OAuth**: ルート直下 `/authorize`（8 桁コード表示待機のみ・待機セッション Cookie `suzume_oauth_wait` 発行）・`/token`・`/register`（`dcr_mode` 既定 `"disabled"`）・`/revoke`、および待機画面ポーリング `GET /authorize/status`（待機 Cookie 必須）。
-  - **8 桁コード承認（フィッシング対策込みで確定）**: 数字 `0-9` の 8 桁固定（CSPRNG・DB は HMAC-SHA-256 のみ）、TTL **600 秒**、単回使用、照会失敗 **5 回 / 15 分** で `429 AD_AUT106`（ロック単位 `(admin_principal_id, IP)`・段階バックオフ上限 15 分・自動解除、同一コード失敗 10 回でコード失効）。
-  - 決裁は `POST /admin/v0/oauth/code/lookup`（**認証済み Admin セッション必須**）→ `POST /admin/v0/oauth/code/decide`（`reauth` 単発消費 `oauth.decide`／`target_id`=`request_id`）の常時 2 ステップ（一覧 API なし）。
+  - **8 桁コード承認（フィッシング対策込みで確定）**: 数字 `0-9` の 8 桁固定（CSPRNG・DB は HMAC-SHA-256 のみ）、TTL **600 秒**、単回使用、照会失敗 **5 回 / 15 分** で `429 CO_AUT106`（ロック単位 `(admin_principal_id, IP)`・段階バックオフ上限 15 分・自動解除、同一コード失敗 10 回でコード失効）。
+  - 決裁は `POST /console/v0/oauth/code/lookup`（**認証済み Console セッション必須**）→ `POST /console/v0/oauth/code/decide`（`reauth` 単発消費 `oauth.decide`／`target_id`=`request_id`）の常時 2 ステップ（一覧 API なし）。
   - `lookup` 応答の必須項目: `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered` / `dcr` / `cimd`）**, `scope`, 作成時刻・残り時間、**`phishing_warning`**（未知 `dcr`/`cimd`・高権限スコープ・loopback 以外の `redirect_host` 等で `caution`/`danger`、`danger` は決裁時に `acknowledge_redirect_host: true` 必須）。
-  - **DCR / CIMD クライアントには `aud=admin` を絶対に発行しない**（`aud=admin` は事前登録の信頼済み Admin クライアント限定。DCR/CIMD の admin audience 要求は `400 SV_OAU112` で拒否）。
-  - **DCR `approval_required`**: 未承認クライアントは `/authorize` 不可（`403 SV_OAU105`）。承認/却下は Admin API `GET /admin/v0/oauth/dcr/pending`・`GET /admin/v0/oauth/dcr/{client_id}`・`POST /admin/v0/oauth/dcr/{client_id}/approve` / `deny`（認証済み Admin セッション＋`reauth` 単発消費 `oauth.decide`、`target_id`=`client_id`）、またはローカル `suzumectl oauth dcr ...`。未承認のまま 24 時間で自動削除。
-  - ローカル `suzumectl` CLI は **Unix ドメインソケット `/run/suzumemcp/admin.sock`（`0600`、owner=`suzumemcp`）** 経由のみ、`SO_PEERCRED` でサービス OS ユーザー（または root）に限定。
+  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**（`aud=console` は事前登録の信頼済み Console クライアント限定。DCR/CIMD の console audience 要求は `400 SV_OAU112` で拒否）。
+  - **DCR `approval_required`**: 未承認クライアントは `/authorize` 不可（`403 SV_OAU105`）。承認/却下は Console API `GET /console/v0/oauth/dcr/pending`・`GET /console/v0/oauth/dcr/{client_id}`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`、`target_id`=`client_id`）、またはローカル `suzumectl oauth dcr ...`。未承認のまま 24 時間で自動削除。
+  - ローカル `suzumectl` CLI は **Unix ドメインソケット `/run/suzumemcp/console.sock`（`0600`、owner=`suzumemcp`）** 経由のみ、`SO_PEERCRED` でサービス OS ユーザー（または root）に限定。
 - **トークン**: **Opaque 統一**（CSPRNG 256 bit・DB ハッシュ保存）。RT 再利用検知は **即失効（0 秒グレース）**。`console-web` は **Web Locks API / `BroadcastChannel`** でタブ間リフレッシュを 1 本化。
-- **Admin 認証（完全パスワードレス）**: WebAuthn / Passkey 優先＋TOTP（フォールバック）＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）のみ**（DPoP `ES256` / RFC 9421 `tag: "suzume-admin"`）。パスワード認証 API および使い捨てリカバリコードは不要（MFA 紛失時はサーバー SSH → `suzumectl admin recover`）。
+- **Console 認証（完全パスワードレス）**: WebAuthn / Passkey 優先＋TOTP（フォールバック）＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）のみ**（DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。パスワード認証 API および使い捨てリカバリコードは不要（MFA 紛失時はサーバー SSH → `suzumectl admin recover`）。
   - `console-web` の同一オリジン Cookie セッションは sender-constrained ではない**明示的な例外**（`__Host-` 付き `HttpOnly; Secure; SameSite=Strict`、CSRF/`Origin` 検証、`reauth` 単発バインドで緩和）。
-- **`reauth`（`POST /admin/v0/auth/reauth` → `X-Suzume-Reauth`）**:
+- **`reauth`（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth`）**:
   - **単発消費＋`target_id` バインド必須**: `oauth.decide`（8 桁コード決裁・DCR クライアント承認/却下）, `keys.manage`, `stops.release`, `admin.credential.manage`。
   - **同一 `action_scope` で 300 秒再利用可**: `grants.write`, `guardrails.write`, `settings.write`, `features.write`, `mcp_aliases.write`, `manifest.approve`, `files.force_delete`, `nodes.revoke`, `principals.wake`, `screenshots.delete`。
 
 ---
+
+- **Console の接続時確認**: Console クライアント（console-web / console-cli / 将来のネイティブアプリ）は接続時に `GET /api/v0/meta` で Server の `api_version` と `features` を確認する（互換性ルールは `suzumemcp-compatibility.md`）。
 
 ## 4. エラーコード体系（2 文字名前空間＋3 文字カテゴリ・全 145 件）
 
@@ -62,7 +66,7 @@
 | `NP` | SNP `v0.2.0` 自動ラップ（全 55 件に `layer` 確定） | `/errors/np.json` | 55 |
 | `SV` | Server 共通コア（`SV_OAU116` 欠番、`SV_OAU118`〜`120`・`SV_AUT104` 追加） | `/errors/sv.json` | 57 |
 | `MC` | MCP Profile（`MC_PRO103`・`MC_PRO104` 追加） | `/profiles/mcp/errors.json` | 8 |
-| `AD` | Admin Profile（`AD_AUT107`〜`AD_AUT109` 追加） | `/profiles/admin/errors.json` | 14 |
+| `CO` | Console Profile（`CO_AUT107`〜`CO_AUT109` 追加） | `/profiles/console/errors.json` | 14 |
 | `AP` | API Profile | `/profiles/api/errors.json` | 5 |
 | `BO` | Board Profile | `/profiles/board/errors.json` | 6 |
 | **合計** | | | **145** |

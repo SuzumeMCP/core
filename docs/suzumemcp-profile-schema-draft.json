@@ -29,6 +29,7 @@
           "Sunset"
         ],
         "sunset_at_reached": "all requests -> HTTP 410 + SV_REQ108 with the same Deprecation/Sunset headers",
+        "native_app_support": "Console native apps (Android/iOS etc.): supported for at least 6 months after deprecation notice (Deprecation/Sunset headers, status deprecated)",
         "note": "Deprecation(RFC 9745) と Sunset(RFC 8594) は sunset_at 到達後ではなく、status が deprecated（deprecated_at 到達）になった時点から全レスポンスに予告付与する。sunset_at 未設定なら Sunset は省略。"
       },
       "token_format": {
@@ -61,10 +62,10 @@
         "enabled": true
       },
       {
-        "id": "admin",
-        "endpoint": "/admin/v0",
-        "manifest_url": "/profiles/admin/profile.json",
-        "errors_url": "/profiles/admin/errors.json",
+        "id": "console",
+        "endpoint": "/console/v0",
+        "manifest_url": "/profiles/console/profile.json",
+        "errors_url": "/profiles/console/errors.json",
         "enabled": true
       },
       {
@@ -196,14 +197,14 @@
         {
           "id": "oauth_builtin_8digit_approval",
           "kind": "extension",
-          "summary": "認可同意は Server 内蔵の 8 桁コード 2 ステップ承認（POST /admin/v0/oauth/code/lookup → POST /admin/v0/oauth/code/decide、一覧 API なし）のみ。lookup は認証済み Admin セッション必須で redirect_host / resource(aud) / registration_method(preregistered|dcr|cimd) / phishing_warning を返す。コードは数字 0-9 の 8 桁・TTL 600 秒・単回・照会失敗 5 回/15 分で AD_AUT106（(admin_principal_id, IP) 単位）。待機画面は HttpOnly; Secure; SameSite=Lax Cookie suzume_oauth_wait と GET /authorize/status で紐付け。DCR/CIMD には aud=admin を絶対に発行しない。承認は認証済み Admin セッション（reauth 単発消費 oauth.decide）またはサーバー端末のローカル suzumectl CLI（Unix socket 0600 / SO_PEERCRED）。",
+          "summary": "認可同意は Server 内蔵の 8 桁コード 2 ステップ承認（POST /console/v0/oauth/code/lookup → POST /console/v0/oauth/code/decide、一覧 API なし）のみ。lookup は認証済み Console セッション必須で redirect_host / resource(aud) / registration_method(preregistered|dcr|cimd) / phishing_warning を返す。コードは数字 0-9 の 8 桁・TTL 600 秒・単回・照会失敗 5 回/15 分で CO_AUT106（(admin_principal_id, IP) 単位）。待機画面は HttpOnly; Secure; SameSite=Lax Cookie suzume_oauth_wait と GET /authorize/status で紐付け。DCR/CIMD には aud=console を絶対に発行しない。承認は認証済み Console セッション（reauth 単発消費 oauth.decide）またはサーバー端末のローカル suzumectl CLI（Unix socket 0600 / SO_PEERCRED）。",
           "reason": "外部 WebUI を持たず URL 流出・フィッシングによるトークン窃取と管理者昇格を防ぐため（コードは照合専用の短命コード、決裁は別途認証必須、常時利用可能）。"
         },
         {
           "id": "static_bearer_aud_mcp",
           "kind": "extension",
           "summary": "OAuth に加えて静的 Bearer トークン（Opaque・aud=mcp・ハッシュ保存・scope/期限/即時失効付き）を /mcp で受け付ける。",
-          "reason": "OAuth 非対応の MCP クライアント向けの明示的な代替手段。トークンは監査可能な発行口（Admin API）から発行し、他 Audience への流用は禁止する。"
+          "reason": "OAuth 非対応の MCP クライアント向けの明示的な代替手段。トークンは監査可能な発行口（Console API）から発行し、他 Audience への流用は禁止する。"
         },
         {
           "id": "opaque_tokens_only",
@@ -225,14 +226,14 @@
           ],
           "experimental": false,
           "approval_required_flow": {
-            "pending_list": "GET /admin/v0/oauth/dcr/pending",
-            "approve": "POST /admin/v0/oauth/dcr/{client_id}/approve",
-            "deny": "POST /admin/v0/oauth/dcr/{client_id}/deny",
+            "pending_list": "GET /console/v0/oauth/dcr/pending",
+            "approve": "POST /console/v0/oauth/dcr/{client_id}/approve",
+            "deny": "POST /console/v0/oauth/dcr/{client_id}/deny",
             "reauth_action_scope": "oauth.decide",
-            "requires_authenticated_admin_session": true,
+            "requires_authenticated_console_session": true,
             "pending_ttl_sec": 86400,
             "unapproved_authorize_error": "SV_OAU105",
-            "admin_audience_forbidden": true
+            "console_audience_forbidden": true
           }
         },
         {
@@ -278,7 +279,7 @@
         }
       },
       "oauth_authorization_approval": {
-        "flow": "GET /authorize (8-digit code + wait session cookie) -> POST /admin/v0/oauth/code/lookup -> POST /admin/v0/oauth/code/decide",
+        "flow": "GET /authorize (8-digit code + wait session cookie) -> POST /console/v0/oauth/code/lookup -> POST /console/v0/oauth/code/decide",
         "code": {
           "length": 8,
           "charset": "digits 0-9 (leading zero allowed)",
@@ -289,9 +290,9 @@
           "ttl_sec": 600
         },
         "lookup": {
-          "endpoint": "POST /admin/v0/oauth/code/lookup",
-          "requires_authenticated_admin_session": true,
-          "auth": "Admin session cookie + CSRF/Origin, or admin device-key DPoP/RFC 9421; AI tokens forbidden (403 AD_AUT101)",
+          "endpoint": "POST /console/v0/oauth/code/lookup",
+          "requires_authenticated_console_session": true,
+          "auth": "Console session cookie + CSRF/Origin, or console device-key DPoP/RFC 9421; AI tokens forbidden (403 CO_AUT101)",
           "required_response_fields": [
             "request_id",
             "client_id",
@@ -327,8 +328,8 @@
           }
         },
         "decide": {
-          "endpoint": "POST /admin/v0/oauth/code/decide",
-          "requires_authenticated_admin_session": true,
+          "endpoint": "POST /console/v0/oauth/code/decide",
+          "requires_authenticated_console_session": true,
           "reauth": {
             "action_scope": "oauth.decide",
             "single_use": true,
@@ -343,7 +344,7 @@
           "lookup_failures": 5,
           "window_sec": 900,
           "lock_unit": "(admin_principal_id, IP)",
-          "lockout_error": "429 AD_AUT106 with Retry-After",
+          "lockout_error": "429 CO_AUT106 with Retry-After",
           "backoff": "60s doubling, max 15min, auto-release on time",
           "per_code_max_failures": 10,
           "on_per_code_exceeded": "code invalidated -> 410 SV_OAU117"
@@ -358,13 +359,13 @@
           "poll_mismatch_error": "404 SV_OAU107",
           "consumed_on": "first terminal result delivery"
         },
-        "dcr_or_cimd_admin_audience_forbidden": true,
-        "admin_audience_allowed_for": [
+        "dcr_or_cimd_console_audience_forbidden": true,
+        "console_audience_allowed_for": [
           "pre_registered"
         ],
-        "admin_audience_violation_error": "400 SV_OAU112",
+        "console_audience_violation_error": "400 SV_OAU112",
         "local_cli": {
-          "socket": "/run/suzumemcp/admin.sock",
+          "socket": "/run/suzumemcp/console.sock",
           "socket_mode": "0600",
           "socket_owner": "suzumemcp",
           "peer_check": "SO_PEERCRED uid must equal service OS user (or root)",
@@ -375,36 +376,36 @@
           "before_approval_authorize_error": "403 SV_OAU105",
           "before_approval_token_error": "401 SV_OAU109",
           "pending_ttl_sec": 86400,
-          "admin_endpoints": [
-            "GET /admin/v0/oauth/dcr/pending",
-            "GET /admin/v0/oauth/dcr/{client_id}",
-            "POST /admin/v0/oauth/dcr/{client_id}/approve",
-            "POST /admin/v0/oauth/dcr/{client_id}/deny"
+          "console_endpoints": [
+            "GET /console/v0/oauth/dcr/pending",
+            "GET /console/v0/oauth/dcr/{client_id}",
+            "POST /console/v0/oauth/dcr/{client_id}/approve",
+            "POST /console/v0/oauth/dcr/{client_id}/deny"
           ],
           "reauth": {
             "action_scope": "oauth.decide",
             "single_use": true,
             "target_id": "client_id"
           },
-          "requires_authenticated_admin_session": true
+          "requires_authenticated_console_session": true
         }
       }
     },
-    "admin": {
-      "id": "admin",
+    "console": {
+      "id": "console",
       "version": "0.1.0",
       "status": "recommended",
       "mandatory": true,
       "deprecated_at": null,
       "sunset_at": null,
       "replaced_by": null,
-      "endpoint": "/admin/v0",
-      "manifest_url": "/profiles/admin/profile.json",
+      "endpoint": "/console/v0",
+      "manifest_url": "/profiles/console/profile.json",
       "errors": {
-        "prefix": "AD_",
+        "prefix": "CO_",
         "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
         "count": 14,
-        "url": "/profiles/admin/errors.json"
+        "url": "/profiles/console/errors.json"
       },
       "supported_snp": {
         "range": ">=0.2.0 <1.0.0",
@@ -468,13 +469,13 @@
       },
       "divergences": [
         {
-          "id": "admin_reauth_split",
+          "id": "console_reauth_split",
           "kind": "extension",
-          "summary": "重要操作の前に POST /admin/v0/auth/reauth で取得した操作バインド済み短命 reauth_token（X-Suzume-Reauth ヘッダ、既定 300 秒）を必須とする。高リスク操作（oauth.decide / keys.manage / stops.release / admin.credential.manage）は単発消費＋target_id バインド、連続編集系（grants.write / guardrails.write / settings.write / features.write 等）のみ同一 action_scope で 300 秒再利用可。",
+          "summary": "重要操作の前に POST /console/v0/auth/reauth で取得した操作バインド済み短命 reauth_token（X-Suzume-Reauth ヘッダ、既定 300 秒）を必須とする。高リスク操作（oauth.decide / keys.manage / stops.release / admin.credential.manage）は単発消費＋target_id バインド、連続編集系（grants.write / guardrails.write / settings.write / features.write 等）のみ同一 action_scope で 300 秒再利用可。",
           "reason": "セッション乗っ取り時の影響を最小化しつつ、権限・ガードレール連続編集の運用性を保つため。"
         },
         {
-          "id": "admin_passwordless_only",
+          "id": "console_passwordless_only",
           "kind": "extension",
           "summary": "管理者認証は完全パスワードレス（WebAuthn/Passkey 優先＋端末鍵 ECDSA P-256、補助で TOTP）。パスワード認証・パスワード設定用の管理 API は持たず、MFA 紛失時はサーバー SSH 経由のローカル CLI で復旧する。console-web の同一オリジン Cookie セッションは sender-constrained ではない明示的な例外（__Host- 付き SameSite=Strict + CSRF/Origin 検証 + reauth 単発バインドで緩和）。",
           "reason": "パスワード漏えい・総当たり・実装保守リスクを排除し、Passkey と単発 reauth の UX を最大化するため。"
@@ -483,7 +484,7 @@
       "features": [
         {
           "id": "mfa",
-          "config_key": "admin.mfa",
+          "config_key": "console.mfa",
           "default": "webauthn",
           "values": [
             "webauthn",
@@ -493,7 +494,7 @@
         },
         {
           "id": "reauth_ttl",
-          "config_key": "admin.reauth_ttl_sec",
+          "config_key": "console.reauth_ttl_sec",
           "default": 300,
           "min": 60,
           "max": 300,
@@ -501,7 +502,7 @@
         },
         {
           "id": "access_token_ttl",
-          "config_key": "admin.access_token_ttl_sec",
+          "config_key": "console.access_token_ttl_sec",
           "default": 600,
           "min": 300,
           "max": 900,
@@ -509,7 +510,7 @@
         },
         {
           "id": "session_idle_ttl",
-          "config_key": "admin.session_idle_ttl_sec",
+          "config_key": "console.session_idle_ttl_sec",
           "default": 43200,
           "min": 300,
           "max": 86400,
@@ -517,7 +518,7 @@
         },
         {
           "id": "session_max_ttl",
-          "config_key": "admin.session_max_ttl_sec",
+          "config_key": "console.session_max_ttl_sec",
           "default": 86400,
           "min": 300,
           "max": 604800,
@@ -525,14 +526,14 @@
         },
         {
           "id": "refresh_rotation",
-          "config_key": "admin.refresh_rotation",
+          "config_key": "console.refresh_rotation",
           "default": true,
           "reuse_grace_sec": 0,
           "experimental": false
         },
         {
           "id": "allowed_origins",
-          "config_key": "admin.allowed_origins",
+          "config_key": "console.allowed_origins",
           "default": [],
           "experimental": false
         }

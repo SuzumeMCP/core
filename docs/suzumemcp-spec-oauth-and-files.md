@@ -1,4 +1,4 @@
-# SuzumeMCP 確定事項 正本（OAuth・Admin 認証・ファイル系）
+# SuzumeMCP 確定事項 正本（OAuth・Console 認証・ファイル系）
 
 更新日: 2026-12-31（最終確定版・第三者レビュー／Claude たん追加レビュー指摘 全反映）
 
@@ -8,18 +8,18 @@
 - **トークン形式（Opaque 統一）**:
   - Access Token / Refresh Token はすべて **Opaque トークン**（CSPRNG 256 bit・DB には SHA-256 ハッシュのみ保存）。
   - 単一 Server コア構成で毎リクエスト `stops` / `grants` / `guardrails` を評価するため、JWT は使わず、公開鍵配布エンドポイント（JWKS）も提供しない。
-  - DB `tokens` テーブル必須列: `audience`（`mcp` / `api` / `board` / `admin`）、`family_id`、`parent_token_id`、`cnf_jkt`（DPoP / 鍵紐付け）、`used_at`（RT 再利用検知）。
+  - DB `tokens` テーブル必須列: `audience`（`mcp` / `api` / `board` / `console`）、`family_id`、`parent_token_id`、`cnf_jkt`（DPoP / 鍵紐付け）、`used_at`（RT 再利用検知）。
 - **2 方式に両対応**:
-  - **事前登録方式（`client_id` + `client_secret`）**: Admin API 経由で発行。`client_secret` はハッシュのみ保存。
+  - **事前登録方式（`client_id` + `client_secret`）**: Console API 経由で発行。`client_secret` はハッシュのみ保存。
   - **自動設定方式（DCR `/register`・CIMD）**: PKCE `S256` 必須（`plain` 拒否）。`dcr_mode: "disabled" | "approval_required" | "open" | "initial_access_token"`（既定 `"disabled"`）＋レート制限・上限・未使用クライアント TTL 自動掃除。CIMD は HTTPS 必須・接続直前 IP 検証による SSRF 多層防御・リダイレクト拒否。
-  - **DCR / CIMD クライアントには `aud=admin` を絶対に発行しない**: `aud=admin` の OAuth 発行は**事前登録（`pre_registered`）の信頼済み Admin クライアント**（`console-web` / `console-android`）に限定する。DCR 登録（`/register`）で `resource` または `scope` に admin audience を含む要求は `400 SV_OAU112`（`invalid_scope`）で拒否し、CIMD メタデータに admin 系 scope が宣言されていても無視したうえ登録を拒否する（`SV_OAU115`）。`/authorize` でも DCR / CIMD クライアントの `resource=admin` 要求は `SV_OAU112` で拒否する。
+  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**: `aud=console` の OAuth 発行は**事前登録（`pre_registered`）の信頼済み Console クライアント**（`console-web` / `console-android`）に限定する。DCR 登録（`/register`）で `resource` または `scope` に console audience を含む要求は `400 SV_OAU112`（`invalid_scope`）で拒否し、CIMD メタデータに console 系 scope が宣言されていても無視したうえ登録を拒否する（`SV_OAU115`）。`/authorize` でも DCR / CIMD クライアントの `resource=console` 要求は `SV_OAU112` で拒否する。
 - **DCR `approval_required` の承認フロー（確定）**:
   - `/register` は `dcr_mode: "approval_required"` のとき、`201 Created` で `client_id` / `client_secret` / `client_id_issued_at` に加え **`registration_status: "pending_approval"`** を返す。**承認前は利用不可**（`/authorize` → `403 SV_OAU105`、`/token` → `401 SV_OAU109`）。
-  - 未承認クライアントの一覧・詳細・承認・却下は **Admin API** で行う（**認証済み Admin セッション必須**。AI 主体のトークン・OAuth クライアントではアクセス不可）:
-    - `GET /admin/v0/oauth/dcr/pending` — 未承認クライアント一覧。各要素に `client_id`, `client_name`, `redirect_uris[]`, `redirect_hosts[]`, `grant_types`, `scope`, `token_endpoint_auth_method`, `registration_method: "dcr"`, `client_uri`, `created_at`, `expires_at`, `remaining_sec`, `phishing_warning` を返す。
-    - `GET /admin/v0/oauth/dcr/{client_id}` — 未承認クライアント詳細（登録メタデータ全文＋警告）。
-    - `POST /admin/v0/oauth/dcr/{client_id}/approve` — 承認（`{ "approve": true }` 任意）。**認証済み Admin セッション＋`reauth` 単発消費（`action_scope: "oauth.decide"`, `target_id: client_id`）必須**。未承認一覧から消え、`registration_status: "approved"` になる。監査ログ `oauth.dcr.approved`。
-    - `POST /admin/v0/oauth/dcr/{client_id}/deny` — 却下（任意の `reason`）。同上の認証＋`reauth` 必須。クライアント登録は即時削除（`client_id` は再利用不可）し、監査ログ `oauth.dcr.denied`。
+  - 未承認クライアントの一覧・詳細・承認・却下は **Console API** で行う（**認証済み Console セッション必須**。AI 主体のトークン・OAuth クライアントではアクセス不可）:
+    - `GET /console/v0/oauth/dcr/pending` — 未承認クライアント一覧。各要素に `client_id`, `client_name`, `redirect_uris[]`, `redirect_hosts[]`, `grant_types`, `scope`, `token_endpoint_auth_method`, `registration_method: "dcr"`, `client_uri`, `created_at`, `expires_at`, `remaining_sec`, `phishing_warning` を返す。
+    - `GET /console/v0/oauth/dcr/{client_id}` — 未承認クライアント詳細（登録メタデータ全文＋警告）。
+    - `POST /console/v0/oauth/dcr/{client_id}/approve` — 承認（`{ "approve": true }` 任意）。**認証済み Console セッション＋`reauth` 単発消費（`action_scope: "oauth.decide"`, `target_id: client_id`）必須**。未承認一覧から消え、`registration_status: "approved"` になる。監査ログ `oauth.dcr.approved`。
+    - `POST /console/v0/oauth/dcr/{client_id}/deny` — 却下（任意の `reason`）。同上の認証＋`reauth` 必須。クライアント登録は即時削除（`client_id` は再利用不可）し、監査ログ `oauth.dcr.denied`。
   - 承認・却下の対象が存在しない／既に決裁済み: `404 SV_REQ106` / `409 SV_OAU115`（`detail.state` に `approved`/`denied`）。未承認のまま **24 時間**（`oauth.dcr_pending_ttl_sec` 既定 `86400`）経過した登録は自動削除する。
   - ローカル端末の `suzumectl` CLI からも同じ操作が可能（`suzumectl oauth dcr pending|approve <client_id>|deny <client_id>`。実行権限は §1 末尾の CLI 権限に従う）。
 - **8 桁コード承認フロー（Web 管理画面なし・URL 流出／フィッシング対策・常時 2 ステップ・一覧 API なし）**:
@@ -27,24 +27,24 @@
     - 文字種: **数字 `0-9` の 8 桁固定**（先頭 `0` を許容。10^8 = 1 億通り・約 26.6 bit）。**CSPRNG で一様生成**し、DB には **HMAC-SHA-256（サーバー秘密鍵）ハッシュのみ**保存（平文は `/authorize` の待機画面に 1 回だけ表示、ログ・URL に残さない）。
     - 有効期限（TTL）: **600 秒（10 分）**。待機画面は残り時間をカウントダウン表示し、期限切れは再認可を促す。期限切れコードの照会・決裁は `410 SV_OAU117`。
     - 単回使用: 決裁（`approve`/`deny`）で即時消費。認可リクエスト 1 件につきコード 1 本、コード 1 本につき保留リクエスト 1 件（1:1 バインド）。
-    - 試行回数上限・ロックアウト: **照会（`lookup`）失敗 5 回 / 15 分**（窓はスライディング）でロックし **`429 AD_AUT106`**（`Retry-After` 付与）を返す。**ロックアウト単位は `(admin_principal_id, IP)`**（IP は信頼済みプロキシからの `CF-Connecting-IP`）。段階バックオフ（60 秒 → 倍増 → 上限 15 分）で**時間経過により自動解除**し、アカウント単独の恒久ロックはしない。照会成功で失敗カウンタをリセット。**同一コードに対する照会失敗が通算 10 回**に達したら当該コードを即時失効させる（以後の照会は `410 SV_OAU117`）。
+    - 試行回数上限・ロックアウト: **照会（`lookup`）失敗 5 回 / 15 分**（窓はスライディング）でロックし **`429 CO_AUT106`**（`Retry-After` 付与）を返す。**ロックアウト単位は `(admin_principal_id, IP)`**（IP は信頼済みプロキシからの `CF-Connecting-IP`）。段階バックオフ（60 秒 → 倍増 → 上限 15 分）で**時間経過により自動解除**し、アカウント単独の恒久ロックはしない。照会成功で失敗カウンタをリセット。**同一コードに対する照会失敗が通算 10 回**に達したら当該コードを即時失効させる（以後の照会は `410 SV_OAU117`）。
   - **`/authorize`（認可開始）**: アクセスが来たら 8 桁コードだけを表示して待機（保留中リクエスト一覧 API や他情報の露出はなし。承認前は認可コード・トークンを発行しない）。
   - **待機セッション Cookie（待機画面と承認結果の紐付け・確定）**:
     - `/authorize` の待機画面発行時に、**`HttpOnly; Secure; SameSite=Lax`** の待機セッション Cookie **`suzume_oauth_wait`**（CSPRNG 128 bit 以上、値は DB にハッシュ保存、認可リクエストと 1:1、TTL 600 秒）を発行する（`Path=/authorize`・`Max-Age=600`）。
     - 待機画面のポーリングは **`GET /authorize/status?request_id=<opaque_id>`** で行い、**同一の待機セッション Cookie が一致する場合に限り**状態（`pending` / `approved` / `denied` / `expired`）を返す。Cookie 不一致・不在は `404 SV_OAU107`（存在を漏らさない）。`request_id` のみ知る第三者は状態を取得できない。
     - 承認後の最終結果は、この待機セッションに紐づいた画面へ一度だけ配信する（`approved` なら `Location: <redirect_uri>?code=...&state=...&iss=...`、`denied` なら `redirect_uri?error=access_denied&state=...`、`expired` なら待機画面でエラー表示）。結果配信後に Cookie は失効・消去する。
-  - **Step 1（照会・`POST /admin/v0/oauth/code/lookup`）**:
-    - **認証済み Admin セッション必須**（`console-web` の `HttpOnly; Secure; SameSite=Strict` セッション Cookie＋CSRF トークン／`Origin` 検証、または Admin 端末鍵 DPoP／RFC 9421）。未認証は `401 AD_AUT105`、CSRF 不正は `403 AD_AUT103`、AI 主体トークンは `403 AD_AUT101`。
+  - **Step 1（照会・`POST /console/v0/oauth/code/lookup`）**:
+    - **認証済み Console セッション必須**（`console-web` の `HttpOnly; Secure; SameSite=Strict` セッション Cookie＋CSRF トークン／`Origin` 検証、または Console 端末鍵 DPoP／RFC 9421）。未認証は `401 CO_AUT105`、CSRF 不正は `403 CO_AUT103`、AI 主体トークンは `403 CO_AUT101`。
     - 入力 `{ "code": "12345678" }`。**応答に必ず含める項目**: `request_id`, `client_id`, `client_name`, `redirect_uri`, **`redirect_host`**（`redirect_uri` のスキーム・ホスト・ポート）, **`resource`（`aud`）**, **`registration_method`（`"pre_registered"` / `"dcr"` / `"cimd"`）**, `scope`（配列＋原文）, `created_at`, `expires_at`, **`remaining_sec`**, **`phishing_warning`**（`{ "level": "none" | "caution" | "danger", "reasons": [...], "message_ja": "..." }`）。
-    - **フィッシング警告（`phishing_warning`）**: 次のいずれかで `caution`、複数該当または高リスクで `danger` とする: ① `registration_method` が `dcr` または `cimd`、② `resource` が高権限（`aud=admin`・書込/破壊系 scope を含む）、③ `scope` に書込・実行・破壊系（`file_write`, `command_run`, `window_input` 等）を含む、④ `redirect_host` が loopback（`127.0.0.1`/`[::1]`/`localhost`）以外、⑤ `client_name` が既知の信頼済みクライアント名と類似。警告は決裁画面に赤字・確認文とともに表示し、`danger` の場合は決裁 API に **`acknowledge_redirect_host: true`**（リダイレクト先ホストを確認したチェック）が無いと `400 SV_REQ102` で拒否する。
-    - レート制限・失敗ロック `AD_AUT106` 必須（上記コード仕様の回数・単位）。
-  - **Step 2（決裁・`POST /admin/v0/oauth/code/decide`）**:
+    - **フィッシング警告（`phishing_warning`）**: 次のいずれかで `caution`、複数該当または高リスクで `danger` とする: ① `registration_method` が `dcr` または `cimd`、② `resource` が高権限（`aud=console`・書込/破壊系 scope を含む）、③ `scope` に書込・実行・破壊系（`file_write`, `command_run`, `window_input` 等）を含む、④ `redirect_host` が loopback（`127.0.0.1`/`[::1]`/`localhost`）以外、⑤ `client_name` が既知の信頼済みクライアント名と類似。警告は決裁画面に赤字・確認文とともに表示し、`danger` の場合は決裁 API に **`acknowledge_redirect_host: true`**（リダイレクト先ホストを確認したチェック）が無いと `400 SV_REQ102` で拒否する。
+    - レート制限・失敗ロック `CO_AUT106` 必須（上記コード仕様の回数・単位）。
+  - **Step 2（決裁・`POST /console/v0/oauth/code/decide`）**:
     - 入力 `{ "request_id"（または "code"）, "decision": "approve" | "deny", "acknowledge_redirect_host"?: true, "reason"?: "..." }`。
-    - **認証済み Admin セッション＋`reauth` 単発消費（`action_scope: "oauth.decide"`, `target_id` = 内部 `request_id`）**を必須とする。`approve` は認可コードを発行し待機セッションへ配信、`deny` は RFC 6749 §4.1.2.1 に従い `redirect_uri?error=access_denied` でリダイレクト（`SV_OAU108`）。
+    - **認証済み Console セッション＋`reauth` 単発消費（`action_scope: "oauth.decide"`, `target_id` = 内部 `request_id`）**を必須とする。`approve` は認可コードを発行し待機セッションへ配信、`deny` は RFC 6749 §4.1.2.1 に従い `redirect_uri?error=access_denied` でリダイレクト（`SV_OAU108`）。
     - 既決裁の再決裁は `409 SV_APR104`、期限切れは `410 SV_OAU117`、不存在は `404 SV_OAU107`。
   - **状態遷移**: `issued（待機・コード発行, 600s）` → `looked_up（照会済み）` → `approved | denied | expired | invalidated（失敗 10 回）`。`approved` で認可コード（RFC 6749 の短命コード）発行 → `/token` で Opaque トークン交換。どの段階でもトークンは決裁後にしか発行されない。
 - **ローカル `suzumectl` CLI の実行権限（確定）**:
-  - Server と同一ホスト上の **Unix ドメインソケット `/run/suzumemcp/admin.sock`（mode `0600`、owner = Server サービス OS ユーザー `suzumemcp` の単一所有）** を介してのみ管理操作（`suzumectl admin recover`・`suzumectl oauth code approve`・`suzumectl oauth dcr pending|approve|deny` 等）を実行できる。
+  - Server と同一ホスト上の **Unix ドメインソケット `/run/suzumemcp/console.sock`（mode `0600`、owner = Server サービス OS ユーザー `suzumemcp` の単一所有）** を介してのみ管理操作（`suzumectl admin recover`・`suzumectl oauth code approve`・`suzumectl oauth dcr pending|approve|deny` 等）を実行できる。
   - Server は接続ごとに **`SO_PEERCRED` でピア UID を検証し、サービス OS ユーザー（`suzumemcp`）と root 以外は `EPERM` で拒否**する。CLI バイナリ自体は root 所有 `0755`（全ユーザー実行可）でもソケットへ接続できなければ何もできない。
   - したがって実質的に **サーバーの OS ユーザー `suzumemcp` としてログイン（SSH）できる者、または `sudo -u suzumemcp` を使える管理者のみ**が実行可能。ソケット設置ディレクトリ `/run/suzumemcp` は `0750 suzumemcp:suzumemcp`、起動時に systemd の `RuntimeDirectory=` で再作成。リモートからの CLI 実行は SSH 経由のみで、TCP リッスンはしない。
   - `console-ssh` の管理者アカウントと `suzumemcp` サービスユーザーは別 OS ユーザーとし、SSH ログインできるグループはサーバー管理者に限定する。
@@ -53,7 +53,7 @@
   - **`console-web` 必須要件**: マルチタブ・回線瞬断での同時リフレッシュによる誤失効を防ぐため、**Web Locks API / `BroadcastChannel`（single-flight ミューテックス）** でタブ間のリフレッシュを 1 本化する。
 - **セキュリティ維持**: RFC 9207 `iss`（不一致はクライアント側で中止）、RFC 8707 `resource` による Audience 分離、RFC 6750（**`401` の `WWW-Authenticate` には欠落・不正・期限切れいずれも `resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"` を付与**。欠落時は `error` なし、不正・期限切れ（`SV_OAU102`）時は `error="invalid_token"`、`403` スコープ不足は `error="insufficient_scope"` ＋ `scope` ＋ `resource_metadata`）、DPoP（RFC 9449）。
 
-## 2. Admin 認証（完全パスワードレス・最高水準）
+## 2. Console 認証（完全パスワードレス・最高水準）
 
 - **完全パスワードレス**: パスワード認証 API は持たない（パスワード設定・変更用の管理 API も存在しない）。
 - **MFA**: WebAuthn / Passkey（`userVerification: "required"`）優先、TOTP（RFC 6238・SHA-1/6 桁/30 秒・±1 ステップ・暗号化保管・`used_totp_step` リプレイ防止）をフォールバック。
@@ -61,20 +61,20 @@
   - `device_key_rfc9421`: **`ecdsa-p256-sha256`**（SNP `v0.2.0` と同一。raw `r||s` 64 byte 統一、DER 混在禁止）。
   - `DPoP`（RFC 9449）: **`ES256`**（`none` / `HS*` 禁止、秘密鍵パラメータ `d` 混入拒否）。
   - Ed25519 は契約署名鍵・製品リリース署名鍵専用であり、端末鍵署名には使わない。
-- **DPoP 検証必須項目**: `typ: "dpop+jwt"`、`htm`、`htu`（query/fragment 除外・`public_url` 基準）、`jti`（リプレイ検知）、`iat`（±60 秒）、`ath`（定数時間比較）、`DPoP-Nonce`（`401 AD_AUT109` / `SV_OAU120`、`retryable: true`）、`cnf.jkt` 紐付け。
-- **RFC 9421 検証必須項目**: `@method`, `@authority`, `@path`, `@query`（存在時）, `content-digest`（ボディ有時は RFC 9530 SHA-256）, `authorization`（Bearer 併用時）、`created`（±60 秒）、`nonce`（16 byte 以上・単発消費）、`keyid`、`alg`、**`tag: "suzume-admin"`**（SNP の `"suzume-node"` と分離してクロスプロトコルリプレイを防止）。
+- **DPoP 検証必須項目**: `typ: "dpop+jwt"`、`htm`、`htu`（query/fragment 除外・`public_url` 基準）、`jti`（リプレイ検知）、`iat`（±60 秒）、`ath`（定数時間比較）、`DPoP-Nonce`（`401 CO_AUT109` / `SV_OAU120`、`retryable: true`）、`cnf.jkt` 紐付け。
+- **RFC 9421 検証必須項目**: `@method`, `@authority`, `@path`, `@query`（存在時）, `content-digest`（ボディ有時は RFC 9530 SHA-256）, `authorization`（Bearer 併用時）、`created`（±60 秒）、`nonce`（16 byte 以上・単発消費）、`keyid`、`alg`、**`tag: "suzume-console"`**（SNP の `"suzume-node"` と分離してクロスプロトコルリプレイを防止）。
 - **トークン・セッション寿命**:
   - `oauth.access_token_ttl_sec`（MCP/API/Board 向け）: 既定 `3600` 秒。
-  - `admin.access_token_ttl_sec`（`aud=admin`）: 既定 `600` 秒（`300〜900` 秒）。
-  - `admin.session_idle_ttl_sec`: 既定 `43200` 秒（12 時間）/ `admin.session_max_ttl_sec`: 既定 `86400` 秒（上限 7 日）。
-- **`reauth` プロトコル（`POST /admin/v0/auth/reauth` → `X-Suzume-Reauth` ヘッダ）**:
+  - `console.access_token_ttl_sec`（`aud=console`）: 既定 `600` 秒（`300〜900` 秒）。
+  - `console.session_idle_ttl_sec`: 既定 `43200` 秒（12 時間）/ `console.session_max_ttl_sec`: 既定 `86400` 秒（上限 7 日）。
+- **`reauth` プロトコル（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth` ヘッダ）**:
   - 入力: `{ action_scope, target_id?, challenge_id?, mfa_proof }` → 出力: 短命 `reauth_token`（CSPRNG 256 bit・DB はハッシュ保存・`Cache-Control: no-store`）。
   - **単発消費＋`target_id` バインド必須**: `oauth.decide`（8 桁コード決裁および **DCR クライアント承認/却下**、`target_id` = `request_id` または `client_id`）、`keys.manage`（鍵/MFA 登録・削除）、`stops.release`（緊急停止解除）、`admin.credential.manage`。
   - **同一 `action_scope` で 300 秒再利用可**: `grants.write`、`guardrails.write`、`settings.write`、`features.write`、`mcp_aliases.write`、`manifest.approve`、`files.force_delete`、`nodes.revoke`、`principals.wake`、`screenshots.delete`。
 - **MFA 紛失時リカバリ & ロックアウト防止**:
   - **使い捨てリカバリコードは不要**（サーバー SSH 経由のローカル `suzumectl admin recover --principal <id>` で復旧。全既存セッション/RT を強制失効し、監査ログに `recovery_via_cli` を記録）。実行権限は §1 末尾のとおり `suzumemcp` OS ユーザー／root 限定。
-  - 最後の Admin 資格情報・最後の MFA 要素の削除/停止は `AD_RES103`（409）で拒否。
-  - 失敗ロックアウト（`AD_AUT106`）は `(principal_id, IP)` 単位の段階バックオフ（例: 5 回失敗→60 秒、倍増・上限 15 分）で**時間経過による自動解除**を必須とし、DoS による恒久ロックを防ぐ。
+  - 最後の Console 資格情報・最後の MFA 要素の削除/停止は `CO_RES103`（409）で拒否。
+  - 失敗ロックアウト（`CO_AUT106`）は `(principal_id, IP)` 単位の段階バックオフ（例: 5 回失敗→60 秒、倍増・上限 15 分）で**時間経過による自動解除**を必須とし、DoS による恒久ロックを防ぐ。
 - **クライアント別保管**:
   - `console-web`: 同一オリジン配信での `__Host-` プレフィックス付き `HttpOnly; Secure; SameSite=Strict` Cookie＋CSRF/`Origin` 検証（別オリジン時のみ `allowed_origins` 明示）。
   - **`console-web` の Cookie セッションは sender-constrained ではない（明示的な例外）**: ブラウザの標準 Cookie モデルに依存し、端末鍵を要求する DPoP / RFC 9421（`console-android` / `console-cli`）と同等の「最高水準」要件の対象外であると明記する。緩和策として `__Host-` 付き Cookie、`SameSite=Strict`、`Origin` / `Sec-Fetch-Site` 検証、CSRF トークン、アイドル 12h／最大 24h、`reauth` の単発・`target_id` バインド、セッションへの端末情報（UA ハッシュ＋初回 IP）紐付けと変化時の再認証を必須とする。
@@ -122,7 +122,7 @@
 - **`/f/` 機能 OFF 時は Server 側機能無効として `SV_AUT104`（`FEATURE_DISABLED`, `layer: disabled`, HTTP 403）** を返す（`NP_AUT205` は使わない）。
 
 ### RO WebDAV（`/dav/`・読み取り専用）
-- TLS (HTTPS) 必須。Basic Auth は専用アプリパスワード限定（定数時間比較、OAuth Bearer / Admin セッション流用禁止）。`(IP)` と `(username, IP)` の両軸レート制限。
+- TLS (HTTPS) 必須。Basic Auth は専用アプリパスワード限定（定数時間比較、OAuth Bearer / Console セッション流用禁止）。`(IP)` と `(username, IP)` の両軸レート制限。
 - `OPTIONS` は `DAV: 1`、書込系・`PROPPATCH`/`LOCK`/`UNLOCK` は `405`（`SV_DAV101`、`Allow` 付与）。`PROPFIND Depth: infinity` は `403`。`PROPFIND` ボディ上限 64 KiB・外部エンティティ/DTD 無効化（XXE 対策）。
 - 権限フィルタ外パスへの直接アクセスは **`403`（`SV_DAV102`）**。ただし **`detail` に実パス・`deny_paths` ルール・内部 `node_id` を含めず、親 `PROPFIND` 列挙にも一切出さない**。
 - **メール添付の例外閲覧ファイルは `/dav/` には非露出**。

@@ -8,7 +8,7 @@
 
 ## 1. アーキテクチャ全体原則
 
-- **1 コア・薄い複数入口**: ドメインロジック（OAuth・主体・多層ガードレール・CAS・Mail・Board・イベント `seq`・Node 調停・監査ログ）は Server コア層に 1 か所だけ置き、`/mcp`・`/node/v0`・`/admin/v0`・`/api/v0`・`/f`・`/dav` は薄いアダプタにする。MCP から内部 REST を擬似 HTTP 呼び出しする構成は廃止する。
+- **1 コア・薄い複数入口**: ドメインロジック（OAuth・主体・多層ガードレール・CAS・Mail・Board・イベント `seq`・Node 調停・監査ログ）は Server コア層に 1 か所だけ置き、`/mcp`・`/node/v0`・`/console/v0`・`/api/v0`・`/f`・`/dav` は薄いアダプタにする。MCP から内部 REST を擬似 HTTP 呼び出しする構成は廃止する。
 - **Node の単位**: **1 接続鍵（1 プロセス）＝ 1 Node**。物理 PC や論理グループでまとめたい場合は Server 側の Node グループで管理する。
 - **ID 形式と予約語**: すべての識別子を `node_id` に統一（`device_id` は廃止）。`node_id` / `file_id` / `group_id` 等はプレフィックス付き ULID/UUID（例: `node_01J...`）を採用し、`pairings` / `requests` / `stats` 等の静的パス語を予約語として拒否する。
 - **外部サービス依存は Server 本体から切り離す**:
@@ -22,9 +22,9 @@
 - **認証の一本化と Audience 分離**:
   - Node 登録: SNP `/node/v0/pair`（RFC 9421 署名＋任意 HPKE E2EE）
   - AI / クライアント登録: OAuth 2.0（事前登録 `client_id`+`secret`、および DCR/CIMD＋PKCE `S256` 必須・`plain` 拒否）。RFC 8707 `resource` による Audience 分離を強制し、`/mcp`・`/api/v0`・`/dav/` 間のトークン流用を禁止する。
-  - 管理者（WebUI / CLI）: **完全パスワードレス**管理者認証（WebAuthn/Passkey 優先＋TOTP フォールバック＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）**。DPoP `ES256` / RFC 9421 `tag: "suzume-admin"`）。重要操作は `POST /admin/v0/auth/reauth`（`X-Suzume-Reauth`）必須。リカバリコードは不要（サーバー SSH → `suzumectl admin recover`）。
+  - 管理者（Console: WebUI / CLI / 将来のネイティブアプリ）: **完全パスワードレス**な Console 認証（WebAuthn/Passkey 優先＋TOTP フォールバック＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）**。DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。重要操作は `POST /console/v0/auth/reauth`（`X-Suzume-Reauth`）必須。リカバリコードは不要（サーバー SSH → `suzumectl admin recover`）。
   - トークン形式: 全 Access / Refresh Token を **Opaque トークン**（CSPRNG 256 bit・DB ハッシュ保存）に統一。JWT は使わず、公開鍵配布エンドポイント（JWKS）も提供しない。
-  - **OAuth 承認・DCR**: 8 桁コードは数字 `0-9` の 8 桁固定（CSPRNG・HMAC-SHA-256 保存）・TTL 600 秒・単回使用・照会失敗 5 回 / 15 分で `429 AD_AUT106`（単位 `(admin_principal_id, IP)`・上限 15 分で自動解除）。`lookup` は認証済み Admin セッション必須で、`client_name` / `redirect_uri` / `redirect_host` / `resource`（`aud`）/ `registration_method`（`pre_registered` / `dcr` / `cimd`）/ `scope` / 作成時刻・残り時間 / `phishing_warning` を必ず返す。**DCR / CIMD クライアントには `aud=admin` を絶対に発行しない**。DCR `approval_required` は Admin API（`GET /admin/v0/oauth/dcr/pending`・`POST /admin/v0/oauth/dcr/{client_id}/approve` / `deny`、`reauth` 単発消費 `oauth.decide`）で承認し、承認前の `/authorize` は `403 SV_OAU105`。待機画面は `HttpOnly; Secure; SameSite=Lax` Cookie `suzume_oauth_wait` と `GET /authorize/status` で承認結果と紐付け、ローカル `suzumectl` CLI は `/run/suzumemcp/admin.sock`（`0600`・owner `suzumemcp`・`SO_PEERCRED`）で OS ユーザーを限定する。詳細は `suzumemcp-spec-oauth-and-files.md` §1。
+  - **OAuth 承認・DCR**: 8 桁コードは数字 `0-9` の 8 桁固定（CSPRNG・HMAC-SHA-256 保存）・TTL 600 秒・単回使用・照会失敗 5 回 / 15 分で `429 CO_AUT106`（単位 `(admin_principal_id, IP)`・上限 15 分で自動解除）。`lookup` は認証済み Console セッション必須で、`client_name` / `redirect_uri` / `redirect_host` / `resource`（`aud`）/ `registration_method`（`pre_registered` / `dcr` / `cimd`）/ `scope` / 作成時刻・残り時間 / `phishing_warning` を必ず返す。**DCR / CIMD クライアントには `aud=console` を絶対に発行しない**。DCR `approval_required` は Console API（`GET /console/v0/oauth/dcr/pending`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`、`reauth` 単発消費 `oauth.decide`）で承認し、承認前の `/authorize` は `403 SV_OAU105`。待機画面は `HttpOnly; Secure; SameSite=Lax` Cookie `suzume_oauth_wait` と `GET /authorize/status` で承認結果と紐付け、ローカル `suzumectl` CLI は `/run/suzumemcp/console.sock`（`0600`・owner `suzumemcp`・`SO_PEERCRED`）で OS ユーザーを限定する。詳細は `suzumemcp-spec-oauth-and-files.md` §1。
   - RO WebDAV: スコープ限定アプリパスワード（Basic Auth + HTTPS 必須 + ブルートフォース防御）。
 
 ### 1.1 統一エラー構造と `errors.json` 対応（全 145 件）
@@ -34,7 +34,7 @@
 | :--- | :--- | :--- |
 | `disabled` | `NP_AUT205`（`disabled[]` 時）/ `SV_AUT103` / `SV_AUT104` | `disabled[]`・Server 機能フラグによる既定拒否（`/f/` OFF は `SV_AUT104`） |
 | `stop` | `NP_AUT207` / `NP_AUT205`（stop 時）/ `SV_GRD103` | 緊急停止ルールによる拒否 |
-| `grant` | `NP_AUT205`（grant 時）/ `SV_AUT101` / `SV_AUT102` / `SV_DAV102` / `AD_AUT101` / `BO_AUT101` | 権限不足・Audience 不一致・既定拒否 |
+| `grant` | `NP_AUT205`（grant 時）/ `SV_AUT101` / `SV_AUT102` / `SV_DAV102` / `CO_AUT101` / `BO_AUT101` | 権限不足・Audience 不一致・既定拒否 |
 | `guardrail` | `NP_AUT205`（guardrail 時）/ `NP_OPS701` / `NP_OPS702` / `NP_OPS711` / `NP_OPS715` / `SV_GRD101` / `SV_GRD102` | `deny_paths`・symlink 脱出・`command_rules` 拒否 |
 | `sign` | `NP_JOB503` (`RESOURCE_BUSY`) / `NP_AUT205`（表札 `forbidden` 時） | 表札（`in_use` / `forbidden`）および排他ロック競合 |
 | `approval` | `NP_JOB502` / `SV_APR101`〜`104`（承認待ちは非エラー `status: "pending"`） | 人の明示承認が必要な操作・承認却下・未承認操作定義 |
@@ -59,15 +59,15 @@
 | GET | `/.well-known/oauth-protected-resource` | public | OAuth 保護リソースメタデータ（共通） |
 | GET | `/.well-known/oauth-protected-resource/mcp` | public | `/mcp` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/suzume-mcp` | public | 4 Profile 索引（正本は `/profiles/{id}/profile.json`） |
-| GET | `/profiles/{id}/profile.json` | public | 各 Profile マニフェスト（`mcp`/`admin`/`api`/`board`） |
+| GET | `/profiles/{id}/profile.json` | public | 各 Profile マニフェスト（`mcp`/`console`/`api`/`board`） |
 | GET | `/profiles/{id}/errors.json` | public | 各 Profile エラーカタログ |
 | GET | `/errors/sv.json` | public | Server 共通エラーカタログ（57 件） |
 | GET | `/errors/np.json` | public | SNP ラップエラーカタログ（55 件） |
 | GET | `/.well-known/oauth-protected-resource/api` | public | `/api/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/oauth-protected-resource/board` | public | `/board/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/oauth-authorization-server` | public | OAuth 認可サーバーメタデータ（RFC 9207 `iss` 含む） |
-| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU105`・`/token` は `401 SV_OAU109`。未承認 24 時間で自動削除**。**DCR で admin audience（`resource` / `scope`）を要求する登録は `400 SV_OAU112` で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化 |
-| GET | `/authorize` | public | OAuth 認可リクエスト受付。**8 桁コード（数字 `0-9`・CSPRNG・TTL 600 秒・単回）のみを表示して待機**（承認前は認可コード・トークンを発行しない。PKCE `S256` 必須・`plain` 拒否、`redirect_uri` 完全一致、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。待機セッション Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB はハッシュ保存）を発行し、待機画面と承認結果を紐付ける。**DCR / CIMD クライアントの `resource=admin` 要求は `400 SV_OAU112` で拒否** |
+| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU105`・`/token` は `401 SV_OAU109`。未承認 24 時間で自動削除**。**DCR で console audience（`resource` / `scope`）を要求する登録は `400 SV_OAU112` で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化 |
+| GET | `/authorize` | public | OAuth 認可リクエスト受付。**8 桁コード（数字 `0-9`・CSPRNG・TTL 600 秒・単回）のみを表示して待機**（承認前は認可コード・トークンを発行しない。PKCE `S256` 必須・`plain` 拒否、`redirect_uri` 完全一致、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。待機セッション Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB はハッシュ保存）を発行し、待機画面と承認結果を紐付ける。**DCR / CIMD クライアントの `resource=console` 要求は `400 SV_OAU112` で拒否** |
 | GET | `/authorize/status` | public（待機セッション Cookie 必須） | 待機画面のポーリング。`?request_id=<opaque_id>`＋一致した `suzume_oauth_wait` Cookie のときだけ `pending` / `approved` / `denied` / `expired` を返す（不一致・欠落は `404 SV_OAU107`）。結果配信は 1 回限りで Cookie 失効 |
 | POST | `/token` | クライアント認証 / PKCE / DPoP | Opaque トークン発行・リフレッシュトークンローテーション（**再利用検知時は 0 秒グレースでファミリー全体を即失効**、`SV_OAU103`） |
 | POST | `/revoke` | クライアント認証 | トークン失効（RFC 7009） |
@@ -114,136 +114,138 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 
 ※ 備考: SNP `v0.2.0` 仕様上の `/node/v0/streams` は v0.2 以降の予約枠。
 
-### 2.4 管理者入口（`/admin/v0` — Suzume Admin API）
-人間の管理者（WebUI / CLI）専用。OpenAPI（`openapi-admin.yaml`）＋ SSE イベントスキーマとして分離公開する。AI 主体のトークンではアクセス不可。
+### 2.4 管理者入口（`/console/v0` — Suzume Console API）
+人間の管理者（Console: WebUI / CLI / 将来のネイティブアプリ）専用。OpenAPI（`openapi-console.yaml`）＋ SSE イベントスキーマとして分離公開する。AI 主体のトークンではアクセス不可。Console は Web / CLI に加え将来 Android / iOS などのネイティブアプリを作る予定で、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。リアルタイム配信は**必要になるまで SSE のみ**（`/console/v0/events`）。Console クライアントは接続時に `GET /api/v0/meta` で Server の `api_version`・`features` を確認する。詳細は `suzumemcp-compatibility.md`。
 
-**再認証（`reauth`）必須範囲（`POST /admin/v0/auth/reauth` → `X-Suzume-Reauth` ヘッダ、既定 TTL 300 秒）**:
-- **単発消費＋`target_id` バインド必須**: `POST /admin/v0/oauth/code/decide`（`oauth.decide`、`target_id`=`request_id`）、**DCR 承認/却下 `POST /admin/v0/oauth/dcr/{client_id}/approve` / `deny`（`oauth.decide`、`target_id`=`client_id`）**、端末鍵・MFA 登録/削除（`keys.manage`）、`stops` 解除（`stops.release`）、Admin 資格情報管理（`admin.credential.manage`）。
-- **同一 `action_scope` で 300 秒再利用可**: `grants` / `guardrails` / `settings` / `features` / `mcp-aliases` 変更、`manifest/operations`・`manifest/docs` 承認、`/admin/v0/files` 強制削除、Node 失効/削除（`DELETE /admin/v0/nodes/{id}`）、WakeUP 設定変更（`PUT /admin/v0/principals/{id}/wake`）、画面ログ即時削除（`DELETE /admin/v0/screenshots/{id}`）。
+**再認証（`reauth`）必須範囲（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth` ヘッダ、既定 TTL 300 秒）**:
+- **単発消費＋`target_id` バインド必須**: `POST /console/v0/oauth/code/decide`（`oauth.decide`、`target_id`=`request_id`）、**DCR 承認/却下 `POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（`oauth.decide`、`target_id`=`client_id`）**、端末鍵・MFA 登録/削除（`keys.manage`）、`stops` 解除（`stops.release`）、Console 資格情報管理（`admin.credential.manage`）。
+- **同一 `action_scope` で 300 秒再利用可**: `grants` / `guardrails` / `settings` / `features` / `mcp-aliases` 変更、`manifest/operations`・`manifest/docs` 承認、`/console/v0/files` 強制削除、Node 失効/削除（`DELETE /console/v0/nodes/{id}`）、WakeUP 設定変更（`PUT /console/v0/principals/{id}/wake`）、画面ログ即時削除（`DELETE /console/v0/screenshots/{id}`）。
 
 | 分類 | Method | Path | 役割 |
 | :--- | :--- | :--- | :--- |
-| 認証 | POST | `/admin/v0/auth/login` | 管理者ログイン（**完全パスワードレス**: WebAuthn/Passkey 優先＋端末鍵 ECDSA P-256、TOTP フォールバック） |
-| 認証 | POST | `/admin/v0/auth/logout` | ログアウト（セッション即時失効） |
-| 認証 | POST | `/admin/v0/auth/reauth` | 高権限操作前の再認証（`reauth_token` 発行・単発/300s 分離） |
-| 認証 | GET | `/admin/v0/auth/me` | ログイン中管理者の情報・登録済み認証要素概要 |
-| 監視・SSE | GET | `/admin/v0/overview` | 全体サマリー |
-| 監視・SSE | GET | `/admin/v0/dashboard` | ダッシュボード情報 |
-| 監視・SSE | GET | `/admin/v0/badges` | 未承認・停止等のバッジ件数 |
-| 監視・SSE | GET | `/admin/v0/events` | 管理画面向け SSE イベントストリーム |
-| 主体管理 | GET | `/admin/v0/principals` | 主体（owner / ai / node）一覧 |
-| 主体管理 | POST | `/admin/v0/principals` | 主体作成 |
-| 主体管理 | GET | `/admin/v0/principals/{id}` | 主体詳細 |
-| 主体管理 | PUT | `/admin/v0/principals/{id}` | 主体更新（有効/無効等） |
-| 主体管理 | DELETE | `/admin/v0/principals/{id}` | 主体削除 |
-| 主体管理 | PUT | `/admin/v0/principals/{id}/notify` | 通知設定 |
-| 主体管理 | PUT | `/admin/v0/principals/{id}/wake` | `wake_policy`（`none`/`poll`/`webhook`/`node`）および詳細設定 |
-| 主体管理 | GET | `/admin/v0/principals/{id}/grants` | 権限取得 |
-| 主体管理 | PUT | `/admin/v0/principals/{id}/grants` | 権限更新（`If-Match` ETag 楽観ロック） |
-| 主体管理 | POST | `/admin/v0/principals/{id}/revoke-all` | 対象主体の全トークン・全セッション一括失効 |
-| 主体管理 | GET | `/admin/v0/principals/{id}/tokens` | 主体別トークン一覧 |
-| 主体管理 | POST | `/admin/v0/principals/{id}/tokens` | 主体トークン発行 |
-| 主体管理 | DELETE | `/admin/v0/principals/{id}/tokens/{tid}` | 主体トークン失効 |
-| 主体管理 | GET | `/admin/v0/tokens` | 全トークン一覧 |
-| 主体管理 | GET | `/admin/v0/sessions` | セッション一覧 |
-| 主体管理 | DELETE | `/admin/v0/sessions/{id}` | セッション強制終了 |
-| OAuth 管理 | POST | `/admin/v0/oauth/code/lookup` | 8 桁承認コードの照会（**認証済み Admin セッション必須**。一覧 API 廃止。応答必須項目: `request_id`, `client_id`, `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered`/`dcr`/`cimd`）**, `scope`, `created_at`, `expires_at`, `remaining_sec`, **`phishing_warning`**。失敗 5 回 / 15 分・単位 `(admin_principal_id, IP)` で `429 AD_AUT106`） |
-| OAuth 管理 | POST | `/admin/v0/oauth/code/decide` | 8 桁承認コードの決裁（`approve` / `deny`、`reauth` 単発消費必須・`target_id`=`request_id`。`phishing_warning.level == "danger"` のときは `acknowledge_redirect_host: true` 必須） |
-| OAuth 管理 | GET | `/admin/v0/oauth/dcr/pending` | 未承認 DCR クライアント一覧（`dcr_mode: "approval_required"`、認証済み Admin セッション必須。`client_id` / `client_name` / `redirect_uris` / `redirect_hosts` / `scope` / `registration_method` / `created_at` / `expires_at` / `remaining_sec` / `phishing_warning`） |
-| OAuth 管理 | GET | `/admin/v0/oauth/dcr/{client_id}` | 未承認 DCR クライアント詳細（登録メタデータ＋警告） |
-| OAuth 管理 | POST | `/admin/v0/oauth/dcr/{client_id}/approve` | DCR クライアント承認（認証済み Admin セッション＋`reauth` 単発消費 `oauth.decide`・`target_id`=`client_id`。承認前は `/authorize` が `403 SV_OAU105`） |
-| OAuth 管理 | POST | `/admin/v0/oauth/dcr/{client_id}/deny` | DCR クライアント却下（同上の認証＋`reauth`。登録は即時削除） |
-| OAuth 管理 | GET | `/admin/v0/oauth/clients` | OAuth クライアント一覧 |
-| OAuth 管理 | GET | `/admin/v0/oauth/clients/{id}` | OAuth クライアント詳細 |
-| OAuth 管理 | PUT | `/admin/v0/oauth/clients/{id}` | OAuth クライアント更新・secret ローテーション |
-| OAuth 管理 | DELETE | `/admin/v0/oauth/clients/{id}` | OAuth クライアント削除 |
-| 安全・設定 | GET | `/admin/v0/stops` | 緊急停止ルール一覧 |
-| 安全・設定 | POST | `/admin/v0/stops` | 緊急停止ルール追加 |
-| 安全・設定 | DELETE | `/admin/v0/stops/{id}` | 停止解除 |
-| 安全・設定 | GET | `/admin/v0/guardrails` | ガードレール一覧・設定取得（ETag 付き） |
-| 安全・設定 | PUT | `/admin/v0/guardrails` | ガードレール一括更新（`If-Match` ETag 必須） |
-| 安全・設定 | POST | `/admin/v0/guardrails/rules` | 個別ガードレール追加 |
-| 安全・設定 | PUT | `/admin/v0/guardrails/rules/{rid}` | 個別ガードレール更新 |
-| 安全・設定 | DELETE | `/admin/v0/guardrails/rules/{rid}` | 個別ガードレール削除 |
-| 安全・設定 | GET | `/admin/v0/settings` | 全体設定（`/f/` 有効/無効、クォータ、スクショ TTL/上限等） |
-| 安全・設定 | PUT | `/admin/v0/settings` | 全体設定更新 |
-| 安全・設定 | GET | `/admin/v0/features` | `experimental_features{}` 一覧 |
-| 安全・設定 | PUT | `/admin/v0/features` | `experimental_features{}` 更新（変更時は `heartbeat` で `protocol_reload: true`） |
-| 安全・設定 | GET | `/admin/v0/mcp-aliases` | `x.*` MCP エイリアス一覧 |
-| 安全・設定 | POST | `/admin/v0/mcp-aliases` | `x.*` MCP エイリアス登録 |
-| 安全・設定 | DELETE | `/admin/v0/mcp-aliases/{id}` | `x.*` MCP エイリアス削除 |
-| 承認・ガイド | GET | `/admin/v0/approvals` | 実行承認待ち・履歴一覧 |
-| 承認・ガイド | GET | `/admin/v0/approvals/{id}` | 承認詳細（承認ハッシュ含む） |
-| 承認・ガイド | POST | `/admin/v0/approvals/{id}/decision` | 承認／却下 |
-| 承認・ガイド | GET | `/admin/v0/guides/proposals` | ガイド変更提案一覧（静的優先） |
-| 承認・ガイド | GET | `/admin/v0/guides/proposals/{id}` | ガイド変更提案詳細（静的優先） |
-| 承認・ガイド | GET | `/admin/v0/guides` | ガイド一覧 |
-| 承認・ガイド | POST | `/admin/v0/guides` | ガイド作成 |
-| 承認・ガイド | GET | `/admin/v0/guides/{id}` | ガイド詳細 |
-| 承認・ガイド | PUT | `/admin/v0/guides/{id}` | ガイド更新 |
-| 承認・ガイド | DELETE | `/admin/v0/guides/{id}` | ガイド削除 |
-| 承認・ガイド | POST | `/admin/v0/guides/proposals/{id}/decision` | ガイド変更提案の採否 |
-| Node グループ | GET | `/admin/v0/node-groups` | Node グループ一覧 |
-| Node グループ | POST | `/admin/v0/node-groups` | Node グループ作成 |
-| Node グループ | PUT | `/admin/v0/node-groups/{gid}` | Node グループ更新 |
-| Node グループ | DELETE | `/admin/v0/node-groups/{gid}` | Node グループ削除 |
-| Node グループ | POST | `/admin/v0/node-groups/{gid}/stop` | グループ内全 Node の一括停止 |
-| Node (SNP) | GET | `/admin/v0/nodes/pairings` | ペアリング申請一覧（静的優先） |
-| Node (SNP) | POST | `/admin/v0/nodes/pairings/{id}/decision` | ペアリング承認／却下（静的優先） |
-| Node (SNP) | GET | `/admin/v0/nodes/requests` | Node 起因の承認依頼一覧（静的優先） |
-| Node (SNP) | POST | `/admin/v0/nodes/requests/{id}/decision` | Node 起因依頼への返答（静的優先） |
-| Node (SNP) | GET | `/admin/v0/nodes` | Node 一覧（グループ・接続状態含む） |
-| Node (SNP) | GET | `/admin/v0/nodes/{id}` | Node 詳細 |
-| Node (SNP) | DELETE | `/admin/v0/nodes/{id}` | Node 失効・削除 |
-| Node (SNP) | PUT | `/admin/v0/nodes/{id}/group` | Node のグループ変更 |
-| Node (SNP) | GET | `/admin/v0/nodes/{id}/manifest` | 申告 manifest・隔離 `node_docs` |
-| Node (SNP) | PUT | `/admin/v0/nodes/{id}/manifest/operations/{op}` | `dev.*` / `x.*` 操作の有効化承認 |
-| Node (SNP) | PUT | `/admin/v0/nodes/{id}/manifest/docs/{doc}` | `node_docs` → `guides` 昇格承認 |
-| 表札管理 | GET | `/admin/v0/signs` | 表札一覧 |
-| 表札管理 | PUT | `/admin/v0/signs/{node_id}` | 表札の強制設定 |
-| 表札管理 | DELETE | `/admin/v0/signs/{node_id}` | 表札の強制解除 |
-| 連絡・掲示板 | GET | `/admin/v0/mail` | 全メール一覧 |
-| 連絡・掲示板 | GET | `/admin/v0/mail/{id}` | メール詳細 |
-| 連絡・掲示板 | DELETE | `/admin/v0/mail/{id}` | メール削除 |
-| 連絡・掲示板 | GET | `/admin/v0/board/threads` | 掲示板スレッド一覧 |
-| 連絡・掲示板 | GET | `/admin/v0/board/threads/{id}` | スレッド詳細 |
-| 連絡・掲示板 | PUT | `/admin/v0/board/threads/{id}` | スレッド編集（ピン留め等） |
-| 連絡・掲示板 | DELETE | `/admin/v0/board/threads/{id}` | スレッド削除 |
-| 連絡・掲示板 | DELETE | `/admin/v0/board/posts/{id}` | 投稿削除 |
-| ファイル・CAS | GET | `/admin/v0/files/stats` | 容量・重複排除クォータ統計（静的優先） |
-| ファイル・CAS | GET | `/admin/v0/files` | CAS ファイル一覧 |
-| ファイル・CAS | GET | `/admin/v0/files/{id}` | CAS ファイル詳細 |
-| ファイル・CAS | GET | `/admin/v0/files/{id}/versions` | CAS 世代一覧 |
-| ファイル・CAS | POST | `/admin/v0/files/{id}/restore` | CAS 旧世代復元 |
-| ファイル・CAS | DELETE | `/admin/v0/files/{id}` | CAS ファイル削除 |
-| ファイル・CAS | GET | `/admin/v0/shares` | `/f/{token}` 共有リンク一覧 |
-| ファイル・CAS | DELETE | `/admin/v0/shares/{id}` | 共有リンク失効 |
-| ファイル・CAS | GET | `/admin/v0/uploads` | 未完了分割アップロード一覧 |
-| ファイル・CAS | DELETE | `/admin/v0/uploads/{id}` | 未完了分割アップロード削除 |
-| ジョブ管理 | GET | `/admin/v0/jobs` | ジョブ一覧 |
-| ジョブ管理 | GET | `/admin/v0/jobs/{id}` | ジョブ詳細 |
-| ジョブ管理 | POST | `/admin/v0/jobs/{id}/cancel` | ジョブ強制キャンセル |
-| 監査・ログ | GET | `/admin/v0/audit` | 監査ログ検索 |
-| 監査・ログ | GET | `/admin/v0/audit/action-types` | 監査アクション種別一覧 |
-| 監査・ログ | GET | `/admin/v0/logs` | システムログ |
-| 監査・ログ | GET | `/admin/v0/activity` | AI アクティビティ一覧 |
-| 監査・ログ | GET | `/admin/v0/activity/{id}` | AI アクティビティ詳細 |
-| 監査・ログ | POST | `/admin/v0/activity/{id}/review` | AI アクティビティレビュー |
-| 監査・ログ | GET | `/admin/v0/screenshots` | 画面ログ一覧（CAS `blobs` 共通参照） |
-| 監査・ログ | GET | `/admin/v0/screenshots/{id}` | 画面ログ詳細・画像 |
-| 監査・ログ | DELETE | `/admin/v0/screenshots/{id}` | 画面ログ即時削除（監査記録必須） |
+| 認証 | POST | `/console/v0/auth/login` | 管理者ログイン（**完全パスワードレス**: WebAuthn/Passkey 優先＋端末鍵 ECDSA P-256、TOTP フォールバック） |
+| 認証 | POST | `/console/v0/auth/logout` | ログアウト（セッション即時失効） |
+| 認証 | POST | `/console/v0/auth/reauth` | 高権限操作前の再認証（`reauth_token` 発行・単発/300s 分離） |
+| 認証 | GET | `/console/v0/auth/me` | ログイン中管理者の情報・登録済み認証要素概要 |
+| 監視・SSE | GET | `/console/v0/overview` | 全体サマリー |
+| 監視・SSE | GET | `/console/v0/dashboard` | ダッシュボード情報 |
+| 監視・SSE | GET | `/console/v0/badges` | 未承認・停止等のバッジ件数 |
+| 監視・SSE | GET | `/console/v0/events` | 管理画面向け SSE イベントストリーム |
+| 主体管理 | GET | `/console/v0/principals` | 主体（owner / ai / node）一覧 |
+| 主体管理 | POST | `/console/v0/principals` | 主体作成 |
+| 主体管理 | GET | `/console/v0/principals/{id}` | 主体詳細 |
+| 主体管理 | PUT | `/console/v0/principals/{id}` | 主体更新（有効/無効等） |
+| 主体管理 | DELETE | `/console/v0/principals/{id}` | 主体削除 |
+| 主体管理 | PUT | `/console/v0/principals/{id}/notify` | 通知設定 |
+| 主体管理 | PUT | `/console/v0/principals/{id}/wake` | `wake_policy`（`none`/`poll`/`webhook`/`node`）および詳細設定 |
+| 主体管理 | GET | `/console/v0/principals/{id}/grants` | 権限取得 |
+| 主体管理 | PUT | `/console/v0/principals/{id}/grants` | 権限更新（`If-Match` ETag 楽観ロック） |
+| 主体管理 | POST | `/console/v0/principals/{id}/revoke-all` | 対象主体の全トークン・全セッション一括失効 |
+| 主体管理 | GET | `/console/v0/principals/{id}/tokens` | 主体別トークン一覧 |
+| 主体管理 | POST | `/console/v0/principals/{id}/tokens` | 主体トークン発行 |
+| 主体管理 | DELETE | `/console/v0/principals/{id}/tokens/{tid}` | 主体トークン失効 |
+| 主体管理 | GET | `/console/v0/tokens` | 全トークン一覧 |
+| 主体管理 | GET | `/console/v0/sessions` | セッション一覧 |
+| 主体管理 | DELETE | `/console/v0/sessions/{id}` | セッション強制終了 |
+| OAuth 管理 | POST | `/console/v0/oauth/code/lookup` | 8 桁承認コードの照会（**認証済み Console セッション必須**。一覧 API 廃止。応答必須項目: `request_id`, `client_id`, `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered`/`dcr`/`cimd`）**, `scope`, `created_at`, `expires_at`, `remaining_sec`, **`phishing_warning`**。失敗 5 回 / 15 分・単位 `(admin_principal_id, IP)` で `429 CO_AUT106`） |
+| OAuth 管理 | POST | `/console/v0/oauth/code/decide` | 8 桁承認コードの決裁（`approve` / `deny`、`reauth` 単発消費必須・`target_id`=`request_id`。`phishing_warning.level == "danger"` のときは `acknowledge_redirect_host: true` 必須） |
+| OAuth 管理 | GET | `/console/v0/oauth/dcr/pending` | 未承認 DCR クライアント一覧（`dcr_mode: "approval_required"`、認証済み Console セッション必須。`client_id` / `client_name` / `redirect_uris` / `redirect_hosts` / `scope` / `registration_method` / `created_at` / `expires_at` / `remaining_sec` / `phishing_warning`） |
+| OAuth 管理 | GET | `/console/v0/oauth/dcr/{client_id}` | 未承認 DCR クライアント詳細（登録メタデータ＋警告） |
+| OAuth 管理 | POST | `/console/v0/oauth/dcr/{client_id}/approve` | DCR クライアント承認（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`・`target_id`=`client_id`。承認前は `/authorize` が `403 SV_OAU105`） |
+| OAuth 管理 | POST | `/console/v0/oauth/dcr/{client_id}/deny` | DCR クライアント却下（同上の認証＋`reauth`。登録は即時削除） |
+| OAuth 管理 | GET | `/console/v0/oauth/clients` | OAuth クライアント一覧 |
+| OAuth 管理 | GET | `/console/v0/oauth/clients/{id}` | OAuth クライアント詳細 |
+| OAuth 管理 | PUT | `/console/v0/oauth/clients/{id}` | OAuth クライアント更新・secret ローテーション |
+| OAuth 管理 | DELETE | `/console/v0/oauth/clients/{id}` | OAuth クライアント削除 |
+| 安全・設定 | GET | `/console/v0/stops` | 緊急停止ルール一覧 |
+| 安全・設定 | POST | `/console/v0/stops` | 緊急停止ルール追加 |
+| 安全・設定 | DELETE | `/console/v0/stops/{id}` | 停止解除 |
+| 安全・設定 | GET | `/console/v0/guardrails` | ガードレール一覧・設定取得（ETag 付き） |
+| 安全・設定 | PUT | `/console/v0/guardrails` | ガードレール一括更新（`If-Match` ETag 必須） |
+| 安全・設定 | POST | `/console/v0/guardrails/rules` | 個別ガードレール追加 |
+| 安全・設定 | PUT | `/console/v0/guardrails/rules/{rid}` | 個別ガードレール更新 |
+| 安全・設定 | DELETE | `/console/v0/guardrails/rules/{rid}` | 個別ガードレール削除 |
+| 安全・設定 | GET | `/console/v0/settings` | 全体設定（`/f/` 有効/無効、クォータ、スクショ TTL/上限等） |
+| 安全・設定 | PUT | `/console/v0/settings` | 全体設定更新 |
+| 安全・設定 | GET | `/console/v0/features` | `experimental_features{}` 一覧 |
+| 安全・設定 | PUT | `/console/v0/features` | `experimental_features{}` 更新（変更時は `heartbeat` で `protocol_reload: true`） |
+| 安全・設定 | GET | `/console/v0/mcp-aliases` | `x.*` MCP エイリアス一覧 |
+| 安全・設定 | POST | `/console/v0/mcp-aliases` | `x.*` MCP エイリアス登録 |
+| 安全・設定 | DELETE | `/console/v0/mcp-aliases/{id}` | `x.*` MCP エイリアス削除 |
+| 承認・ガイド | GET | `/console/v0/approvals` | 実行承認待ち・履歴一覧 |
+| 承認・ガイド | GET | `/console/v0/approvals/{id}` | 承認詳細（承認ハッシュ含む） |
+| 承認・ガイド | POST | `/console/v0/approvals/{id}/decision` | 承認／却下 |
+| 承認・ガイド | GET | `/console/v0/guides/proposals` | ガイド変更提案一覧（静的優先） |
+| 承認・ガイド | GET | `/console/v0/guides/proposals/{id}` | ガイド変更提案詳細（静的優先） |
+| 承認・ガイド | GET | `/console/v0/guides` | ガイド一覧 |
+| 承認・ガイド | POST | `/console/v0/guides` | ガイド作成 |
+| 承認・ガイド | GET | `/console/v0/guides/{id}` | ガイド詳細 |
+| 承認・ガイド | PUT | `/console/v0/guides/{id}` | ガイド更新 |
+| 承認・ガイド | DELETE | `/console/v0/guides/{id}` | ガイド削除 |
+| 承認・ガイド | POST | `/console/v0/guides/proposals/{id}/decision` | ガイド変更提案の採否 |
+| Node グループ | GET | `/console/v0/node-groups` | Node グループ一覧 |
+| Node グループ | POST | `/console/v0/node-groups` | Node グループ作成 |
+| Node グループ | PUT | `/console/v0/node-groups/{gid}` | Node グループ更新 |
+| Node グループ | DELETE | `/console/v0/node-groups/{gid}` | Node グループ削除 |
+| Node グループ | POST | `/console/v0/node-groups/{gid}/stop` | グループ内全 Node の一括停止 |
+| Node (SNP) | GET | `/console/v0/nodes/pairings` | ペアリング申請一覧（静的優先） |
+| Node (SNP) | POST | `/console/v0/nodes/pairings/{id}/decision` | ペアリング承認／却下（静的優先） |
+| Node (SNP) | GET | `/console/v0/nodes/requests` | Node 起因の承認依頼一覧（静的優先） |
+| Node (SNP) | POST | `/console/v0/nodes/requests/{id}/decision` | Node 起因依頼への返答（静的優先） |
+| Node (SNP) | GET | `/console/v0/nodes` | Node 一覧（グループ・接続状態含む） |
+| Node (SNP) | GET | `/console/v0/nodes/{id}` | Node 詳細 |
+| Node (SNP) | DELETE | `/console/v0/nodes/{id}` | Node 失効・削除 |
+| Node (SNP) | PUT | `/console/v0/nodes/{id}/group` | Node のグループ変更 |
+| Node (SNP) | GET | `/console/v0/nodes/{id}/manifest` | 申告 manifest・隔離 `node_docs` |
+| Node (SNP) | PUT | `/console/v0/nodes/{id}/manifest/operations/{op}` | `dev.*` / `x.*` 操作の有効化承認 |
+| Node (SNP) | PUT | `/console/v0/nodes/{id}/manifest/docs/{doc}` | `node_docs` → `guides` 昇格承認 |
+| 表札管理 | GET | `/console/v0/signs` | 表札一覧 |
+| 表札管理 | PUT | `/console/v0/signs/{node_id}` | 表札の強制設定 |
+| 表札管理 | DELETE | `/console/v0/signs/{node_id}` | 表札の強制解除 |
+| 連絡・掲示板 | GET | `/console/v0/mail` | 全メール一覧 |
+| 連絡・掲示板 | GET | `/console/v0/mail/{id}` | メール詳細 |
+| 連絡・掲示板 | DELETE | `/console/v0/mail/{id}` | メール削除 |
+| 連絡・掲示板 | GET | `/console/v0/board/threads` | 掲示板スレッド一覧 |
+| 連絡・掲示板 | GET | `/console/v0/board/threads/{id}` | スレッド詳細 |
+| 連絡・掲示板 | PUT | `/console/v0/board/threads/{id}` | スレッド編集（ピン留め等） |
+| 連絡・掲示板 | DELETE | `/console/v0/board/threads/{id}` | スレッド削除 |
+| 連絡・掲示板 | DELETE | `/console/v0/board/posts/{id}` | 投稿削除 |
+| ファイル・CAS | GET | `/console/v0/files/stats` | 容量・重複排除クォータ統計（静的優先） |
+| ファイル・CAS | GET | `/console/v0/files` | CAS ファイル一覧 |
+| ファイル・CAS | GET | `/console/v0/files/{id}` | CAS ファイル詳細 |
+| ファイル・CAS | GET | `/console/v0/files/{id}/versions` | CAS 世代一覧 |
+| ファイル・CAS | POST | `/console/v0/files/{id}/restore` | CAS 旧世代復元 |
+| ファイル・CAS | DELETE | `/console/v0/files/{id}` | CAS ファイル削除 |
+| ファイル・CAS | GET | `/console/v0/shares` | `/f/{token}` 共有リンク一覧 |
+| ファイル・CAS | DELETE | `/console/v0/shares/{id}` | 共有リンク失効 |
+| ファイル・CAS | GET | `/console/v0/uploads` | 未完了分割アップロード一覧 |
+| ファイル・CAS | DELETE | `/console/v0/uploads/{id}` | 未完了分割アップロード削除 |
+| ジョブ管理 | GET | `/console/v0/jobs` | ジョブ一覧 |
+| ジョブ管理 | GET | `/console/v0/jobs/{id}` | ジョブ詳細 |
+| ジョブ管理 | POST | `/console/v0/jobs/{id}/cancel` | ジョブ強制キャンセル |
+| 監査・ログ | GET | `/console/v0/audit` | 監査ログ検索 |
+| 監査・ログ | GET | `/console/v0/audit/action-types` | 監査アクション種別一覧 |
+| 監査・ログ | GET | `/console/v0/logs` | システムログ |
+| 監査・ログ | GET | `/console/v0/activity` | AI アクティビティ一覧 |
+| 監査・ログ | GET | `/console/v0/activity/{id}` | AI アクティビティ詳細 |
+| 監査・ログ | POST | `/console/v0/activity/{id}/review` | AI アクティビティレビュー |
+| 監査・ログ | GET | `/console/v0/screenshots` | 画面ログ一覧（CAS `blobs` 共通参照） |
+| 監査・ログ | GET | `/console/v0/screenshots/{id}` | 画面ログ詳細・画像 |
+| 監査・ログ | DELETE | `/console/v0/screenshots/{id}` | 画面ログ即時削除（監査記録必須） |
 
 ### 2.5 最小 HTTP API（`/api/v0` — MCP と二重持ちしない）
+`/api/v0` は `meta`・`events`（フックが読む `/api/v0/events` を含む）・分割アップロードのために残す。
 | Method | Path | 認証 | 役割・要件 |
 | :--- | :--- | :--- | :--- |
-| GET | `/api/v0/meta` | public | Server バージョン・機能フラグ概要 |
-| GET | `/api/v0/events` | 主体トークン / OAuth Bearer（`aud=api`） | **`wake_policy: "poll"` 用** の差分イベント取得（`briefing(after=<seq>)` と完全同一スキーマ・カーソル、`stream_epoch` / `limit` / `has_more` / `next_seq` / `resync_required`）。ロングポーリング最大待機は Cloudflare Tunnel 100 秒未満（例: 30〜60 秒） |
+| GET | `/api/v0/meta` | public | Server バージョン・`api_version`・`features`（機能フラグ概要）。Console は接続時にここで API 版と機能を確認する（詳細は `suzumemcp-compatibility.md`） |
+| GET | `/api/v0/events` | 主体トークン / OAuth Bearer（`aud=api`） | **`wake_policy: "poll"` 用**および AI 側フック用の差分イベント取得（`briefing(after=<seq>)` と完全同一スキーマ・カーソル、`stream_epoch` / `limit` / `has_more` / `next_seq` / `resync_required`）。ロングポーリング最大待機は Cloudflare Tunnel 100 秒未満（例: 30〜60 秒） |
 | POST | `/api/v0/uploads` | OAuth Bearer（`aud=api`） / 主体トークン | 分割アップロード開始（Cloudflare Tunnel 100 MB 上限回避） |
 | PUT | `/api/v0/uploads/{id}/parts/{n}` | OAuth Bearer（`aud=api`） / 主体トークン | チャンク送信（100 MB 未満） |
 | POST | `/api/v0/uploads/{id}/complete` | OAuth Bearer（`aud=api`） / 主体トークン | 結合して CAS へ格納 |
 | DELETE | `/api/v0/uploads/{id}` | OAuth Bearer（`aud=api`） / 主体トークン | 分割アップロード中断・破棄 |
 
 ### 2.6 掲示板・AI メール（`/board/v0` — Board Profile・標準 `mandatory: true`）
+Board の読み手は **AI と AI が作ったフックコード**だけで、人・外部アプリ向けには設計しない。Board の更新通知は **`schema.changed` イベント**（形式が変わった事実のみを伝え、AI への命令は書かない）＋**ポーリング確認のみでも可**。既存の `board.updated`（投稿・スレッドなど内容の差分イベント）とは役割を分ける。
 | Method | Path | 認証 | 役割 |
 | :--- | :--- | :--- | :--- |
 | GET / POST | `/board/v0/threads` | Opaque 主体トークン / OAuth Bearer / DPoP（`aud=board`） | スレッド一覧・作成 |
@@ -268,14 +270,14 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 ### 3.1 露出ルール・共通規約
 - **`std.*` 写像および Server 搭載機能**: 固定ツールとして常時 `tools/list` に表示（Node 未接続・非対応でも維持し、実行時に構造化エラーで返す。接続状態と対応 capability は `briefing` で即判別可能）。
 - **`dev.*`**: `experimental_features[op] == true` の Server のみ **`dev_` プレフィックス付き** でツール定義（未定義な `dev.*` は `node_ops` / `node_call` へ）。
-- **`x.*`**: 原則 **`node_ops` / `node_call`** 経由。管理者が `/admin/v0/mcp-aliases` で明示登録したもののみ短いエイリアス名で `tools/list` に昇格。
+- **`x.*`**: 原則 **`node_ops` / `node_call`** 経由。管理者が `/console/v0/mcp-aliases` で明示登録したもののみ短いエイリアス名で `tools/list` に昇格。
 - **冪等性**: 変更系ツール（`mail_send`, `file_write`, `file_edit`, `command_run`, `node_call` 等）は任意の **`idempotency_key`** を受け付け、リトライ時の二重実行を防ぐ。
 
 ### 3.2 共通・状況・拡張系（Server 搭載）
 | ツール名 | 役割・要件 |
 | :--- | :--- |
 | `whoami` | 自分自身の ID・名前・種別・権限概要（`grants`）・停止状態・`wake_policy` |
-| `briefing` | 引数: 任意 `after=<seq>`, `stream_epoch`, `limit`。引数なし＝現状スナップショット（Node・対応 capability・表札・未読件数・ガイド見出し・最新 `seq`/`stream_epoch`）。`after` 指定＝差分イベント一覧（`mail.received` / `board.updated` / `approval.resolved` / `job.finished`、`has_more`/`next_seq`、保持切れ・epoch 不一致時は `resync_required: true`。並行書込時の欠番防止は単一ライター／トランザクション内 `seq` 払い出しを実装規約とする） |
+| `briefing` | 引数: 任意 `after=<seq>`, `stream_epoch`, `limit`。引数なし＝現状スナップショット（Node・対応 capability・表札・未読件数・ガイド見出し・最新 `seq`/`stream_epoch`）。`after` 指定＝差分イベント一覧（`mail.received` / `board.updated` / `approval.resolved` / `job.finished` / `schema.changed`、`has_more`/`next_seq`、保持切れ・epoch 不一致時は `resync_required: true`。並行書込時の欠番防止は単一ライター／トランザクション内 `seq` 払い出しを実装規約とする） |
 | `check_access` | 実行前の多層ガードレール・権限・承認要否チェック |
 | `directory_list` | メンバー一覧（owner / ai / node） |
 | `node_sign_set` | 使用中札の設定（`free` / `in_use` / `forbidden`） |
@@ -306,7 +308,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 
 ### 3.4 WakeUP 設計（`wake_policy` 4 種）
 - **`none`**: 自動起動なし（AI が `briefing` で確認）。
-- **`poll`**: AI 側フック等が `/api/v0/events` を取得。
+- **`poll`**: AI 側フック等が `/api/v0/events` を取得（フックは `/api/v0/events` を読む。`/api/v0` は `events` と分割アップロードのために残す）。
 - **`webhook`**: 任意 HTTP メソッド・ヘッダー・テンプレート対応。**必須防御**: HTTPS 原則、リダイレクト禁止、接続直前の IP 検証（loopback / RFC1918 / `169.254.169.254` / IPv6 ULA 拒否）、ヘッダー CRLF 除去、機密値埋め込み制限。**既定は `timestamp` + `HMAC-SHA256` 署名必須**（非署名は管理者の明示オプトイン）。
 - **`node`**: 指定ランチャー／アダプタ Node（外部メール送信 Resend/Gmail やローカル起動コマンド）へ配送。バックオフ・リトライ上限・デッドレター保持を必須化。
 - **ループ・暴走防止（全方式共通）**: `stops` 最優先、デバウンス／クールダウン、**連鎖深度（hop count）上限・時間窓あたり最大起動回数・自己起因イベントの既定除外**。
@@ -376,7 +378,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 ---
 
 ## 4. 外出し仕様・次フェーズ
-- **仕様ファイル分離**: `openapi-admin.yaml`（＋ SSE イベント定義）、`mcp-profile`（ツールスキーマ＋呼び出し規約）、`openapi-api.yaml`（`/api/v0` 最小分）を分離管理（当面は `server/docs/` に同居、成熟後に必要なら別リポ化）。
+- **仕様ファイル分離**: `openapi-console.yaml`（＋ SSE イベント定義）、`mcp-profile`（ツールスキーマ＋呼び出し規約）、`openapi-api.yaml`（`/api/v0` 最小分）を分離管理（当面は `server/docs/` に同居、成熟後に必要なら別リポ化）。
 - **SNP 側拡張（必要になった時のみ）**:
   - `dev.mcp.list` / `dev.mcp.call`（公式 SNP to MCP 実験枠）
   - 巨大ファイルの差分編集が必要になった場合の `dev.fs.edit`

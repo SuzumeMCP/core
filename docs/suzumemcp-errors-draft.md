@@ -10,7 +10,7 @@
 | **`NP`** | Suzume Node Protocol (`v0.2.0`) | `errors/np.json`（`/errors/np.json`、SNP `errors.json` 55 件から自動取込・非破壊 minor のみ自動追従） | `^NP_[A-Z]{3}[0-9]{3}$` | 55 | `NP_AUT205`, `NP_OPS718`, `NP_JOB503` |
 | **`SV`** | SuzumeMCP Server 共通コア | `errors/sv.json`（`/errors/sv.json`） | `^SV_[A-Z]{3}[0-9]{3}$` | 57 | `SV_OAU101`, `SV_OAU120`, `SV_AUT104` |
 | **`MC`** | MCP Profile (`/mcp`) | `profiles/mcp/errors.json`（`/profiles/mcp/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 8 | `MC_PRO101`, `MC_TOL104`, `MC_PRO104` |
-| **`AD`** | Admin Profile (`/admin/v0`) | `profiles/admin/errors.json`（`/profiles/admin/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 14 | `AD_AUT101`, `AD_AUT107`, `AD_AUT109` |
+| **`CO`** | Console Profile (`/console/v0`) | `profiles/console/errors.json`（`/profiles/console/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 14 | `CO_AUT101`, `CO_AUT107`, `CO_AUT109` |
 | **`AP`** | API Profile (`/api/v0`) | `profiles/api/errors.json`（`/profiles/api/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 5 | `AP_UPL101`, `AP_UPL104` |
 | **`BO`** | Board Profile (`/board/v0`・標準) | `profiles/board/errors.json`（`/profiles/board/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 6 | `BO_RES101`, `BO_RES103` |
 
@@ -28,8 +28,8 @@
   - トークン不正・期限切れ時（401・`SV_OAU102`）: `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`。
   - スコープ不足時（403）: `WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`。
 - **DPoP / RFC 9421 エラーの役割分担（重複回避）**:
-  - **`AD_AUT107` / `AD_AUT108` / `AD_AUT109`**: **Admin Profile（`/admin/v0`）専用**。
-  - **`SV_OAU118` / `SV_OAU119` / `SV_OAU120`**: **共通 OAuth（`/token`）および非 Admin 保護リソース（`/mcp`, `/api/v0`, `/board/v0`）用**。
+  - **`CO_AUT107` / `CO_AUT108` / `CO_AUT109`**: **Console Profile（`/console/v0`）専用**。
+  - **`SV_OAU118` / `SV_OAU119` / `SV_OAU120`**: **共通 OAuth（`/token`）および非 Console 保護リソース（`/mcp`, `/api/v0`, `/board/v0`）用**。
   - Node 側 `/node/v0` は SNP `NP_AUT201` / `NP_AUT203` / `NP_AUT204` を使用し非重複。
 - **承認待ちは非エラー**: `approval` 待ちは `status: "pending"` で返す（拒否時のみ `SV_APR101` + `layer: "approval"`）。
 - **`Deprecation` / `Sunset` ヘッダ（RFC 9745 / RFC 8594）**:
@@ -52,7 +52,7 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | `result` | 21 | 既定はジョブ結果内（Node の `result.error`、HTTP 200。`OPS708` は 200） | **`result.isError: true`**（HTTP 200）・同上 |
 
 - **一意ルール**: `NP_*` を JSON-RPC `error`（`-32xxx`）へ載せることはない。`scope: http|both` はあくまで Node と Server 間（`/node/v0`）での返却形態であり、Server が MCP ツール実行の失敗として AI に返すときは、発生源・scope を問わずすべて `result.isError: true` の `content[].text`（共通エラー JSON 文字列）へ正規化する（下記「MCP 標準エラーとの対応規則」参照）。
-- Server が `/node/v0` を直接中継する文脈（`/admin/v0` の Node 操作など）では、SNP のエラー JSON をそのまま HTTP ステータス付きで返してよい。その場合も `NP_` ラッパーと `layer` を付与する。
+- Server が `/node/v0` を直接中継する文脈（`/console/v0` の Node 操作など）では、SNP のエラー JSON をそのまま HTTP ステータス付きで返してよい。その場合も `NP_` ラッパーと `layer` を付与する。
 
 ### `layer` の全体像（10 値・全 55 件を漏れなく分類）
 
@@ -160,7 +160,7 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | `SV_REQ107` | `METHOD_NOT_ALLOWED` | protocol | 405 | false | メソッド不許可（`Allow` ヘッダ付与） |
 | `SV_REQ108` | `PROFILE_SUNSET` | protocol | 410 | false | `sunset_at` 到達済み Profile へのアクセス（`Sunset` / `Deprecation` ヘッダ付与。`status: "deprecated"` 時点から同ヘッダを予告付与） |
 
-### `SV_OAU`（内蔵 OAuth・非 Admin 認証・19 件 ※`SV_OAU116` 欠番）
+### `SV_OAU`（内蔵 OAuth・非 Console 認証・19 件 ※`SV_OAU116` 欠番）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
 | `SV_OAU101` | `MISSING_OR_INVALID_CREDENTIALS` | protocol | 401 | false | 認証資格情報欠落 / 形式不正（欠落時は `WWW-Authenticate` に `error` なし・`resource_metadata` あり、形式不正・IAT 不一致時は `error="invalid_token"`） |
@@ -174,14 +174,14 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | `SV_OAU109` | `INVALID_CLIENT` | protocol | 401 | false | 事前登録 `client_id` / `client_secret` 不正・未承認 DCR クライアントの `/token`（`invalid_client`） |
 | `SV_OAU110` | `INVALID_REDIRECT_URI` | protocol | 400 | false | `redirect_uri` 不一致（リダイレクト禁止で JSON `400`） |
 | `SV_OAU111` | `UNSUPPORTED_RESPONSE_TYPE` | protocol | 400 | false | `response_type` 非対応（JSON 時 `400` / `redirect_uri` 検証済みリダイレクト時 `302`） |
-| `SV_OAU112` | `INVALID_SCOPE` | protocol | 400 | false | `scope` 不正（JSON 時 `400` / redirect 時 `302`。DCR / CIMD による admin audience 要求もここで拒否） |
+| `SV_OAU112` | `INVALID_SCOPE` | protocol | 400 | false | `scope` 不正（JSON 時 `400` / redirect 時 `302`。DCR / CIMD による console audience 要求もここで拒否） |
 | `SV_OAU113` | `UNSUPPORTED_GRANT_TYPE` | protocol | 400 | false | `grant_type` 非対応（`/token`） |
 | `SV_OAU114` | `DCR_INVALID_REDIRECT_URI` | protocol | 400 | false | DCR の `redirect_uri` 不正（`/register`） |
 | `SV_OAU115` | `DCR_INVALID_CLIENT_METADATA` | protocol | 400 | false | DCR クライアントメタデータ不正（`/register`） |
 | `SV_OAU117` | `AUTH_CODE_EXPIRED` | protocol | 410 | false | 8 桁承認コード / 認可コードが期限切れ（照会時 `410`、`/token` は `400 invalid_grant`） |
-| `SV_OAU118` | `INVALID_DPOP_PROOF` | protocol | 401 | false | DPoP（RFC 9449）証明不正（`/token`・非 Admin 保護リソース。Admin 面は `AD_AUT107`） |
-| `SV_OAU119` | `INVALID_HTTP_SIGNATURE` | protocol | 401 | false | RFC 9421 端末鍵署名検証失敗（非 Admin 保護リソース。Admin 面は `AD_AUT108`、Node 面は `NP_AUT201/203/204`） |
-| `SV_OAU120` | `USE_DPOP_NONCE` | protocol | 401 | true | DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与で再試行可。Admin 面は `AD_AUT109`） |
+| `SV_OAU118` | `INVALID_DPOP_PROOF` | protocol | 401 | false | DPoP（RFC 9449）証明不正（`/token`・非 Console 保護リソース。Console 面は `CO_AUT107`） |
+| `SV_OAU119` | `INVALID_HTTP_SIGNATURE` | protocol | 401 | false | RFC 9421 端末鍵署名検証失敗（非 Console 保護リソース。Console 面は `CO_AUT108`、Node 面は `NP_AUT201/203/204`） |
+| `SV_OAU120` | `USE_DPOP_NONCE` | protocol | 401 | true | DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与で再試行可。Console 面は `CO_AUT109`） |
 
 #### OAuth エラー対応表（RFC 6749 / 6750 / 7591 / 9449 ↔ `SV_OAU`）
 
@@ -314,24 +314,24 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 
 ---
 
-## `AD` — Admin Profile 固有（`/admin/v0`・14 件）
+## `CO` — Console Profile 固有（`/console/v0`・14 件）
 
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `AD_AUT101` | `ADMIN_CLIENT_FORBIDDEN` | grant | 403 | false | 信頼済み Admin クライアント以外からのアクセス（DCR / CIMD クライアントを含む） |
-| `AD_AUT102` | `REAUTH_REQUIRED` | protocol | 403 | false | `reauth` 必須操作に対して `X-Suzume-Reauth` が未実施 / `action_scope` 不一致 / 期限切れ / 消費済み / `target_id` 不一致 |
-| `AD_AUT103` | `CSRF_OR_ORIGIN_INVALID` | protocol | 403 | false | CSRF トークン / `Origin`・`Sec-Fetch-Site` 検証失敗 |
-| `AD_AUT104` | `MFA_FAILED` | protocol | 401 | false | MFA 検証失敗（WebAuthn / Passkey / TOTP、詳細は非露出） |
-| `AD_AUT105` | `ADMIN_SESSION_EXPIRED` | protocol | 401 | false | 管理者セッション期限切れ / 失効済み（再ログイン必要。`/oauth/code/lookup` でも返る） |
-| `AD_AUT106` | `ADMIN_RATE_LIMITED` | protocol | 429 | true | ログイン・MFA・`reauth`・8 桁コード照会・DCR 承認 API の失敗回数上限（段階バックオフ、上限 15 分、`Retry-After` 付与） |
-| `AD_AUT107` | `ADMIN_INVALID_DPOP_PROOF` | protocol | 401 | false | Admin Profile（`/admin/v0`）での DPoP（RFC 9449）証明不正 |
-| `AD_AUT108` | `ADMIN_INVALID_HTTP_SIGNATURE` | protocol | 401 | false | Admin Profile（`/admin/v0`）での RFC 9421 端末鍵署名（ECDSA P-256）検証失敗 |
-| `AD_AUT109` | `ADMIN_USE_DPOP_NONCE` | protocol | 401 | true | Admin Profile（`/admin/v0`）での DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与・再試行可） |
-| `AD_CFG101` | `INVALID_CONFIG` | protocol | 400 | false | 設定値バリデーションエラー（未知キー含む） |
-| `AD_RES101` | `ADMIN_RESOURCE_NOT_FOUND` | protocol | 404 | false | 対象ノード / クライアント / ルール / トークンが存在しない |
-| `AD_RES102` | `PAIRING_STATE_CONFLICT` | protocol | 409 | false | ペアリング未確認または既に承認済み |
-| `AD_RES103` | `LAST_ADMIN_PROTECTED` | protocol | 409 | false | 最後の Admin 資格情報または最後の MFA 要素の削除・停止を拒否（ロックアウト防止） |
-| `AD_SSE101` | `SSE_CHALLENGE_INVALID` | protocol | 401 | false | SSE 再接続チャレンジ不一致 / 期限切れ |
+| `CO_AUT101` | `CONSOLE_CLIENT_FORBIDDEN` | grant | 403 | false | 信頼済み Console クライアント以外からのアクセス（DCR / CIMD クライアントを含む） |
+| `CO_AUT102` | `REAUTH_REQUIRED` | protocol | 403 | false | `reauth` 必須操作に対して `X-Suzume-Reauth` が未実施 / `action_scope` 不一致 / 期限切れ / 消費済み / `target_id` 不一致 |
+| `CO_AUT103` | `CSRF_OR_ORIGIN_INVALID` | protocol | 403 | false | CSRF トークン / `Origin`・`Sec-Fetch-Site` 検証失敗 |
+| `CO_AUT104` | `MFA_FAILED` | protocol | 401 | false | MFA 検証失敗（WebAuthn / Passkey / TOTP、詳細は非露出） |
+| `CO_AUT105` | `CONSOLE_SESSION_EXPIRED` | protocol | 401 | false | 管理者セッション期限切れ / 失効済み（再ログイン必要。`/oauth/code/lookup` でも返る） |
+| `CO_AUT106` | `CONSOLE_RATE_LIMITED` | protocol | 429 | true | ログイン・MFA・`reauth`・8 桁コード照会・DCR 承認 API の失敗回数上限（段階バックオフ、上限 15 分、`Retry-After` 付与） |
+| `CO_AUT107` | `CONSOLE_INVALID_DPOP_PROOF` | protocol | 401 | false | Console Profile（`/console/v0`）での DPoP（RFC 9449）証明不正 |
+| `CO_AUT108` | `CONSOLE_INVALID_HTTP_SIGNATURE` | protocol | 401 | false | Console Profile（`/console/v0`）での RFC 9421 端末鍵署名（ECDSA P-256）検証失敗 |
+| `CO_AUT109` | `CONSOLE_USE_DPOP_NONCE` | protocol | 401 | true | Console Profile（`/console/v0`）での DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与・再試行可） |
+| `CO_CFG101` | `INVALID_CONFIG` | protocol | 400 | false | 設定値バリデーションエラー（未知キー含む） |
+| `CO_RES101` | `CONSOLE_RESOURCE_NOT_FOUND` | protocol | 404 | false | 対象ノード / クライアント / ルール / トークンが存在しない |
+| `CO_RES102` | `PAIRING_STATE_CONFLICT` | protocol | 409 | false | ペアリング未確認または既に承認済み |
+| `CO_RES103` | `LAST_ADMIN_PROTECTED` | protocol | 409 | false | 最後の Console 資格情報または最後の MFA 要素の削除・停止を拒否（ロックアウト防止） |
+| `CO_SSE101` | `SSE_CHALLENGE_INVALID` | protocol | 401 | false | SSE 再接続チャレンジ不一致 / 期限切れ |
 
 ---
 
@@ -367,7 +367,7 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | `NP` | 55 |
 | `SV` | 57 |
 | `MC` | 8 |
-| `AD` | 14 |
+| `CO` | 14 |
 | `AP` | 5 |
 | `BO` | 6 |
 | **合計** | **145** |
@@ -375,5 +375,5 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 - `SV` の内訳: REQ 8・OAU 19（`116` 欠番、`118`/`119`/`120` 追加）・AUT 4（`SV_AUT104` 追加）・APR 4・GRD 3・FIL 10・SHR 4・DAV 2・SYS 3（計 57）。
 - `NP` の内訳: SNP `v0.2.0` `errors.json` 55 件（`scope`: http 17・both 17・result 21）。全件 `layer` 確定済み。
 - `MC` の内訳: `MC_PRO101`〜`MC_PRO104` / `MC_TOL101`〜`MC_TOL104`（計 8、`MC_PRO103` / `MC_PRO104` 追加）。
-- `AD` の内訳: `AD_AUT101`〜`AD_AUT109` / `AD_CFG101` / `AD_RES101`〜`AD_RES103` / `AD_SSE101`（計 14）。
+- `CO` の内訳: `CO_AUT101`〜`CO_AUT109` / `CO_CFG101` / `CO_RES101`〜`CO_RES103` / `CO_SSE101`（計 14）。
 - 前版（142 件）からの差分: `MC_PRO103` / `MC_PRO104` の 2 件追加、`SV_AUT104` の 1 件追加（計 +3 → 145 件）。`SV_OAU116` は引き続き欠番。
