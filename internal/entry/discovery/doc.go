@@ -3,5 +3,12 @@
 // /errors/{sv,np}.json and GET /api/v0/meta.
 //
 // Allowed internal imports: L0, core, httpapi.
-// PR-01 registers the package layout only; the implementation lands in PR-05.
+//
+// Every document is public (no authentication) and is served with the security
+// headers of internal/httpapi (Cache-Control: no-store, X-Content-Type-Options:
+// nosniff, ...). The error catalogues and Profile manifests are embedded
+// golden files served verbatim so they stay byte-identical to docs/structured.
+//
+// There is no JWKS endpoint: access and refresh tokens are opaque and no
+// public-key distribution document exists.
 package discovery

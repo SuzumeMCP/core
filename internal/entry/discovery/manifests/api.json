@@ -1,0 +1,61 @@
+{
+  "id": "api",
+  "version": "0.1.0",
+  "status": "recommended",
+  "mandatory": true,
+  "deprecated_at": null,
+  "sunset_at": null,
+  "replaced_by": null,
+  "endpoint": "/api/v0",
+  "manifest_url": "/profiles/api/profile.json",
+  "errors": {
+    "prefix": "AP_",
+    "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+    "count": 5,
+    "url": "/profiles/api/errors.json"
+  },
+  "supported_snp": {
+    "range": ">=0.2.0 <1.0.0",
+    "current_contract": "0.2.0",
+    "optional_dev_ops": []
+  },
+  "base_specs": [
+    {
+      "name": "RFC 9110",
+      "title": "HTTP Semantics"
+    },
+    {
+      "name": "RFC 6750",
+      "title": "The OAuth 2.0 Authorization Framework: Bearer Token Usage"
+    },
+    {
+      "name": "RFC 8707",
+      "title": "Resource Indicators for OAuth 2.0"
+    },
+    {
+      "name": "RFC 9449",
+      "title": "OAuth 2.0 Demonstrating Proof of Possession (DPoP)"
+    }
+  ],
+  "auth_modes": [
+    "bearer_token",
+    "oauth_bearer",
+    "device_key_dpop"
+  ],
+  "divergences": [],
+  "features": [
+    {
+      "id": "events_long_poll",
+      "config_key": "api.events_long_poll_sec",
+      "default": 30,
+      "max": 60,
+      "experimental": false
+    },
+    {
+      "id": "uploads",
+      "config_key": "api.uploads_enabled",
+      "default": true,
+      "experimental": false
+    }
+  ]
+}
