@@ -1,0 +1,80 @@
+{
+  "schema": "suzumemcp.errors/1",
+  "namespace": "MC",
+  "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+  "count": 8,
+  "errors": [
+    {
+      "code": "MC_PRO101",
+      "name": "UNSUPPORTED_MCP_VERSION",
+      "layer": "protocol",
+      "http_status": 400,
+      "retryable": false,
+      "description_en": "Unsupported MCP protocol version (supported: `2026-07-28` modern, Legacy `2025-11-25`, `2025-06-18`, `2025-03-26`). JSON-RPC `-32022` + `data.supported`/`data.requested`.",
+      "description_ja": "非対応 MCP プロトコルバージョン（対応: `2026-07-28` 正、Legacy `2025-11-25`, `2025-06-18`, `2025-03-26`）。JSON-RPC `-32022` + `data.supported`/`data.requested`"
+    },
+    {
+      "code": "MC_PRO102",
+      "name": "MCP_HEADER_MISMATCH",
+      "layer": "protocol",
+      "http_status": 400,
+      "retryable": false,
+      "description_en": "Required MCP header (`MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`) mismatches the body, is missing, or is malformed. JSON-RPC `-32020`.",
+      "description_ja": "必須 MCP ヘッダー（`MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`）と本文の不一致・欠落・不正。JSON-RPC `-32020`"
+    },
+    {
+      "code": "MC_PRO103",
+      "name": "MCP_MISSING_CLIENT_CAPABILITY",
+      "layer": "protocol",
+      "http_status": 400,
+      "retryable": false,
+      "description_en": "A client capability required to handle the request was not declared. JSON-RPC `-32021` + `data.requiredCapabilities`.",
+      "description_ja": "要求処理に必要なクライアント capability が未宣言。JSON-RPC `-32021` + `data.requiredCapabilities`"
+    },
+    {
+      "code": "MC_PRO301",
+      "name": "MCP_SESSION_NOT_FOUND",
+      "layer": "protocol",
+      "http_status": 404,
+      "retryable": false,
+      "description_en": "MCP session does not exist / has expired (**Legacy compatibility mode only**; never emitted in stateless `2026-07-28`).",
+      "description_ja": "MCP セッションが存在しない / 失効済み（**Legacy 互換モード専用**。`2026-07-28` ステートレスでは発行しない）"
+    },
+    {
+      "code": "MC_TOL101",
+      "name": "MCP_INVALID_ARGUMENTS",
+      "layer": "protocol",
+      "http_status": 400,
+      "retryable": false,
+      "description_en": "Tool argument schema validation error (e.g. `fps` outside `1..10`). JSON-RPC `-32602`.",
+      "description_ja": "ツール引数スキーマ検証エラー（例: `fps` 範囲外 `1..10`）。JSON-RPC `-32602`"
+    },
+    {
+      "code": "MC_TOL301",
+      "name": "MCP_TARGET_NOT_FOUND",
+      "layer": "protocol",
+      "http_status": 404,
+      "retryable": false,
+      "description_en": "The specified tool / resource / prompt does not exist. JSON-RPC `-32602` (aligned with current `mcp.go`).",
+      "description_ja": "指定ツール / リソース / プロンプトが存在しない。JSON-RPC `-32602`（現行 `mcp.go` 整合）"
+    },
+    {
+      "code": "MC_TOL401",
+      "name": "MCP_PRECONDITION_FAILED",
+      "layer": "protocol",
+      "http_status": 409,
+      "retryable": false,
+      "description_en": "Required precondition missing (e.g. missing or expired `capture_id` during screen operations). `result.isError: true`.",
+      "description_ja": "必須事前条件不足（例: 画面操作時の `capture_id` 欠落・期限切れ）。`result.isError: true`"
+    },
+    {
+      "code": "MC_TOL901",
+      "name": "MCP_TOOL_TIMEOUT",
+      "layer": "protocol",
+      "http_status": 504,
+      "retryable": true,
+      "description_en": "Timeout waiting for tool execution. `result.isError: true`.",
+      "description_ja": "ツール実行待ちタイムアウト。`result.isError: true`"
+    }
+  ]
+}
