@@ -2,26 +2,35 @@
 //
 // Subcommands (docs/suzumemcp-server-implementation-plan.md §1.4):
 //
-//	serve    start the HTTP server and the local Console socket
+//	serve    apply migrations, load and verify the master key and server keys,
+//	         then start the HTTP server and the local Console socket
 //	migrate  apply pending database migrations
-//	init     explicitly generate the master key and initial server keys
+//	init     explicitly generate the master key and initial server keys (once)
 //	version  print version information
 //	doctor   check configuration, data directory, keys and permissions
 //
-// PR-02 wires the --config flag and configuration loading (flag > environment
-// > file > default; failures are CO_CFG101 INVALID_CONFIG). The subcommand
-// bodies themselves still report that they are not implemented and exit
-// non-zero until PR-03.
+// PR-02 wired the --config flag and configuration loading (flag > environment
+// > file > default; failures are CO_CFG101 INVALID_CONFIG). PR-03 implements
+// migrate, init and the preflight of serve (SQLite store, embedded migrations,
+// KEK loading, key decryption and verification). HTTP entry points and the
+// Console socket are not implemented yet: serve stops after the preflight with
+// a clear not-implemented message.
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
+	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/config"
+	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/platform"
+	"github.com/SuzumeMCP/server/internal/store"
 )
 
 // Build metadata, injected with
@@ -33,6 +42,10 @@ var (
 )
 
 const appName = "SuzumeMCP"
+
+// opTimeout bounds each subcommand's database and key work in the PR-03
+// skeleton (the real server context will live for the process lifetime).
+const opTimeout = 60 * time.Second
 
 // versionLine is the exact output of "suzumemcp version".
 func versionLine() string {
@@ -62,8 +75,8 @@ Flags:
 Run "suzumemcp help" for this help.
 `
 
-// knownSubcommands is the closed set of subcommands in the §1.4 command skeleton.
-// PR-01 wires only "version"; the rest land in later PRs.
+// knownSubcommands is the closed set of subcommands in the §1.4 command
+// skeleton with the PR that lands each one.
 var knownSubcommands = map[string]string{
 	"serve":   "PR-03",
 	"migrate": "PR-03",
@@ -184,18 +197,204 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// Validate configuration before doing anything else. On failure the
 		// typed CO_CFG101 message is printed (it never carries configured
 		// values) and the process exits non-zero.
-		if _, err := config.Load(config.Options{
+		cfg, cerr := config.Load(config.Options{
 			ConfigPath: parsed.configPath,
 			Flags:      parsed.overrides,
 			LookupEnv:  os.LookupEnv,
-		}); err != nil {
-			fmt.Fprintf(stderr, "suzumemcp: %v\n", err)
+		})
+		if cerr != nil {
+			fmt.Fprintf(stderr, "suzumemcp: %v\n", cerr)
 			return 1
 		}
-		fmt.Fprintf(stderr, "suzumemcp: %s is not implemented yet (PR-01 skeleton; planned in %s)\n", cmd, pr)
-		return 1
+		switch cmd {
+		case "migrate":
+			return runMigrate(cfg, stdout, stderr)
+		case "init":
+			return runInit(cfg, stdout, stderr)
+		case "serve":
+			return runServe(cfg, stdout, stderr)
+		default:
+			// doctor stays a PR-01 skeleton until a later PR implements it.
+			fmt.Fprintf(stderr, "suzumemcp: %s is not implemented yet (PR-01 skeleton; planned in %s)\n", cmd, pr)
+			return 1
+		}
 	}
 	fmt.Fprintf(stderr, "suzumemcp: unknown command %q\n\n", cmd)
 	fmt.Fprint(stderr, usage)
 	return 2
+}
+
+// fail prints a subcommand error to stderr (never to stdout) and returns 1.
+func fail(stderr io.Writer, cmd string, err error) int {
+	fmt.Fprintf(stderr, "suzumemcp: %s: %v\n", cmd, err)
+	return 1
+}
+
+// runMigrate applies every pending embedded migration to <data_dir>/suzumemcp.db.
+func runMigrate(cfg *config.Config, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+	st, err := store.Open(cfg.DataDir, store.Options{})
+	if err != nil {
+		return fail(stderr, "migrate", err)
+	}
+	defer st.Close()
+	res, err := st.Migrate(ctx)
+	if err != nil {
+		return fail(stderr, "migrate", err)
+	}
+	if len(res.Applied) == 0 {
+		fmt.Fprintf(stdout, "schema up to date (version %d)\n", res.CurrentVersion)
+	} else {
+		for _, m := range res.Applied {
+			fmt.Fprintf(stdout, "applied %04d_%s\n", m.Version, m.Name)
+		}
+		fmt.Fprintf(stdout, "migrated: version %d -> %d (%d applied)\n", res.PreviousVersion, res.CurrentVersion, len(res.Applied))
+		if res.BackupPath != "" {
+			fmt.Fprintf(stdout, "backup: %s\n", res.BackupPath)
+		}
+	}
+	if cerr := st.Close(); cerr != nil {
+		return fail(stderr, "migrate", cerr)
+	}
+	return 0
+}
+
+// runInit applies migrations and, exactly once, creates the master key file
+// (when absent; 0600), the two server keys (snp_server_ed25519, e2ee_p256) and
+// the four server secrets. When server key material already exists it fails
+// without modifying a single row or the master key file.
+func runInit(cfg *config.Config, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+	st, err := store.Open(cfg.DataDir, store.Options{})
+	if err != nil {
+		return fail(stderr, "init", err)
+	}
+	defer st.Close()
+	mig, err := st.Migrate(ctx)
+	if err != nil {
+		return fail(stderr, "init", err)
+	}
+	if len(mig.Applied) > 0 {
+		fmt.Fprintf(stdout, "applied %d migration(s); schema version %d\n", len(mig.Applied), mig.CurrentVersion)
+		if mig.BackupPath != "" {
+			fmt.Fprintf(stdout, "backup: %s\n", mig.BackupPath)
+		}
+	}
+
+	// Refuse a second init before touching the master key: if key material
+	// already exists, init must not create or replace a KEK either.
+	initialized, err := st.HasServerKeyMaterial(ctx)
+	if err != nil {
+		return fail(stderr, "init", err)
+	}
+	if initialized {
+		return fail(stderr, "init", &store.Error{
+			Kind:   store.KindConflict,
+			Detail: "server keys or secrets already exist; init runs only once and leaves existing rows and the master key untouched",
+		})
+	}
+
+	kek, created, err := crypto.LoadOrCreateKEK(crypto.KEKOptions{
+		Path:      cfg.MasterKeyPath,
+		LookupEnv: os.LookupEnv,
+	})
+	if err != nil {
+		return fail(stderr, "init", err)
+	}
+	defer kek.Zero()
+	if created {
+		fmt.Fprintf(stdout, "master key created: %s\n", cfg.MasterKeyPath)
+	} else {
+		fmt.Fprintf(stdout, "master key loaded: %s\n", cfg.MasterKeyPath)
+	}
+
+	clock := platform.RealClock{}
+	rec := audit.NewRecorder(clock)
+	var res store.InitKeysResult
+	audited := 0
+	err = st.WithImmediateTx(ctx, func(tx *store.Tx) error {
+		r, ierr := tx.InitKeysAndSecrets(ctx, kek, clock.Now())
+		if ierr != nil {
+			return ierr
+		}
+		res = r
+		for _, k := range r.Keys {
+			if _, aerr := rec.Record(ctx, tx, audit.Entry{
+				ActorType:  audit.ActorCLI,
+				Action:     audit.ActionServerKeyCreated,
+				TargetType: "server_key",
+				TargetID:   k.KeyID,
+				Outcome:    audit.OutcomeSuccess,
+				Detail: map[string]any{
+					"purpose":     k.Purpose,
+					"alg":         k.Alg,
+					"kek_version": k.KEKVersion,
+				},
+			}); aerr != nil {
+				return aerr
+			}
+			audited++
+		}
+		return nil
+	})
+	if err != nil {
+		return fail(stderr, "init", err)
+	}
+	for _, k := range res.Keys {
+		fmt.Fprintf(stdout, "created server key: %s %s %s\n", k.Purpose, k.Alg, k.KeyID)
+	}
+	// Only the fixed secret names are printed; secret values never leave the store.
+	fmt.Fprintf(stdout, "created server secrets: %s\n", strings.Join(crypto.ServerSecretNames, ", "))
+	fmt.Fprintf(stdout, "audit: recorded %d %s event(s)\n", audited, audit.ActionServerKeyCreated)
+	if cerr := st.Close(); cerr != nil {
+		return fail(stderr, "init", cerr)
+	}
+	return 0
+}
+
+// runServe runs the PR-03 startup preflight: migrate, load the master key
+// (never creating one), decrypt and verify every active server key and the
+// server secrets. A missing master key, a missing init or one tampered byte
+// fails with a non-zero exit and never regenerates anything. When the
+// preflight passes, HTTP serving is still the PR-01 skeleton stop.
+func runServe(cfg *config.Config, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+	st, err := store.Open(cfg.DataDir, store.Options{})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	defer st.Close()
+	if _, err := st.Migrate(ctx); err != nil {
+		return fail(stderr, "serve", err)
+	}
+	kek, err := crypto.LoadKEK(crypto.KEKOptions{
+		Path:      cfg.MasterKeyPath,
+		LookupEnv: os.LookupEnv,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	defer kek.Zero()
+	keys, err := st.LoadAndVerifyKeys(ctx, kek)
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	secrets, err := st.LoadAndVerifySecrets(ctx, kek)
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	secretCount := len(secrets.Values)
+	for _, v := range secrets.Values {
+		clear(v)
+	}
+	fmt.Fprintf(stdout, "serve preflight ok: snp_server_ed25519=%s e2ee_p256=%s server_secrets=%d\n",
+		keys.SNPServerEd25519.KeyID, keys.E2EEP256.KeyID, secretCount)
+	fmt.Fprintln(stderr, "suzumemcp: serve is not implemented yet (PR-01 skeleton; HTTP entry points are planned in PR-05)")
+	if cerr := st.Close(); cerr != nil {
+		return fail(stderr, "serve", cerr)
+	}
+	return 1
 }

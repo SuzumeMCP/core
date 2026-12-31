@@ -1,0 +1,579 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/store"
+)
+
+// cliEnv is a fresh, isolated data directory plus master key path.
+type cliEnv struct {
+	dataDir string
+	keyPath string
+}
+
+func newCLIEnv(t *testing.T) *cliEnv {
+	t.Helper()
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	return &cliEnv{
+		dataDir: filepath.Join(t.TempDir(), "data"),
+		keyPath: filepath.Join(t.TempDir(), "etc", "master.key"),
+	}
+}
+
+func (e *cliEnv) args(cmd string, extra ...string) []string {
+	args := []string{cmd, "--data-dir", e.dataDir, "--master-key-path", e.keyPath}
+	return append(args, extra...)
+}
+
+func (e *cliEnv) init(t *testing.T) (int, string, string) {
+	t.Helper()
+	return runCLI(e.args("init")...)
+}
+
+func (e *cliEnv) serve(t *testing.T) (int, string, string) {
+	t.Helper()
+	return runCLI(e.args("serve")...)
+}
+
+func openStoreForTest(t *testing.T, dataDir string) *store.Store {
+	t.Helper()
+	st, err := store.Open(dataDir, store.Options{})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func loadKEKForTest(t *testing.T, keyPath string) *crypto.KEK {
+	t.Helper()
+	kek, err := crypto.LoadKEK(crypto.KEKOptions{Path: keyPath, LookupEnv: func(string) (string, bool) { return "", false }})
+	if err != nil {
+		t.Fatalf("LoadKEK: %v", err)
+	}
+	t.Cleanup(kek.Zero)
+	return kek
+}
+
+func TestCLIMigrateFreshAndUpToDate(t *testing.T) {
+	env := newCLIEnv(t)
+	code, stdout, stderr := runCLI(env.args("migrate")...)
+	if code != 0 {
+		t.Fatalf("migrate exit = %d, stderr=%q", code, stderr)
+	}
+	for _, want := range []string{"applied 0001_init", "migrated: version 0 -> 1 (1 applied)"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("migrate stdout = %q, want %q", stdout, want)
+		}
+	}
+	if strings.Contains(stdout, "backup:") {
+		t.Errorf("fresh migrate should not write a backup: %q", stdout)
+	}
+	if _, err := os.Stat(filepath.Join(env.dataDir, store.DBFileName)); err != nil {
+		t.Errorf("database file missing: %v", err)
+	}
+	// migrate never creates the master key.
+	if _, err := os.Stat(env.keyPath); !os.IsNotExist(err) {
+		t.Errorf("migrate must not create the master key file (stat err=%v)", err)
+	}
+
+	code, stdout, stderr = runCLI(env.args("migrate")...)
+	if code != 0 {
+		t.Fatalf("second migrate exit = %d, stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, "schema up to date (version 1)") {
+		t.Errorf("second migrate stdout = %q, want up-to-date message", stdout)
+	}
+}
+
+// TestCLIInitCreatesKeysOnceAndRerunRefuses covers acceptance 3: one init
+// creates snp_server_ed25519, e2ee_p256 and the four server_secrets exactly
+// once; a second init exits non-zero and leaves every existing row unchanged.
+func TestCLIInitCreatesKeysOnceAndRerunRefuses(t *testing.T) {
+	env := newCLIEnv(t)
+	code, stdout, stderr := env.init(t)
+	if code != 0 {
+		t.Fatalf("init exit = %d, stderr=%q", code, stderr)
+	}
+	for _, want := range []string{
+		"master key created",
+		"created server key: snp_server_ed25519 Ed25519 sha256:",
+		"created server key: e2ee_p256 ECDSA_P256 sha256:",
+		"created server secrets: oauth_code_hmac, oauth_wait_hmac, ip_hash_salt, dpop_nonce_hmac",
+		"audit: recorded 2 server.key.created event(s)",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("init stdout = %q, want %q", stdout, want)
+		}
+	}
+	if strings.Contains(stdout, "PRIVATE KEY") {
+		t.Errorf("init stdout contains secret material: %q", stdout)
+	}
+
+	// Master key file: exactly 32 bytes, mode 0600 on Unix.
+	keyBytes, err := os.ReadFile(env.keyPath)
+	if err != nil {
+		t.Fatalf("read master key: %v", err)
+	}
+	if len(keyBytes) != crypto.KEKSize {
+		t.Errorf("master key length = %d, want %d", len(keyBytes), crypto.KEKSize)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(env.keyPath)
+		if err != nil {
+			t.Fatalf("stat master key: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("master key mode = %o, want 0600", perm)
+		}
+	}
+
+	// Inspect the database through the store API.
+	ctx := context.Background()
+	st := openStoreForTest(t, env.dataDir)
+	rows, err := st.ListServerKeys(ctx)
+	if err != nil {
+		t.Fatalf("ListServerKeys: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("server_keys rows = %d, want 2", len(rows))
+	}
+	keyIDs := map[string]string{}
+	for _, r := range rows {
+		keyIDs[r.Purpose] = r.KeyID
+		if r.Status != store.KeyStatusActive {
+			t.Errorf("key %s status = %q, want active", r.Purpose, r.Status)
+		}
+		if !strings.HasPrefix(r.KeyID, "sha256:") || len(r.KeyID) != len("sha256:")+64 {
+			t.Errorf("key id %q is not sha256:<64 hex>", r.KeyID)
+		}
+		if len(r.PrivateKeyEnc) == 0 {
+			t.Errorf("key %s has no wrapped private key", r.Purpose)
+		}
+	}
+	if keyIDs[crypto.PurposeSNPServerEd25519] == "" || keyIDs[crypto.PurposeE2EEP256] == "" {
+		t.Fatalf("missing key purposes: %v", keyIDs)
+	}
+
+	kek := loadKEKForTest(t, env.keyPath)
+	keys, err := st.LoadAndVerifyKeys(ctx, kek)
+	if err != nil {
+		t.Fatalf("LoadAndVerifyKeys: %v", err)
+	}
+	if keys.SNPServerEd25519.KeyID != keyIDs[crypto.PurposeSNPServerEd25519] || keys.E2EEP256.KeyID != keyIDs[crypto.PurposeE2EEP256] {
+		t.Errorf("verified key ids differ from rows")
+	}
+	secrets, err := st.LoadAndVerifySecrets(ctx, kek)
+	if err != nil {
+		t.Fatalf("LoadAndVerifySecrets: %v", err)
+	}
+	if len(secrets.Values) != 4 {
+		t.Errorf("verified %d secrets, want 4", len(secrets.Values))
+	}
+	for _, v := range secrets.Values {
+		if len(v) != crypto.ServerSecretSize {
+			t.Errorf("secret length = %d, want %d", len(v), crypto.ServerSecretSize)
+		}
+	}
+
+	auditRows, err := st.ListAuditLogs(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListAuditLogs: %v", err)
+	}
+	if len(auditRows) != 2 {
+		t.Fatalf("audit rows = %d, want 2 server.key.created events", len(auditRows))
+	}
+	for _, a := range auditRows {
+		if a.Action != "server.key.created" || a.ActorType != "cli" || a.TargetType != "server_key" || a.Outcome != "success" {
+			t.Errorf("audit row = %+v", a)
+		}
+		if _, ok := keyIDsByID(keyIDs)[a.TargetID]; !ok {
+			t.Errorf("audit target %q is not a created key id", a.TargetID)
+		}
+		if strings.Contains(a.DetailJSON, "private") || strings.Contains(a.DetailJSON, "secret") {
+			t.Errorf("audit detail_json mentions secret material: %q", a.DetailJSON)
+		}
+		if !strings.Contains(a.DetailJSON, "purpose") {
+			t.Errorf("audit detail_json missing purpose: %q", a.DetailJSON)
+		}
+	}
+
+	// Snapshot everything, then run init again: it must fail and change nothing.
+	type snap struct {
+		keys     []store.KeyRecord
+		auditLen int
+		keyBytes []byte
+	}
+	take := func() snap {
+		t.Helper()
+		r, err := st.ListServerKeys(ctx)
+		if err != nil {
+			t.Fatalf("ListServerKeys: %v", err)
+		}
+		ar, err := st.ListAuditLogs(ctx, 100)
+		if err != nil {
+			t.Fatalf("ListAuditLogs: %v", err)
+		}
+		kb, err := os.ReadFile(env.keyPath)
+		if err != nil {
+			t.Fatalf("read master key: %v", err)
+		}
+		return snap{keys: r, auditLen: len(ar), keyBytes: kb}
+	}
+	before := take()
+	code, stdout, stderr = env.init(t)
+	if code == 0 {
+		t.Fatalf("second init exit = 0, want non-zero")
+	}
+	if !strings.Contains(stderr, "init") || !strings.Contains(stderr, "already exist") {
+		t.Errorf("second init stderr = %q, want already-exists message", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("second init stdout = %q, want empty", stdout)
+	}
+	after := take()
+	if len(before.keys) != len(after.keys) {
+		t.Fatalf("key row count changed on second init: %d -> %d", len(before.keys), len(after.keys))
+	}
+	for i := range before.keys {
+		a, b := before.keys[i], after.keys[i]
+		if a.KeyID != b.KeyID || a.Purpose != b.Purpose || a.CreatedAt != b.CreatedAt ||
+			!bytes.Equal(a.PublicKey, b.PublicKey) || !bytes.Equal(a.PrivateKeyEnc, b.PrivateKeyEnc) {
+			t.Errorf("server_keys row %d changed on second init", i)
+		}
+	}
+	if before.auditLen != after.auditLen {
+		t.Errorf("audit rows grew on second init: %d -> %d", before.auditLen, after.auditLen)
+	}
+	if !bytes.Equal(before.keyBytes, after.keyBytes) {
+		t.Errorf("master key file changed on second init")
+	}
+}
+
+func keyIDsByID(m map[string]string) map[string]string {
+	out := make(map[string]string, len(m))
+	for purpose, id := range m {
+		out[id] = purpose
+	}
+	return out
+}
+
+// TestCLIServeTamperedPrivateKeyExitsNonZero covers acceptance 4: flipping one
+// byte in private_key_enc makes serve exit non-zero without regenerating or
+// repairing the key.
+func TestCLIServeTamperedPrivateKeyExitsNonZero(t *testing.T) {
+	for _, purpose := range []string{crypto.PurposeSNPServerEd25519, crypto.PurposeE2EEP256} {
+		t.Run(purpose, func(t *testing.T) {
+			env := newCLIEnv(t)
+			if code, _, stderr := env.init(t); code != 0 {
+				t.Fatalf("init failed: %d %q", code, stderr)
+			}
+			ctx := context.Background()
+			st := openStoreForTest(t, env.dataDir)
+			rows, err := st.ListServerKeys(ctx)
+			if err != nil {
+				t.Fatalf("ListServerKeys: %v", err)
+			}
+			var target store.KeyRecord
+			for _, r := range rows {
+				if r.Purpose == purpose {
+					target = r
+				}
+			}
+			if target.KeyID == "" {
+				t.Fatalf("no key row for purpose %s", purpose)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatalf("close store: %v", err)
+			}
+
+			// Flip one byte of the stored ciphertext directly in the database file.
+			dbPath := filepath.Join(env.dataDir, store.DBFileName)
+			dbBytes, err := os.ReadFile(dbPath)
+			if err != nil {
+				t.Fatalf("read db file: %v", err)
+			}
+			idx := bytes.Index(dbBytes, target.PrivateKeyEnc)
+			if idx < 0 {
+				t.Fatalf("wrapped private key not found in the database file")
+			}
+			flipAt := idx + len(target.PrivateKeyEnc)/2
+			dbBytes[flipAt] ^= 0x01
+			if err := os.WriteFile(dbPath, dbBytes, 0o600); err != nil {
+				t.Fatalf("write tampered db: %v", err)
+			}
+
+			code, stdout, stderr := env.serve(t)
+			if code == 0 {
+				t.Fatalf("serve exit = 0 on a tampered private_key_enc")
+			}
+			if !strings.Contains(stderr, "serve") || !strings.Contains(stderr, "cannot be decrypted") {
+				t.Errorf("serve stderr = %q, want decryption failure", stderr)
+			}
+			if !strings.Contains(stderr, "key_integrity") {
+				t.Errorf("serve stderr = %q, want typed key_integrity error", stderr)
+			}
+			if strings.Contains(stderr, "not implemented yet") {
+				t.Errorf("serve reached the skeleton message despite tampering: %q", stderr)
+			}
+			if strings.Contains(stdout, "serve preflight ok") {
+				t.Errorf("serve printed a successful preflight: %q", stdout)
+			}
+
+			// Nothing was regenerated: same rows, same (tampered) ciphertext,
+			// same key ids, no new audit rows.
+			st2 := openStoreForTest(t, env.dataDir)
+			rowsAfter, err := st2.ListServerKeys(ctx)
+			if err != nil {
+				t.Fatalf("ListServerKeys after tamper: %v", err)
+			}
+			if len(rowsAfter) != len(rows) {
+				t.Fatalf("key rows changed after tampered serve: %d -> %d", len(rows), len(rowsAfter))
+			}
+			for _, r := range rowsAfter {
+				if r.Purpose == purpose {
+					if r.KeyID != target.KeyID {
+						t.Errorf("key id changed after tampered serve: %q -> %q", target.KeyID, r.KeyID)
+					}
+					if bytes.Equal(r.PrivateKeyEnc, target.PrivateKeyEnc) {
+						t.Errorf("tampered ciphertext was overwritten by serve")
+					}
+				}
+			}
+			kek := loadKEKForTest(t, env.keyPath)
+			if _, err := st2.LoadAndVerifyKeys(ctx, kek); !store.IsKind(err, store.KindKeyIntegrity) {
+				t.Errorf("LoadAndVerifyKeys after tampered serve = %v, want KindKeyIntegrity", err)
+			}
+			auditRows, err := st2.ListAuditLogs(ctx, 100)
+			if err != nil {
+				t.Fatalf("ListAuditLogs: %v", err)
+			}
+			if len(auditRows) != 2 {
+				t.Errorf("audit rows = %d after tampered serve, want 2 (no regeneration)", len(auditRows))
+			}
+
+			// Serve fails the same way again (never silently repairs).
+			code, _, stderr = env.serve(t)
+			if code == 0 || !strings.Contains(stderr, "cannot be decrypted") {
+				t.Errorf("second tampered serve: exit=%d stderr=%q", code, stderr)
+			}
+		})
+	}
+}
+
+// TestCLIServeRequiresInitAndValidMasterKey: serve never generates a master
+// key or server keys; every missing/broken prerequisite exits non-zero.
+func TestCLIServeRequiresInitAndValidMasterKey(t *testing.T) {
+	t.Run("no master key and no init", func(t *testing.T) {
+		env := newCLIEnv(t)
+		code, stdout, stderr := env.serve(t)
+		if code == 0 {
+			t.Fatalf("serve exit 0 without master key")
+		}
+		if !strings.Contains(stderr, "master key") || !strings.Contains(stderr, "not found") {
+			t.Errorf("serve stderr = %q, want master key not found", stderr)
+		}
+		if strings.Contains(stdout, "serve preflight ok") {
+			t.Errorf("serve preflight unexpectedly succeeded")
+		}
+		if _, err := os.Stat(env.keyPath); !os.IsNotExist(err) {
+			t.Errorf("serve created the master key file (stat err=%v)", err)
+		}
+		st := openStoreForTest(t, env.dataDir)
+		rows, err := st.ListServerKeys(context.Background())
+		if err != nil || len(rows) != 0 {
+			t.Errorf("serve created server keys: rows=%d err=%v", len(rows), err)
+		}
+	})
+
+	t.Run("master key present but init never ran", func(t *testing.T) {
+		env := newCLIEnv(t)
+		// Create a valid master key file without running init.
+		if _, _, err := crypto.LoadOrCreateKEK(crypto.KEKOptions{Path: env.keyPath, LookupEnv: func(string) (string, bool) { return "", false }}); err != nil {
+			t.Fatalf("create KEK: %v", err)
+		}
+		code, _, stderr := env.serve(t)
+		if code == 0 {
+			t.Fatalf("serve exit 0 without init")
+		}
+		if !strings.Contains(stderr, "no active server keys found") || !strings.Contains(stderr, "not_initialized") {
+			t.Errorf("serve stderr = %q, want not-initialized error", stderr)
+		}
+		st := openStoreForTest(t, env.dataDir)
+		rows, err := st.ListServerKeys(context.Background())
+		if err != nil || len(rows) != 0 {
+			t.Errorf("serve regenerated keys on uninitialized db: rows=%d err=%v", len(rows), err)
+		}
+	})
+
+	t.Run("master key file deleted after init", func(t *testing.T) {
+		env := newCLIEnv(t)
+		if code, _, stderr := env.init(t); code != 0 {
+			t.Fatalf("init failed: %d %q", code, stderr)
+		}
+		if err := os.Remove(env.keyPath); err != nil {
+			t.Fatalf("remove master key: %v", err)
+		}
+		code, _, stderr := env.serve(t)
+		if code == 0 || !strings.Contains(stderr, "master key") {
+			t.Errorf("serve without master key: exit=%d stderr=%q", code, stderr)
+		}
+		if _, err := os.Stat(env.keyPath); !os.IsNotExist(err) {
+			t.Errorf("serve recreated the deleted master key file")
+		}
+	})
+
+	t.Run("wrong master key", func(t *testing.T) {
+		env := newCLIEnv(t)
+		if code, _, stderr := env.init(t); code != 0 {
+			t.Fatalf("init failed: %d %q", code, stderr)
+		}
+		// Replace the master key with a different valid 32-byte key.
+		if err := os.Remove(env.keyPath); err != nil {
+			t.Fatalf("remove master key: %v", err)
+		}
+		if _, _, err := crypto.LoadOrCreateKEK(crypto.KEKOptions{Path: env.keyPath, LookupEnv: func(string) (string, bool) { return "", false }}); err != nil {
+			t.Fatalf("create different KEK: %v", err)
+		}
+		code, _, stderr := env.serve(t)
+		if code == 0 {
+			t.Fatalf("serve exit 0 with the wrong master key")
+		}
+		if !strings.Contains(stderr, "cannot be decrypted") || !strings.Contains(stderr, "key_integrity") {
+			t.Errorf("serve stderr = %q, want decryption failure", stderr)
+		}
+	})
+
+	t.Run("master key permissions too broad", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix permission bits are not enforced on Windows")
+		}
+		env := newCLIEnv(t)
+		if code, _, stderr := env.init(t); code != 0 {
+			t.Fatalf("init failed: %d %q", code, stderr)
+		}
+		if err := os.Chmod(env.keyPath, 0o644); err != nil {
+			t.Fatalf("chmod: %v", err)
+		}
+		code, _, stderr := env.serve(t)
+		if code == 0 || !strings.Contains(stderr, "permissions") {
+			t.Errorf("serve with 0644 master key: exit=%d stderr=%q", code, stderr)
+		}
+		if err := os.Chmod(env.keyPath, 0o600); err != nil {
+			t.Fatalf("chmod back: %v", err)
+		}
+	})
+
+	t.Run("init refuses existing master key with broad permissions", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix permission bits are not enforced on Windows")
+		}
+		env := newCLIEnv(t)
+		if err := os.MkdirAll(filepath.Dir(env.keyPath), 0o750); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(env.keyPath, bytes.Repeat([]byte{0x42}, crypto.KEKSize), 0o644); err != nil {
+			t.Fatalf("write key file: %v", err)
+		}
+		code, _, stderr := env.init(t)
+		if code == 0 || !strings.Contains(stderr, "permissions") {
+			t.Errorf("init with 0644 existing key: exit=%d stderr=%q", code, stderr)
+		}
+		// The existing file was not replaced or chmod-ed.
+		data, _ := os.ReadFile(env.keyPath)
+		if !bytes.Equal(data, bytes.Repeat([]byte{0x42}, crypto.KEKSize)) {
+			t.Errorf("init modified the existing master key file")
+		}
+		st := openStoreForTest(t, env.dataDir)
+		rows, err := st.ListServerKeys(context.Background())
+		if err != nil || len(rows) != 0 {
+			t.Errorf("init created keys despite master key error: rows=%d err=%v", len(rows), err)
+		}
+	})
+}
+
+// TestCLIServeRestartKeepsKeyIDs covers acceptance 5 at the CLI level: three
+// restarts (serve preflight -> exit -> serve again) keep the key ids stable.
+func TestCLIServeRestartKeepsKeyIDs(t *testing.T) {
+	env := newCLIEnv(t)
+	code, stdout, stderr := env.init(t)
+	if code != 0 {
+		t.Fatalf("init failed: %d %q", code, stderr)
+	}
+	ctx := context.Background()
+	st := openStoreForTest(t, env.dataDir)
+	rows, err := st.ListServerKeys(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("initial key rows: %d, %v", len(rows), err)
+	}
+	want := map[string]string{}
+	for _, r := range rows {
+		want[r.Purpose] = r.KeyID
+	}
+
+	for i := 1; i <= 3; i++ {
+		code, stdout, stderr = env.serve(t)
+		if code != 1 {
+			t.Fatalf("restart %d serve exit = %d, stderr=%q", i, code, stderr)
+		}
+		if !strings.Contains(stderr, "not implemented yet") {
+			t.Errorf("restart %d serve stderr = %q, want skeleton message", i, stderr)
+		}
+		if !strings.Contains(stdout, "serve preflight ok") {
+			t.Fatalf("restart %d serve stdout = %q, want preflight summary", i, stdout)
+		}
+		for purpose, id := range want {
+			if !strings.Contains(stdout, id) {
+				t.Errorf("restart %d preflight summary lacks key id %s for %s: %q", i, id, purpose, stdout)
+			}
+		}
+		after, err := st.ListServerKeys(ctx)
+		if err != nil {
+			t.Fatalf("restart %d ListServerKeys: %v", i, err)
+		}
+		if len(after) != 2 {
+			t.Fatalf("restart %d key rows = %d, want 2", i, len(after))
+		}
+		for _, r := range after {
+			if r.KeyID != want[r.Purpose] {
+				t.Errorf("restart %d key id for %s = %q, want %q", i, r.Purpose, r.KeyID, want[r.Purpose])
+			}
+			if r.Purpose == crypto.PurposeSNPServerEd25519 || r.Purpose == crypto.PurposeE2EEP256 {
+				continue
+			}
+			t.Errorf("restart %d created unexpected key purpose %q", i, r.Purpose)
+		}
+	}
+	auditRows, err := st.ListAuditLogs(ctx, 100)
+	if err != nil || len(auditRows) != 2 {
+		t.Errorf("restarts wrote audit rows: count=%d err=%v, want 2", len(auditRows), err)
+	}
+}
+
+func TestCLIServePreflightSummary(t *testing.T) {
+	env := newCLIEnv(t)
+	if code, _, stderr := env.init(t); code != 0 {
+		t.Fatalf("init failed: %d %q", code, stderr)
+	}
+	code, stdout, stderr := env.serve(t)
+	if code != 1 {
+		t.Fatalf("serve exit = %d, want 1 (skeleton after successful preflight)", code)
+	}
+	if !strings.Contains(stdout, "serve preflight ok:") || !strings.Contains(stdout, "server_secrets=4") {
+		t.Errorf("serve stdout = %q", stdout)
+	}
+	if !strings.Contains(stderr, "not implemented yet") {
+		t.Errorf("serve stderr = %q, want skeleton message", stderr)
+	}
+	if strings.Contains(stdout, "PRIVATE KEY") || len(stderr) > 500 {
+		t.Errorf("serve output looks wrong: stdout=%q stderr=%q", stdout, stderr)
+	}
+}

@@ -23,7 +23,10 @@ func runCLI(args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-func TestCLIValidConfigReachesSkeleton(t *testing.T) {
+// TestCLIValidConfigReachesServePreflight: a valid config goes through config
+// validation, migrations, the master key and key verification, and only then
+// stops at the PR-01 skeleton message.
+func TestCLIValidConfigReachesServePreflight(t *testing.T) {
 	path := writeTempConfig(t, `
 public_url = "https://Example.COM/"
 [experimental]
@@ -31,12 +34,20 @@ enabled = true
 [experimental.features]
 foo = true
 `)
-	code, stdout, stderr := runCLI("serve", "--config", path)
+	dataDir := t.TempDir()
+	keyPath := filepath.Join(t.TempDir(), "master.key")
+
+	code, _, stderr := runCLI("init", "--config", path, "--data-dir", dataDir, "--master-key-path", keyPath, "--experimental-enabled")
+	if code != 0 {
+		t.Fatalf("init exit = %d, stderr=%q", code, stderr)
+	}
+
+	code, stdout, stderr := runCLI("serve", "--config", path, "--data-dir", dataDir, "--master-key-path", keyPath)
 	if code != 1 {
 		t.Fatalf("serve exit = %d, want 1 (skeleton), stderr=%q", code, stderr)
 	}
-	if stdout != "" {
-		t.Errorf("serve wrote to stdout: %q", stdout)
+	if !strings.Contains(stdout, "serve preflight ok") {
+		t.Errorf("serve stdout = %q, want preflight summary", stdout)
 	}
 	if !strings.Contains(stderr, "serve") || !strings.Contains(stderr, "not implemented yet") {
 		t.Errorf("serve stderr = %q, want not-implemented skeleton message", stderr)
@@ -46,9 +57,9 @@ foo = true
 	}
 
 	// Flags may also come before the subcommand.
-	code, _, stderr = runCLI("--config", path, "serve")
-	if code != 1 || !strings.Contains(stderr, "not implemented yet") {
-		t.Errorf("--config before serve: exit=%d stderr=%q", code, stderr)
+	code, stdout, stderr = runCLI("--config", path, "--data-dir", dataDir, "--master-key-path", keyPath, "serve")
+	if code != 1 || !strings.Contains(stdout, "serve preflight ok") || !strings.Contains(stderr, "not implemented yet") {
+		t.Errorf("--config before serve: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 
@@ -78,20 +89,20 @@ func TestCLIFlagOverridesConfigFile(t *testing.T) {
 	// The file alone is invalid (http is not allowed for public_url)...
 	path := writeTempConfig(t, `public_url = "http://insecure.example"`)
 
-	code, _, stderr := runCLI("serve", "--config", path)
+	code, _, stderr := runCLI("migrate", "--config", path, "--data-dir", t.TempDir())
 	if code != 1 || !strings.Contains(stderr, "CO_CFG101") {
 		t.Fatalf("without flag: exit=%d stderr=%q, want CO_CFG101", code, stderr)
 	}
 
 	// ...but --public-url (flag, highest precedence) replaces it before validation.
-	code, _, stderr = runCLI("serve", "--config", path, "--public-url", "https://ok.example/")
-	if code != 1 || !strings.Contains(stderr, "not implemented yet") {
-		t.Errorf("with --public-url: exit=%d stderr=%q, want skeleton message", code, stderr)
+	code, _, stderr = runCLI("migrate", "--config", path, "--data-dir", t.TempDir(), "--public-url", "https://ok.example/")
+	if code != 0 {
+		t.Errorf("with --public-url: exit=%d stderr=%q, want success", code, stderr)
 	}
 
 	// The same works with --public-url=value form.
-	code, _, stderr = runCLI("serve", "--config", path, "--public-url=https://ok.example")
-	if code != 1 || !strings.Contains(stderr, "not implemented yet") {
+	code, _, stderr = runCLI("migrate", "--config", path, "--data-dir", t.TempDir(), "--public-url=https://ok.example")
+	if code != 0 {
 		t.Errorf("with --public-url=value: exit=%d stderr=%q", code, stderr)
 	}
 }
@@ -100,13 +111,13 @@ func TestCLIEnvOverridesConfigFile(t *testing.T) {
 	path := writeTempConfig(t, `public_url = "http://insecure.example"`)
 	t.Setenv("SUZUMEMCP_PUBLIC_URL", "https://env.example/")
 
-	code, _, stderr := runCLI("serve", "--config", path)
-	if code != 1 || !strings.Contains(stderr, "not implemented yet") {
-		t.Errorf("env override: exit=%d stderr=%q, want skeleton message", code, stderr)
+	code, _, stderr := runCLI("migrate", "--config", path, "--data-dir", t.TempDir())
+	if code != 0 {
+		t.Errorf("env override: exit=%d stderr=%q, want success", code, stderr)
 	}
 
 	// Flag still beats env: an invalid flag value fails even though env is valid.
-	code, _, stderr = runCLI("serve", "--config", path, "--public-url", "ftp://flag.example")
+	code, _, stderr = runCLI("migrate", "--config", path, "--data-dir", t.TempDir(), "--public-url", "ftp://flag.example")
 	if code != 1 || !strings.Contains(stderr, "CO_CFG101") {
 		t.Errorf("flag over env: exit=%d stderr=%q, want CO_CFG101", code, stderr)
 	}
@@ -128,14 +139,15 @@ func TestCLIConfigPathErrors(t *testing.T) {
 func TestCLIExperimentalFlagAndFlagErrors(t *testing.T) {
 	path := writeTempConfig(t, "")
 
-	// Bare --experimental-enabled turns the master switch on.
-	code, _, stderr := runCLI("serve", "--config", path, "--experimental-enabled")
-	if code != 1 || !strings.Contains(stderr, "not implemented yet") {
+	// Bare --experimental-enabled turns the master switch on and the command
+	// proceeds (migrate succeeds on a fresh data dir).
+	code, _, stderr := runCLI("migrate", "--config", path, "--data-dir", t.TempDir(), "--experimental-enabled")
+	if code != 0 {
 		t.Errorf("--experimental-enabled: exit=%d stderr=%q", code, stderr)
 	}
 
 	// Invalid boolean value reaches config validation as CO_CFG101.
-	code, _, stderr = runCLI("serve", "--config", path, "--experimental-enabled=maybe")
+	code, _, stderr = runCLI("migrate", "--config", path, "--data-dir", t.TempDir(), "--experimental-enabled=maybe")
 	if code != 1 || !strings.Contains(stderr, "CO_CFG101") {
 		t.Errorf("--experimental-enabled=maybe: exit=%d stderr=%q, want CO_CFG101", code, stderr)
 	}

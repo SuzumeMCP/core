@@ -61,22 +61,21 @@ func TestVersionDefaults(t *testing.T) {
 	}
 }
 
-func TestSkeletonSubcommandsFailClearly(t *testing.T) {
-	for _, cmd := range []string{"serve", "migrate", "init", "doctor"} {
-		t.Run(cmd, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := run([]string{cmd}, &stdout, &stderr)
-			if code == 0 {
-				t.Fatalf("%s exit = 0, want non-zero for the PR-01 skeleton", cmd)
-			}
-			if stdout.Len() != 0 {
-				t.Errorf("%s wrote to stdout: %q", cmd, stdout.String())
-			}
-			msg := stderr.String()
-			if !strings.Contains(msg, cmd) || !strings.Contains(msg, "not implemented yet") {
-				t.Errorf("%s stderr = %q, want a clear not-implemented message", cmd, msg)
-			}
-		})
+func TestDoctorStaysSkeleton(t *testing.T) {
+	// PR-03 implements migrate, init and the serve preflight; doctor remains
+	// a not-implemented skeleton until a later PR.
+	cmd := "doctor"
+	var stdout, stderr bytes.Buffer
+	code := run([]string{cmd}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("%s exit = 0, want non-zero for the PR-01 skeleton", cmd)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("%s wrote to stdout: %q", cmd, stdout.String())
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, cmd) || !strings.Contains(msg, "not implemented yet") {
+		t.Errorf("%s stderr = %q, want a clear not-implemented message", cmd, msg)
 	}
 }
 
