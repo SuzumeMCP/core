@@ -1,0 +1,100 @@
+{
+  "schema": "suzumemcp.well-known/0.1",
+  "index_only": true,
+  "canonical": "profiles/{id}/profile.json",
+  "server": {
+    "name": "SuzumeMCP",
+    "version": "0.1.0",
+    "experimental": {
+      "enabled": false,
+      "master_config_key": "experimental.enabled",
+      "when_master_off": {
+        "individual_toggles_effective": false,
+        "well_known_listing": "enabled_false"
+      }
+    },
+    "lifecycle": {
+      "deprecation_header": "Deprecation",
+      "deprecation_rfc": "RFC 9745",
+      "sunset_header": "Sunset",
+      "sunset_rfc": "RFC 8594",
+      "sunset_http_status": 410,
+      "sunset_error_code": "SV_REQ303",
+      "deprecation_notice_from": "deprecated_at (status == \"deprecated\")",
+      "deprecation_header_format": "@<unix-seconds> (RFC 9745 Structured Field Date)",
+      "sunset_header_format": "HTTP-date (IMF-fixdate)",
+      "headers_on_all_responses_while_deprecated": [
+        "Deprecation",
+        "Sunset"
+      ],
+      "sunset_at_reached": "all requests -> HTTP 410 + SV_REQ303 with the same Deprecation/Sunset headers",
+      "native_app_support": "Console native apps (Android/iOS etc.): supported for at least 6 months after deprecation notice (Deprecation/Sunset headers, status deprecated)",
+      "note": "Deprecation(RFC 9745) と Sunset(RFC 8594) は sunset_at 到達後ではなく、status が deprecated（deprecated_at 到達）になった時点から全レスポンスに予告付与する。sunset_at 未設定なら Sunset は省略。"
+    },
+    "token_format": {
+      "type": "opaque",
+      "note": "単一Serverコア構成のため全Access/Refresh TokenをOpaqueトークンに統一。JWTは使わず、公開鍵配布エンドポイント(JWKS)も提供しない。"
+    },
+    "errors": {
+      "common": {
+        "prefix": "SV_",
+        "code_format": "^SV_[A-Z]{3}[0-9]{3}$",
+        "count": 58,
+        "url": "/errors/sv.json",
+        "numbering_rule": {
+          "scheme": "hundreds_digit",
+          "applies_to": "SV / MC / CO / AP / BO (91 codes; NP_* (55) is fixed by the SNP v0.2.0 contract)",
+          "bands": {
+            "1xx": "input / syntax / format (HTTP 400, 415)",
+            "2xx": "auth / permission / stop / denial (HTTP 401, 403, 423, 302 redirect denial)",
+            "3xx": "not found / route / expired / sunset (HTTP 404, 405, 410)",
+            "4xx": "conflict / precondition / idempotency (HTTP 409, 412)",
+            "5xx": "limit / quota / capacity / rate (HTTP 413, 429, 507)",
+            "6xx": "reserved for future use: data / crypto / file integrity",
+            "7xx": "reserved for future use: external service / upstream failure (502 family)",
+            "8xx": "reserved for future use: experimental / unsupported extension",
+            "9xx": "internal error / transient failure / unimplemented / timeout (HTTP 500, 501, 503, 504)"
+          }
+        }
+      },
+      "node_protocol": {
+        "prefix": "NP_",
+        "code_format": "^NP_[A-Z]{3}[0-9]{3}$",
+        "source_code_format": "^[A-Z]{3}[0-9]{3}$",
+        "count": 55,
+        "url": "/errors/np.json",
+        "source": "https://github.com/SuzumeMCP/suzume-node-protocol/releases"
+      }
+    }
+  },
+  "profiles": [
+    {
+      "id": "mcp",
+      "endpoint": "/mcp",
+      "manifest_url": "/profiles/mcp/profile.json",
+      "errors_url": "/profiles/mcp/errors.json",
+      "enabled": true
+    },
+    {
+      "id": "console",
+      "endpoint": "/console/v0",
+      "manifest_url": "/profiles/console/profile.json",
+      "errors_url": "/profiles/console/errors.json",
+      "enabled": true
+    },
+    {
+      "id": "api",
+      "endpoint": "/api/v0",
+      "manifest_url": "/profiles/api/profile.json",
+      "errors_url": "/profiles/api/errors.json",
+      "enabled": true
+    },
+    {
+      "id": "board",
+      "endpoint": "/board/v0",
+      "manifest_url": "/profiles/board/profile.json",
+      "errors_url": "/profiles/board/errors.json",
+      "enabled": true
+    }
+  ]
+}

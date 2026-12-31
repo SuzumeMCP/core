@@ -1,16 +1,16 @@
-# SuzumeMCP 完全版 機能一覧・エンドポイント一覧（確定版 v0.1）
+# SuzumeMCP 完全版 機能一覧・エンドポイント一覧（v0.1）
 
 更新日: 2026-12-31  
-改訂内容: 第三者レビュー指摘・ユーザー確定決定（完全パスワードレス、Opaque トークン統一、ECDSA P-256、エラー 146 件（百の位ルール・`SV_REQ402` 含む）、`reauth` 分離、`/f/` 2 層＆404 統一、`/dav/` 403＆非露出、MCP `2026-07-28`＋legacy 3 版、`guides_*` 標準 / `ai_*` オプション、当面 10 fps・将来 minor 20 fps）に加え、**Claude たん追加レビュー 6 領域**（MCP JSON-RPC コード修正・8 桁コードのフィッシング対策・NP `layer` 確定・`Deprecation` 予告付与・DCR `approval_required` 承認 API・`SV_OAU202` の `resource_metadata`）を全反映済み。  
+状態: 確定仕様  
 前提: 既存 MCPHub との後方互換性は考慮しない完全新規設計。Node 側プロトコルは **Suzume Node Protocol (SNP) `v0.2.0`**（`/node/v0`、当面 `live_options.fps` 上限 10）に準拠し、将来の minor 更新（`v0.3.0` 予定）で上限 20 fps へ引き上げる方針（`snp-fps-roadmap-note.md`）。
 
 ---
 
 ## 1. アーキテクチャ全体原則
 
-- **1 コア・薄い複数入口**: ドメインロジック（OAuth・主体・多層ガードレール・CAS・Mail・Board・イベント `seq`・Node 調停・監査ログ）は Server コア層に 1 か所だけ置き、`/mcp`・`/node/v0`・`/console/v0`・`/api/v0`・`/f`・`/dav` は薄いアダプタにする。MCP から内部 REST を擬似 HTTP 呼び出しする構成は廃止する。
+- **1 コア・薄い複数入口**: ドメインロジック（OAuth・主体・多層ガードレール・CAS・Mail・Board・イベント `seq`・Node 調停・監査ログ）は Server コア層に 1 か所だけ置き、`/mcp`・`/node/v0`・`/console/v0`・`/api/v0`・`/f`・`/dav` は薄いアダプタにする。MCP から内部 REST を擬似 HTTP 呼び出しする構成は持たない。
 - **Node の単位**: **1 接続鍵（1 プロセス）＝ 1 Node**。物理 PC や論理グループでまとめたい場合は Server 側の Node グループで管理する。
-- **ID 形式と予約語**: すべての識別子を `node_id` に統一（`device_id` は廃止）。`node_id` / `file_id` / `group_id` 等はプレフィックス付き ULID/UUID（例: `node_01J...`）を採用し、`pairings` / `requests` / `stats` 等の静的パス語を予約語として拒否する。
+- **ID 形式と予約語**: すべての識別子を `node_id` に統一（`device_id` は使わない）。`node_id` / `file_id` / `group_id` 等はプレフィックス付き ULID/UUID（例: `node_01J...`）を採用し、`pairings` / `requests` / `stats` 等の静的パス語を予約語として拒否する。
 - **外部サービス依存は Server 本体から切り離す**:
   - 外部 AI プロバイダー実行・予算・課金管理 → Server には持たせず、`std.model.*` を実装した Node（Node 自律管理 `NP_SYS802`）または `x.*` に寄せる。
   - S3 / R2 等の外部ストレージ・Presigned URL → Node 側で実装し、必要なら Server 側の `/f/{token}` を OFF にする。
@@ -21,7 +21,7 @@
   `disabled` / `stops` / `signs` ＞ `guardrails`（`deny_paths`・`command_rules`・Server 処理禁止設定等） ＞ `grants`（`server_file.*` / `node_file.*` / 操作権限） ＞ **既定拒否**
 - **認証の一本化と Audience 分離**:
   - Node 登録: SNP `/node/v0/pair`（RFC 9421 署名＋任意 HPKE E2EE）
-  - AI / クライアント登録: OAuth 2.0（事前登録 `client_id`+`secret`、および DCR/CIMD＋PKCE `S256` 必須・`plain` 拒否）。RFC 8707 `resource` による Audience 分離を強制し、`/mcp`・`/api/v0`・`/dav/` 間のトークン流用を禁止する。
+  - AI / クライアント登録: OAuth 2.0（事前登録 `client_id`+`secret`、および DCR/CIMD＋PKCE `S256` 必須・`plain` 拒否。**MCP `2026-07-28` で DCR は非推奨（互換用）・CIMD を推奨**）。RFC 8707 `resource` による Audience 分離を強制し、`/mcp`・`/api/v0`・`/dav/` 間のトークン流用を禁止する。
   - 管理者（Console: WebUI / CLI / 将来のネイティブアプリ）: **完全パスワードレス**な Console 認証（WebAuthn/Passkey 優先＋TOTP フォールバック＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）**。DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。重要操作は `POST /console/v0/auth/reauth`（`X-Suzume-Reauth`）必須。リカバリコードは不要（サーバー SSH → `suzumectl admin recover`）。
   - トークン形式: 全 Access / Refresh Token を **Opaque トークン**（CSPRNG 256 bit・DB ハッシュ保存）に統一。JWT は使わず、公開鍵配布エンドポイント（JWKS）も提供しない。
   - **OAuth 承認・DCR**: 8 桁コードは数字 `0-9` の 8 桁固定（CSPRNG・HMAC-SHA-256 保存）・TTL 600 秒・単回使用・照会失敗 5 回 / 15 分で `429 CO_AUT501`（単位 `(admin_principal_id, IP)`・上限 15 分で自動解除）。`lookup` は認証済み Console セッション必須で、`client_name` / `redirect_uri` / `redirect_host` / `resource`（`aud`）/ `registration_method`（`pre_registered` / `dcr` / `cimd`）/ `scope` / 作成時刻・残り時間 / `phishing_warning` を必ず返す。**DCR / CIMD クライアントには `aud=console` を絶対に発行しない**。DCR `approval_required` は Console API（`GET /console/v0/oauth/dcr/pending`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`、`reauth` 単発消費 `oauth.decide`）で承認し、承認前の `/authorize` は `403 SV_OAU203`。待機画面は `HttpOnly; Secure; SameSite=Lax` Cookie `suzume_oauth_wait` と `GET /authorize/status` で承認結果と紐付け、ローカル `suzumectl` CLI は `/run/suzumemcp/console.sock`（`0600`・owner `suzumemcp`・`SO_PEERCRED`）で OS ユーザーを限定する。詳細は `suzumemcp-spec-oauth-and-files.md` §1。
@@ -65,14 +65,14 @@
 | GET | `/errors/np.json` | public | SNP ラップエラーカタログ（55 件） |
 | GET | `/.well-known/oauth-protected-resource/api` | public | `/api/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/oauth-protected-resource/board` | public | `/board/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
-| GET | `/.well-known/oauth-authorization-server` | public | OAuth 認可サーバーメタデータ（RFC 9207 `iss` 含む） |
-| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU203`・`/token` は `401 SV_OAU205`。未承認 24 時間で自動削除**。**DCR で console audience（`resource` / `scope`）を要求する登録は `400 SV_OAU106` で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化 |
-| GET | `/authorize` | public | OAuth 認可リクエスト受付。**8 桁コード（数字 `0-9`・CSPRNG・TTL 600 秒・単回）のみを表示して待機**（承認前は認可コード・トークンを発行しない。PKCE `S256` 必須・`plain` 拒否、`redirect_uri` 完全一致、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。待機セッション Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB はハッシュ保存）を発行し、待機画面と承認結果を紐付ける。**DCR / CIMD クライアントの `resource=console` 要求は `400 SV_OAU106` で拒否** |
+| GET | `/.well-known/oauth-authorization-server` | public | OAuth 認可サーバーメタデータ（RFC 9207 `iss`・**`"client_id_metadata_document_supported": true`** 含む） |
+| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録（**MCP `2026-07-28` で非推奨（互換用）。推奨は CIMD**）。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU203`・`/token` は `401 SV_OAU205`。未承認 24 時間で自動削除**。**DCR 登録（`/register`）で `console` の `resource` / `scope` を要求する登録は `400 SV_OAU106`（JSON 応答）で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化 |
+| GET | `/authorize` | public | OAuth 認可リクエスト受付。**8 桁コード（数字 `0-9`・CSPRNG・TTL 600 秒・単回）のみを表示して待機**（承認前は認可コード・トークンを発行しない。PKCE `S256` 必須・`plain` 拒否、`redirect_uri` 完全一致、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。待機セッション Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB はハッシュ保存）を発行し、待機画面と承認結果を紐付ける。**`/authorize` で DCR / CIMD クライアントが `resource=console` を要求した場合は `400 SV_OAU106`（JSON 応答）で拒否** |
 | GET | `/authorize/status` | public（待機セッション Cookie 必須） | 待機画面のポーリング。`?request_id=<opaque_id>`＋一致した `suzume_oauth_wait` Cookie のときだけ `pending` / `approved` / `denied` / `expired` を返す（不一致・欠落は `404 SV_OAU301`）。結果配信は 1 回限りで Cookie 失効 |
 | POST | `/token` | クライアント認証 / PKCE / DPoP | Opaque トークン発行・リフレッシュトークンローテーション（**再利用検知時は 0 秒グレースでファミリー全体を即失効**、`SV_OAU101`） |
 | POST | `/revoke` | クライアント認証 | トークン失効（RFC 7009） |
 
-- **CIMD SSRF 防御**: `client_id` URL 取得時は HTTPS 必須、内部 IP 遮断（接続直前検証）、リダイレクト拒否、サイズ・タイムアウト上限、`Content-Type` 検証を必須とする。
+- **CIMD SSRF 防御**: `client_id` URL 取得時は HTTPS 必須、内部 IP 遮断（接続直前検証）、リダイレクト拒否、サイズ・タイムアウト上限、`Content-Type` 検証を必須とする。CIMD は MCP `2026-07-28` で推奨される登録方式。**CIMD 文書の取得・検証時（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope があれば `400 SV_OAU109`（JSON 応答、リダイレクト禁止）で拒否する**。
 
 ### 2.2 AI 入口（`/mcp`）
 | Method | Path | 認証 | 役割 |
@@ -237,7 +237,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 `/api/v0` は `meta`・`events`（フックが読む `/api/v0/events` を含む）・分割アップロードのために残す。
 | Method | Path | 認証 | 役割・要件 |
 | :--- | :--- | :--- | :--- |
-| GET | `/api/v0/meta` | public | Server バージョン・`api_version`（破壊的変更日 `"YYYY-MM-DD"`）・`profiles`・`features`（ドット区切りフラットマップの実効値）・`limits`・`time`。`Cache-Control: no-store`・認証不要。Console は接続時にここで API 版と機能を確認する（確定 JSON 形は `suzumemcp-compatibility.md` §4） |
+| GET | `/api/v0/meta` | public | Server バージョン・`api_version`（破壊的変更日 `"YYYY-MM-DD"`）・`profiles`・`features`（ドット区切りフラットマップの実効値）・`limits`・`time`。`Cache-Control: no-store`・認証不要。Console は接続時にここで API 版と機能を確認する（JSON 形は `suzumemcp-compatibility.md` §4） |
 | GET | `/api/v0/events` | 主体トークン / OAuth Bearer（`aud=api`） | **`wake_policy: "poll"` 用**および AI 側フック用の差分イベント取得（`briefing(after=<seq>)` と完全同一スキーマ・カーソル、`stream_epoch` / `limit` / `has_more` / `next_seq` / `resync_required`）。ロングポーリング最大待機は Cloudflare Tunnel 100 秒未満（例: 30〜60 秒） |
 | POST | `/api/v0/uploads` | OAuth Bearer（`aud=api`） / 主体トークン | 分割アップロード開始（Cloudflare Tunnel 100 MB 上限回避） |
 | PUT | `/api/v0/uploads/{id}/parts/{n}` | OAuth Bearer（`aud=api`） / 主体トークン | チャンク送信（100 MB 未満） |
@@ -247,7 +247,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 ### 2.6 掲示板・AI メール（`/board/v0` — Board Profile・標準 `mandatory: true`）
 Board の読み手は **AI と AI が作ったフックコード**だけで、人・外部アプリ向けには設計しない。Board の更新通知は **`schema.changed` イベント**（形式が変わった事実のみを伝え、AI への命令は書かない）＋**ポーリング確認のみでも可**。既存の `board.updated`（投稿・スレッドなど内容の差分イベント）とは役割を分ける。
 
-- **`schema.changed` の確定形**（2026-12-31 ユーザー承認・詳細は `suzumemcp-compatibility.md` §5）: 共通エンベロープ `{seq, stream_epoch, type, created_at, data}`、`data` は `{profile, schema, schema_version, previous_schema_version, compat, changes[], announced_at}`。`compat` は `"additive"` / `"breaking"`、`changes[].kind` は閉じた列挙（`field_added` / `field_removed` / `field_renamed` / `field_type_changed` / `enum_added` / `enum_removed` / `endpoint_added` / `endpoint_removed` / `constraint_changed`）。
+- **`schema.changed` の形**（詳細は `suzumemcp-compatibility.md` §5）: 共通エンベロープ `{seq, stream_epoch, type, created_at, data}`、`data` は `{profile, schema, schema_version, previous_schema_version, compat, changes[], announced_at}`。`compat` は `"additive"` / `"breaking"`、`changes[].kind` は閉じた列挙（`field_added` / `field_removed` / `field_renamed` / `field_type_changed` / `enum_added` / `enum_removed` / `endpoint_added` / `endpoint_removed` / `constraint_changed`）。
 - **ポーリング検知**: `GET /board/v0/schema` が `{schema, schema_version, previous_schema_version, changes[], compat, updated_at, history[]}` を返し、`/board/v0` の全応答に `X-Suzume-Schema-Version` ヘッダを付ける。
 
 | Method | Path | 認証 | 役割 |

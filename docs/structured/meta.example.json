@@ -1,0 +1,87 @@
+{
+  "server": {
+    "name": "SuzumeMCP",
+    "version": "0.1.0",
+    "commit": "0000000",
+    "build_time": "2026-12-31T00:00:00Z"
+  },
+  "api_version": "2026-12-31",
+  "profiles": {
+    "mcp": {
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "endpoint": "/mcp"
+    },
+    "console": {
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "endpoint": "/console/v0"
+    },
+    "api": {
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "endpoint": "/api/v0"
+    },
+    "board": {
+      "version": "0.1.0",
+      "status": "recommended",
+      "mandatory": true,
+      "endpoint": "/board/v0"
+    }
+  },
+  "features": {
+    "oauth.pkce_s256": true,
+    "oauth.opaque_tokens": true,
+    "oauth.dcr": "disabled",
+    "oauth.cimd": true,
+    "oauth.console_audience": "pre_registered_only",
+    "oauth.access_token_ttl_sec": 3600,
+    "console.webauthn": true,
+    "console.totp": true,
+    "console.device_key_dpop": true,
+    "console.device_key_rfc9421": true,
+    "console.sse": true,
+    "console.reauth_ttl_sec": 300,
+    "mcp.protocol_modern": "2026-07-28",
+    "mcp.protocol_legacy": [
+      "2025-11-25",
+      "2025-06-18",
+      "2025-03-26"
+    ],
+    "mcp.static_bearer": true,
+    "mcp.ai_tools": false,
+    "api.events_long_poll": true,
+    "api.events_long_poll_max_sec": 30,
+    "api.uploads": true,
+    "board.enabled": true,
+    "board.schema": "suzumemcp.board/1",
+    "board.schema_version": "2026-12-31",
+    "board.schema_changed_event": true,
+    "files.share": true,
+    "files.webdav": true,
+    "files.path_modes": [
+      "posix",
+      "native"
+    ],
+    "files.cas_versions": true,
+    "node.snp": "0.2.0",
+    "node.snp_range": ">=0.2.0 <1.0.0",
+    "node.live_fps_max": 10,
+    "node.live_fps_default": 5,
+    "node.e2ee_policy": "prefer",
+    "experimental.enabled": false,
+    "experimental.features": []
+  },
+  "limits": {
+    "pre_signature_body_max_bytes": 65536,
+    "max_body_bytes": 1048576,
+    "chunk_max_bytes": 8388608,
+    "content_max_bytes": 1073741824,
+    "events_long_poll_max_sec": 30,
+    "storage_max_bytes": 10737418240
+  },
+  "time": "2026-12-31T12:00:00Z"
+}

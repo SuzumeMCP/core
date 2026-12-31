@@ -1,35 +1,36 @@
-# SuzumeMCP 確定事項 正本（OAuth・Console 認証・ファイル系）
+# SuzumeMCP 仕様 正本（OAuth・Console 認証・ファイル系）
 
-更新日: 2026-12-31（最終確定版・第三者レビュー／Claude たん追加レビュー指摘 全反映）
+更新日: 2026-12-31  
+状態: 確定仕様
 
-## 1. OAuth & トークン（確定）
+## 1. OAuth & トークン
 
-- **実エンドポイント**: ルート直下の `/authorize`・`/token`・`/register`・`/revoke`（旧 `oauth` 接頭辞のパスは存在しない）。待機画面の状態確認用に `GET /authorize/status` を追加する。
+- **実エンドポイント**: ルート直下の `/authorize`・`/token`・`/register`・`/revoke`（`/oauth` 接頭辞のパスは提供しない）。待機画面の状態確認用に `GET /authorize/status` を提供する。
 - **トークン形式（Opaque 統一）**:
   - Access Token / Refresh Token はすべて **Opaque トークン**（CSPRNG 256 bit・DB には SHA-256 ハッシュのみ保存）。
   - 単一 Server コア構成で毎リクエスト `stops` / `grants` / `guardrails` を評価するため、JWT は使わず、公開鍵配布エンドポイント（JWKS）も提供しない。
   - DB `tokens` テーブル必須列: `audience`（`mcp` / `api` / `board` / `console`）、`family_id`、`parent_token_id`、`cnf_jkt`（DPoP / 鍵紐付け）、`used_at`（RT 再利用検知）。
 - **2 方式に両対応**:
   - **事前登録方式（`client_id` + `client_secret`）**: Console API 経由で発行。`client_secret` はハッシュのみ保存。
-  - **自動設定方式（DCR `/register`・CIMD）**: PKCE `S256` 必須（`plain` 拒否）。`dcr_mode: "disabled" | "approval_required" | "open" | "initial_access_token"`（既定 `"disabled"`）＋レート制限・上限・未使用クライアント TTL 自動掃除。CIMD は HTTPS 必須・接続直前 IP 検証による SSRF 多層防御・リダイレクト拒否。
-  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**: `aud=console` の OAuth 発行は**事前登録（`pre_registered`）の信頼済み Console クライアント**（`console-web` / `console-android`）に限定する。DCR 登録（`/register`）で `resource` または `scope` に console audience を含む要求は `400 SV_OAU106`（`invalid_scope`）で拒否し、CIMD メタデータに console 系 scope が宣言されていても無視したうえ登録を拒否する（`SV_OAU109`）。`/authorize` でも DCR / CIMD クライアントの `resource=console` 要求は `SV_OAU106` で拒否する。
-- **DCR `approval_required` の承認フロー（確定）**:
+  - **自動設定方式（DCR `/register`・CIMD）**: PKCE `S256` 必須（`plain` 拒否）。`dcr_mode: "disabled" | "approval_required" | "open" | "initial_access_token"`（既定 `"disabled"`）＋レート制限・上限・未使用クライアント TTL 自動掃除。CIMD は HTTPS 必須・接続直前 IP 検証による SSRF 多層防御・リダイレクト拒否。**登録方式の位置づけ（MCP `2026-07-28` 追従）**: **CIMD を推奨**し、**DCR `/register` は非推奨（互換用）**として維持する（`dcr_mode` 4 値と動作は上記のとおり）。認可サーバーメタデータ `/.well-known/oauth-authorization-server` に **`"client_id_metadata_document_supported": true`** を明記する。
+  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**: `aud=console` の OAuth 発行は**事前登録（`pre_registered`）の信頼済み Console クライアント**（`console-web` / `console-android`）に限定する。拒否は次の 3 分岐で一意に定める: ① **DCR 登録（`/register`）** で `console` の `resource` / `scope` を要求 → **`400 SV_OAU106`**（JSON 応答）、② **CIMD 文書を取得・検証時**（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope がある → **`400 SV_OAU109`**（JSON 応答、リダイレクト禁止）、③ **`/authorize`** で DCR / CIMD が `resource=console` を要求 → **`400 SV_OAU106`**。（`/authorize` の `resource=console` を JSON 直応答 `400 SV_OAU106` とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い、`redirect_uri` へのエラー送出を避ける意図的な設計であるため）
+- **DCR `approval_required` の承認フロー**:
   - `/register` は `dcr_mode: "approval_required"` のとき、`201 Created` で `client_id` / `client_secret` / `client_id_issued_at` に加え **`registration_status: "pending_approval"`** を返す。**承認前は利用不可**（`/authorize` → `403 SV_OAU203`、`/token` → `401 SV_OAU205`）。
   - 未承認クライアントの一覧・詳細・承認・却下は **Console API** で行う（**認証済み Console セッション必須**。AI 主体のトークン・OAuth クライアントではアクセス不可）:
     - `GET /console/v0/oauth/dcr/pending` — 未承認クライアント一覧。各要素に `client_id`, `client_name`, `redirect_uris[]`, `redirect_hosts[]`, `grant_types`, `scope`, `token_endpoint_auth_method`, `registration_method: "dcr"`, `client_uri`, `created_at`, `expires_at`, `remaining_sec`, `phishing_warning` を返す。
     - `GET /console/v0/oauth/dcr/{client_id}` — 未承認クライアント詳細（登録メタデータ全文＋警告）。
     - `POST /console/v0/oauth/dcr/{client_id}/approve` — 承認（`{ "approve": true }` 任意）。**認証済み Console セッション＋`reauth` 単発消費（`action_scope: "oauth.decide"`, `target_id: client_id`）必須**。未承認一覧から消え、`registration_status: "approved"` になる。監査ログ `oauth.dcr.approved`。
     - `POST /console/v0/oauth/dcr/{client_id}/deny` — 却下（任意の `reason`）。同上の認証＋`reauth` 必須。クライアント登録は即時削除（`client_id` は再利用不可）し、監査ログ `oauth.dcr.denied`。
-  - 承認・却下の対象が存在しない／既に決裁済み: `404 SV_REQ301` / `409 SV_OAU109`（`detail.state` に `approved`/`denied`）。未承認のまま **24 時間**（`oauth.dcr_pending_ttl_sec` 既定 `86400`）経過した登録は自動削除する。
+  - 承認・却下の対象が存在しない／既に決裁済み: `404 SV_REQ301` / `409 SV_APR401`（`detail.state` に `approved`/`denied`）。未承認のまま **24 時間**（`oauth.dcr_pending_ttl_sec` 既定 `86400`）経過した登録は自動削除する。
   - ローカル端末の `suzumectl` CLI からも同じ操作が可能（`suzumectl oauth dcr pending|approve <client_id>|deny <client_id>`。実行権限は §1 末尾の CLI 権限に従う）。
 - **8 桁コード承認フロー（Web 管理画面なし・URL 流出／フィッシング対策・常時 2 ステップ・一覧 API なし）**:
-  - **コードの仕様（確定）**:
+  - **コードの仕様**:
     - 文字種: **数字 `0-9` の 8 桁固定**（先頭 `0` を許容。10^8 = 1 億通り・約 26.6 bit）。**CSPRNG で一様生成**し、DB には **HMAC-SHA-256（サーバー秘密鍵）ハッシュのみ**保存（平文は `/authorize` の待機画面に 1 回だけ表示、ログ・URL に残さない）。
     - 有効期限（TTL）: **600 秒（10 分）**。待機画面は残り時間をカウントダウン表示し、期限切れは再認可を促す。期限切れコードの照会・決裁は `410 SV_OAU302`。
     - 単回使用: 決裁（`approve`/`deny`）で即時消費。認可リクエスト 1 件につきコード 1 本、コード 1 本につき保留リクエスト 1 件（1:1 バインド）。
     - 試行回数上限・ロックアウト: **照会（`lookup`）失敗 5 回 / 15 分**（窓はスライディング）でロックし **`429 CO_AUT501`**（`Retry-After` 付与）を返す。**ロックアウト単位は `(admin_principal_id, IP)`**（IP は信頼済みプロキシからの `CF-Connecting-IP`）。段階バックオフ（60 秒 → 倍増 → 上限 15 分）で**時間経過により自動解除**し、アカウント単独の恒久ロックはしない。照会成功で失敗カウンタをリセット。**同一コードに対する照会失敗が通算 10 回**に達したら当該コードを即時失効させる（以後の照会は `410 SV_OAU302`）。
   - **`/authorize`（認可開始）**: アクセスが来たら 8 桁コードだけを表示して待機（保留中リクエスト一覧 API や他情報の露出はなし。承認前は認可コード・トークンを発行しない）。
-  - **待機セッション Cookie（待機画面と承認結果の紐付け・確定）**:
+  - **待機セッション Cookie（待機画面と承認結果の紐付け）**:
     - `/authorize` の待機画面発行時に、**`HttpOnly; Secure; SameSite=Lax`** の待機セッション Cookie **`suzume_oauth_wait`**（CSPRNG 128 bit 以上、値は DB にハッシュ保存、認可リクエストと 1:1、TTL 600 秒）を発行する（`Path=/authorize`・`Max-Age=600`）。
     - 待機画面のポーリングは **`GET /authorize/status?request_id=<opaque_id>`** で行い、**同一の待機セッション Cookie が一致する場合に限り**状態（`pending` / `approved` / `denied` / `expired`）を返す。Cookie 不一致・不在は `404 SV_OAU301`（存在を漏らさない）。`request_id` のみ知る第三者は状態を取得できない。
     - 承認後の最終結果は、この待機セッションに紐づいた画面へ一度だけ配信する（`approved` なら `Location: <redirect_uri>?code=...&state=...&iss=...`、`denied` なら `redirect_uri?error=access_denied&state=...`、`expired` なら待機画面でエラー表示）。結果配信後に Cookie は失効・消去する。
@@ -43,7 +44,7 @@
     - **認証済み Console セッション＋`reauth` 単発消費（`action_scope: "oauth.decide"`, `target_id` = 内部 `request_id`）**を必須とする。`approve` は認可コードを発行し待機セッションへ配信、`deny` は RFC 6749 §4.1.2.1 に従い `redirect_uri?error=access_denied` でリダイレクト（`SV_OAU204`）。
     - 既決裁の再決裁は `409 SV_APR401`、期限切れは `410 SV_OAU302`、不存在は `404 SV_OAU301`。
   - **状態遷移**: `issued（待機・コード発行, 600s）` → `looked_up（照会済み）` → `approved | denied | expired | invalidated（失敗 10 回）`。`approved` で認可コード（RFC 6749 の短命コード）発行 → `/token` で Opaque トークン交換。どの段階でもトークンは決裁後にしか発行されない。
-- **ローカル `suzumectl` CLI の実行権限（確定）**:
+- **ローカル `suzumectl` CLI の実行権限**:
   - Server と同一ホスト上の **Unix ドメインソケット `/run/suzumemcp/console.sock`（mode `0600`、owner = Server サービス OS ユーザー `suzumemcp` の単一所有）** を介してのみ管理操作（`suzumectl admin recover`・`suzumectl oauth code approve`・`suzumectl oauth dcr pending|approve|deny` 等）を実行できる。
   - Server は接続ごとに **`SO_PEERCRED` でピア UID を検証し、サービス OS ユーザー（`suzumemcp`）と root 以外は `EPERM` で拒否**する。CLI バイナリ自体は root 所有 `0755`（全ユーザー実行可）でもソケットへ接続できなければ何もできない。
   - したがって実質的に **サーバーの OS ユーザー `suzumemcp` としてログイン（SSH）できる者、または `sudo -u suzumemcp` を使える管理者のみ**が実行可能。ソケット設置ディレクトリ `/run/suzumemcp` は `0750 suzumemcp:suzumemcp`、起動時に systemd の `RuntimeDirectory=` で再作成。リモートからの CLI 実行は SSH 経由のみで、TCP リッスンはしない。
@@ -80,7 +81,7 @@
   - **`console-web` の Cookie セッションは sender-constrained ではない（明示的な例外）**: ブラウザの標準 Cookie モデルに依存し、端末鍵を要求する DPoP / RFC 9421（`console-android` / `console-cli`）と同等の「最高水準」要件の対象外であると明記する。緩和策として `__Host-` 付き Cookie、`SameSite=Strict`、`Origin` / `Sec-Fetch-Site` 検証、CSRF トークン、アイドル 12h／最大 24h、`reauth` の単発・`target_id` バインド、セッションへの端末情報（UA ハッシュ＋初回 IP）紐付けと変化時の再認証を必須とする。
   - `console-android` / `console-cli`: OS キーストア＋端末鍵（P-256）。
 
-## 3. ファイル系（確定）
+## 3. ファイル系
 
 ### 統一 POSIX 仮想ツリー & `path_mode` & 境界防御
 

@@ -49,6 +49,8 @@
 | [`docs/suzumemcp-profile-schema-draft.json`](docs/suzumemcp-profile-schema-draft.json) | `/.well-known/suzume-mcp` index and `profile.json` samples for the four Profiles |
 | [`docs/snp-fps-roadmap-note.md`](docs/snp-fps-roadmap-note.md) | Remote FPS policy note for Suzume Node Protocol (current 10 fps ceiling; 20 fps in minor `v0.3.0`) |
 | [`docs/suzumemcp-compatibility.md`](docs/suzumemcp-compatibility.md) | Compatibility rules, per-protocol policy (MCP / SNP / Board / Console), the `GET /api/v0/meta` check, and events & hooks |
+| [`docs/suzumemcp-server-implementation-plan.md`](docs/suzumemcp-server-implementation-plan.md) | M1–M4 implementation design and PR split (PR-01–PR-16): Go package layout, SQLite schema, and acceptance criteria |
+| [`docs/structured/`](docs/structured/) | Machine-readable JSON generated from `docs/` (all 146 error codes, Profile manifests, `meta` / `schema.changed` examples, events, limits & TTLs) and `build_structured.py` |
 
 ## 🎁 Releases
 

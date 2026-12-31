@@ -1,0 +1,26 @@
+{
+  "seq": 412,
+  "stream_epoch": "ep_01JGF7Q2Z3M8V0H9K4T6Y8A1BC",
+  "type": "schema.changed",
+  "created_at": "2026-12-31T12:00:00Z",
+  "data": {
+    "profile": "board",
+    "schema": "suzumemcp.board/1",
+    "schema_version": "2027-01-15",
+    "previous_schema_version": "2026-12-31",
+    "compat": "additive",
+    "changes": [
+      {
+        "kind": "field_added",
+        "target": "thread.pinned_at",
+        "optional": true
+      },
+      {
+        "kind": "field_added",
+        "target": "post.edited_at",
+        "optional": true
+      }
+    ],
+    "announced_at": "2026-12-31T12:00:00Z"
+  }
+}

@@ -1,0 +1,240 @@
+{
+  "schema": "suzumemcp.limits-and-ttls/1",
+  "source": "after/ の各正本ドキュメント（全値は本文の該当行から正規表現で厳密抽出。1 件でも抽出できなければ build_structured.py は exit 1）",
+  "http_body_and_storage": {
+    "pre_signature_body_max_bytes": 65536,
+    "pre_signature_body_max_bytes_note": "既定 64 KiB（上限 1 MiB）。署名検証・認証より前に適用",
+    "max_body_bytes": 1048576,
+    "chunk_max_bytes": 8388608,
+    "content_max_bytes": 1073741824,
+    "storage_max_bytes": 10737418240,
+    "events_long_poll_max_sec": 30,
+    "events_long_poll_config_max_sec": 60,
+    "dav_propfind_body_max_bytes": 65536,
+    "dav_propfind_depth_infinity": 403
+  },
+  "meta_limits_example": {
+    "pre_signature_body_max_bytes": 65536,
+    "max_body_bytes": 1048576,
+    "chunk_max_bytes": 8388608,
+    "content_max_bytes": 1073741824,
+    "events_long_poll_max_sec": 30,
+    "storage_max_bytes": 10737418240
+  },
+  "ttls_sec": {
+    "oauth_authorization_code_ttl_sec": 60,
+    "oauth_8digit_code_ttl_sec": 600,
+    "oauth_wait_cookie_ttl_sec": 600,
+    "oauth_access_token_ttl_sec": 3600,
+    "console_access_token_ttl_sec": 600,
+    "console_access_token_ttl_range_sec": [
+      300,
+      900
+    ],
+    "console_session_idle_ttl_sec": 43200,
+    "console_session_max_ttl_sec": 86400,
+    "console_session_max_ttl_cap_sec": 604800,
+    "console_reauth_ttl_sec": 300,
+    "console_reauth_ttl_range_sec": [
+      60,
+      300
+    ],
+    "console_reauth_scope_reuse_sec": 300,
+    "oauth_dcr_pending_ttl_sec": 86400,
+    "idempotency_key_ttl_sec": 86400,
+    "refresh_token_reuse_grace_sec": 0,
+    "refresh_token_absolute_limit": "token_families.absolute_expires_at（スライディング延長なし）",
+    "e2ee_previous_kid_grace_sec": 300,
+    "snp_replay_nonce_window_sec": 180,
+    "snp_pairing_ttl_sec": 600,
+    "node_lease_idle_sec": 30
+  },
+  "eight_digit_code": {
+    "length": 8,
+    "charset": "0-9",
+    "leading_zero_allowed": true,
+    "keyspace": 100000000,
+    "approx_bits": 26.6,
+    "generation": "CSPRNG 一様",
+    "storage": "HMAC-SHA-256（サーバー秘密鍵）。平文は /authorize 待機画面に 1 回だけ表示",
+    "ttl_sec": 600,
+    "single_use": true,
+    "binding": "認可リクエスト 1 件 : コード 1 本 : 保留リクエスト 1 件（1:1）",
+    "lookup_failures_per_window": 5,
+    "lookup_window_sec": 900,
+    "lock_unit": "(admin_principal_id, IP)",
+    "lockout_error": "429 CO_AUT501 (Retry-After 付き)",
+    "backoff": "60 秒 → 倍増 → 上限 900 秒（15 分）・時間経過で自動解除・成功でリセット",
+    "per_code_max_failures": 10,
+    "per_code_exceeded": "コード失効 → 以後 410 SV_OAU302",
+    "wait_cookie": {
+      "name": "suzume_oauth_wait",
+      "flags": "HttpOnly; Secure; SameSite=Lax",
+      "path": "/authorize",
+      "ttl_sec": 600
+    },
+    "poll_endpoint": "GET /authorize/status?request_id=<opaque_id>",
+    "poll_mismatch_error": "404 SV_OAU301",
+    "approved_redirect_errors": {
+      "deny": "SV_OAU204 (302 access_denied)"
+    }
+  },
+  "rate_limits_and_lockouts": {
+    "console_auth_failure_lock": "(principal_id, IP) 段階バックオフ（5 回失敗→60 秒、倍増・上限 15 分・自動解除）",
+    "console_reauth_required_error": "403 CO_AUT202",
+    "code_lookup_lock": "(admin_principal_id, IP) 5 回/15 分、60 秒→倍増→上限 15 分、自動解除",
+    "webdav_basic_auth_axes": [
+      "(IP)",
+      "(username, IP)"
+    ],
+    "live_stream_token_bucket": "1 視聴セッション = 1 連続ジョブ、fps トークンバケット（ジッター許容、Retry-After: 0、超過は 429 NP_SYS801）",
+    "dpop_iat_skew_sec": 60,
+    "http_signature_created_skew_sec": 60,
+    "http_signature_nonce_min_bytes": 16,
+    "snp_replay_window_min_sec": 180
+  },
+  "fps": {
+    "snp_protocol": "0.2.0",
+    "snp_range": ">=0.2.0 <1.0.0",
+    "live_fps_min": 1,
+    "live_fps_max_current": 10,
+    "live_fps_default": 5,
+    "live_fps_future_max": 20,
+    "live_fps_future_contract": "v0.3.0（予定）",
+    "live_rate_limit_per_sec": 10,
+    "out_of_range_error": "400 SV_REQ102 / MC_TOL101（クランプせず拒否）",
+    "old_node_clamp": "Server → 旧 Node（protocol_minor < 3）は min(requested, 10) にクランプ",
+    "sMCPHub_testbed": "暫定テストベッドのみ 60 fps 許容（本実装は 10 fps）"
+  },
+  "reauth": {
+    "header": "X-Suzume-Reauth",
+    "endpoint": "POST /console/v0/auth/reauth",
+    "ttl_sec": 300,
+    "ttl_range_sec": [
+      60,
+      300
+    ],
+    "single_use_target_bound": [
+      "oauth.decide",
+      "keys.manage",
+      "stops.release",
+      "admin.credential.manage"
+    ],
+    "scope_reusable_300s": [
+      "grants.write",
+      "guardrails.write",
+      "settings.write",
+      "features.write",
+      "mcp_aliases.write",
+      "manifest.approve",
+      "files.force_delete",
+      "nodes.revoke",
+      "principals.wake",
+      "screenshots.delete"
+    ],
+    "reauth_token": "CSPRNG 256 bit・DB はハッシュ保存・Cache-Control: no-store"
+  },
+  "file_share": {
+    "token_bits": "128–256",
+    "max_hits_default": 3,
+    "hit_window_sec": 30,
+    "count_layers": [
+      "(token_hash, IP, UAハッシュ) 30 秒窓 = 1 ヒット",
+      "総バイト予算 max_total_bytes = file_size × max_hits"
+    ],
+    "non_counted": [
+      "HEAD",
+      "304",
+      "416",
+      "エラー応答"
+    ],
+    "external_error_unification": "SV_SHR301..304 すべて 404 同一本文",
+    "feature_off_error": "403 SV_AUT204"
+  },
+  "console_auth": {
+    "passwordless": true,
+    "mfa_priority": [
+      "WebAuthn / Passkey (userVerification: required)",
+      "TOTP (RFC 6238, SHA-1/6 桁/30 秒, ±1 step)"
+    ],
+    "totp_replay_protection": "used_totp_step",
+    "device_key_alg_rfc9421": "ecdsa-p256-sha256 (raw r||s 64 byte)",
+    "device_key_alg_dpop": "ES256",
+    "rfc9421_tag": "suzume-console",
+    "dpop_nonce_headers": [
+      "DPoP-Nonce"
+    ],
+    "recovery": "suzumectl admin recover --principal <id>（サーバー SSH・suzumemcp OS ユーザー/root 限定）",
+    "recovery_codes": false,
+    "last_admin_protected_error": "409 CO_RES402"
+  },
+  "local_cli": {
+    "socket": "/run/suzumemcp/console.sock",
+    "socket_mode": "0600",
+    "socket_owner": "suzumemcp",
+    "socket_dir": "/run/suzumemcp (0750 suzumemcp:suzumemcp)",
+    "peer_check": "SO_PEERCRED uid == suzumemcp (or root), else EPERM",
+    "tcp_listen": false,
+    "operations": [
+      "admin recover",
+      "oauth code approve",
+      "oauth dcr pending|approve|deny"
+    ]
+  },
+  "snp": {
+    "contract": "SuzumeMCP/suzume-node-protocol v0.2.0",
+    "signature_alg": "ecdsa-p256-sha256",
+    "e2ee_suites": [
+      "hpke-base-p256-hkdf-sha256-aes-256-gcm"
+    ],
+    "e2ee_components": "DHKEM(P-256, HKDF-SHA256) + HKDF-SHA256 + AES-256-GCM (RFC 9180 base mode)",
+    "e2ee_policy_values": [
+      "off",
+      "prefer",
+      "require"
+    ],
+    "bundle_protocol_accept": "ProtocolMajor == 0 && ProtocolMinor >= 2",
+    "ops_mapped": 22
+  },
+  "limits_consistency_checks": {
+    "extraction_mode": "strict_regex_from_after_docs",
+    "extracted_fields": 172,
+    "cross_doc_mode": "all_occurrences_must_match",
+    "cross_doc_facts": 32,
+    "cross_doc_occurrences": 167,
+    "cross_doc_fact_ids": [
+      "ttl.oauth_8digit_code_ttl_sec",
+      "ttl.oauth_wait_cookie_ttl_sec",
+      "rate_limits.code_lookup_lock.failures",
+      "rate_limits.code_lookup_lock.window_sec",
+      "rate_limits.code_lookup_lock.backoff_start_sec",
+      "rate_limits.code_lookup_lock.backoff_cap_sec",
+      "rate_limits.code_lookup_lock.per_code_max_failures",
+      "http_body_and_storage.chunk_max_bytes",
+      "http_body_and_storage.content_max_bytes",
+      "http_body_and_storage.storage_max_bytes",
+      "http_body_and_storage.pre_signature_body_max_bytes",
+      "http_body_and_storage.events_long_poll_max_sec",
+      "http_body_and_storage.events_long_poll_config_max_sec",
+      "ttl.oauth_access_token_ttl_sec",
+      "ttl.console_access_token_ttl_sec",
+      "ttl.console_access_token_ttl_sec.min",
+      "ttl.console_access_token_ttl_sec.max",
+      "ttl.console_session_idle_ttl_sec",
+      "ttl.console_session_max_ttl_sec",
+      "ttl.console_session_max_ttl_cap_sec",
+      "ttl.console_reauth_ttl_sec",
+      "ttl.console_reauth_ttl_sec.min",
+      "ttl.console_reauth_ttl_sec.max",
+      "ttl.console_reauth_scope_reuse_sec",
+      "ttl.oauth_dcr_pending_ttl_sec",
+      "ttl.oauth_authorization_code_ttl_sec",
+      "ttl.snp_pairing_ttl_sec",
+      "ttl.e2ee_previous_kid_grace_sec",
+      "ttl.idempotency_key_ttl_sec",
+      "file_share.max_hits_default",
+      "file_share.hit_window_sec",
+      "ttl.snp_replay_nonce_window_sec"
+    ]
+  }
+}

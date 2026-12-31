@@ -141,6 +141,16 @@
           "-32042": "legacy 2025-11-25 only; not emitted (input_required resultType is used)"
         }
       },
+      "oauth_authorization_server_metadata": {
+        "client_id_metadata_document_supported": true
+      },
+      "registration_policy": {
+        "recommended": "cimd",
+        "deprecated_compatibility_only": [
+          "dcr"
+        ],
+        "dcr_deprecated_since_mcp": "2026-07-28"
+      },
       "base_specs": [
         {
           "name": "MCP",
@@ -212,7 +222,7 @@
         {
           "id": "oauth_builtin_8digit_approval",
           "kind": "extension",
-          "summary": "認可同意は Server 内蔵の 8 桁コード 2 ステップ承認（POST /console/v0/oauth/code/lookup → POST /console/v0/oauth/code/decide、一覧 API なし）のみ。lookup は認証済み Console セッション必須で redirect_host / resource(aud) / registration_method(preregistered|dcr|cimd) / phishing_warning を返す。コードは数字 0-9 の 8 桁・TTL 600 秒・単回・照会失敗 5 回/15 分で CO_AUT501（(admin_principal_id, IP) 単位）。待機画面は HttpOnly; Secure; SameSite=Lax Cookie suzume_oauth_wait と GET /authorize/status で紐付け。DCR/CIMD には aud=console を絶対に発行しない。承認は認証済み Console セッション（reauth 単発消費 oauth.decide）またはサーバー端末のローカル suzumectl CLI（Unix socket 0600 / SO_PEERCRED）。",
+          "summary": "認可同意は Server 内蔵の 8 桁コード 2 ステップ承認（POST /console/v0/oauth/code/lookup → POST /console/v0/oauth/code/decide、一覧 API なし）のみ。lookup は認証済み Console セッション必須で redirect_host / resource(aud) / registration_method(pre_registered|dcr|cimd) / phishing_warning を返す。コードは数字 0-9 の 8 桁・TTL 600 秒・単回・照会失敗 5 回/15 分で CO_AUT501（(admin_principal_id, IP) 単位）。待機画面は HttpOnly; Secure; SameSite=Lax Cookie suzume_oauth_wait と GET /authorize/status で紐付け。DCR/CIMD には aud=console を絶対に発行しない。承認は認証済み Console セッション（reauth 単発消費 oauth.decide）またはサーバー端末のローカル suzumectl CLI（Unix socket 0600 / SO_PEERCRED）。",
           "reason": "外部 WebUI を持たず URL 流出・フィッシングによるトークン窃取と管理者昇格を防ぐため（コードは照合専用の短命コード、決裁は別途認証必須、常時利用可能）。"
         },
         {
@@ -240,6 +250,8 @@
             "initial_access_token"
           ],
           "experimental": false,
+          "deprecated": true,
+          "deprecated_reason": "MCP 2026-07-28 で DCR は非推奨（互換用）。新規クライアントは CIMD を推奨。",
           "approval_required_flow": {
             "pending_list": "GET /console/v0/oauth/dcr/pending",
             "approve": "POST /console/v0/oauth/dcr/{client_id}/approve",
@@ -255,7 +267,9 @@
           "id": "cimd",
           "config_key": "oauth.cimd_enabled",
           "default": true,
-          "experimental": false
+          "experimental": false,
+          "recommended": true,
+          "note": "MCP 2026-07-28 で推奨される登録方式（Client ID Metadata Document）。"
         },
         {
           "id": "static_bearer",

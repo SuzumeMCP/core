@@ -1,0 +1,1685 @@
+{
+  "schema": "suzumemcp.errors/1",
+  "source": "after/suzumemcp-errors-draft.md",
+  "total": 146,
+  "counts": {
+    "NP": 55,
+    "SV": 58,
+    "MC": 8,
+    "CO": 14,
+    "AP": 5,
+    "BO": 6
+  },
+  "namespaces": {
+    "NP": {
+      "origin": "Suzume Node Protocol v0.2.0 (auto NP_ wrap)",
+      "url": "/errors/np.json",
+      "code_format": "^NP_[A-Z]{3}[0-9]{3}$"
+    },
+    "SV": {
+      "origin": "SuzumeMCP Server common core",
+      "url": "/errors/sv.json",
+      "code_format": "^SV_[A-Z]{3}[0-9]{3}$"
+    },
+    "MC": {
+      "origin": "MCP Profile (/mcp)",
+      "url": "/profiles/mcp/errors.json",
+      "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$"
+    },
+    "CO": {
+      "origin": "Console Profile (/console/v0)",
+      "url": "/profiles/console/errors.json",
+      "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$"
+    },
+    "AP": {
+      "origin": "API Profile (/api/v0)",
+      "url": "/profiles/api/errors.json",
+      "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$"
+    },
+    "BO": {
+      "origin": "Board Profile (/board/v0)",
+      "url": "/profiles/board/errors.json",
+      "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$"
+    }
+  },
+  "numbering_rule": {
+    "scheme": "hundreds_digit",
+    "applies_to": "SV / MC / CO / AP / BO (91 codes); NP (55) is fixed by the SNP v0.2.0 contract",
+    "bands": {
+      "1xx": {
+        "meaning": "入力・構文・形式エラー",
+        "http": "400 / 415",
+        "state": "使用中"
+      },
+      "2xx": {
+        "meaning": "認証・権限・停止・拒否",
+        "http": "401 / 403 / 423 / 302 拒否",
+        "state": "使用中"
+      },
+      "3xx": {
+        "meaning": "不存在・ルート・期限切れ・廃止",
+        "http": "404 / 405 / 410",
+        "state": "使用中"
+      },
+      "4xx": {
+        "meaning": "競合・前提条件・冪等",
+        "http": "409 / 412",
+        "state": "使用中"
+      },
+      "5xx": {
+        "meaning": "制限・上限・容量・レート",
+        "http": "413 / 429 / 507",
+        "state": "使用中"
+      },
+      "6xx": {
+        "meaning": "データ・暗号・ファイル整合性",
+        "http": "—",
+        "state": "将来用予約（未使用）"
+      },
+      "7xx": {
+        "meaning": "外部サービス・上流連携失敗",
+        "http": "502 系",
+        "state": "将来用予約（未使用）"
+      },
+      "8xx": {
+        "meaning": "実験的機能・未対応拡張",
+        "http": "—",
+        "state": "将来用予約（未使用）"
+      },
+      "9xx": {
+        "meaning": "内部エラー・一時障害・未実装・タイムアウト",
+        "http": "500 / 501 / 503 / 504",
+        "state": "使用中"
+      }
+    },
+    "reserved_bands": [
+      "6xx",
+      "7xx",
+      "8xx"
+    ]
+  },
+  "layers": [
+    "disabled",
+    "stop",
+    "grant",
+    "guardrail",
+    "sign",
+    "approval",
+    "rate_limit",
+    "quota_node",
+    "quota_server",
+    "protocol"
+  ],
+  "layer_candidates_rule": {
+    "field": "layer_candidates",
+    "applies_to": [
+      "NP_AUT205"
+    ],
+    "order": [
+      "disabled",
+      "stop",
+      "sign",
+      "guardrail",
+      "grant"
+    ],
+    "note": "layer が複数候補のコード（NP_AUT205）は layer_candidates[] に優先順位順の候補を持つ。layer 文字列（パイプ区切り）と layer_note は互換のため保持する。"
+  },
+  "response_object_fields": [
+    "code",
+    "name",
+    "layer",
+    "http_status",
+    "retryable",
+    "detail?",
+    "location?"
+  ],
+  "entries": [
+    {
+      "code": "NP_TRN101",
+      "name": "INVALID_REQUEST",
+      "namespace": "NP",
+      "category": "TRN",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "JSON 構文・必須フィールド欠落・ヘッダー構文違反、入力待機合計 60 秒超",
+      "scope": "both"
+    },
+    {
+      "code": "NP_TRN102",
+      "name": "REQUEST_TIMEOUT",
+      "namespace": "NP",
+      "category": "TRN",
+      "layer": "protocol",
+      "http": 408,
+      "retryable": true,
+      "description": "アップロード/チャンクが Server 受信タイムアウト内に完了しない",
+      "scope": "http"
+    },
+    {
+      "code": "NP_TRN103",
+      "name": "PAYLOAD_TOO_LARGE",
+      "namespace": "NP",
+      "category": "TRN",
+      "layer": "protocol",
+      "http": 413,
+      "retryable": false,
+      "description": "ペアリング本文・JSON・平文チャンク・ライブフレーム・ジョブ結果の上限超過",
+      "scope": "both"
+    },
+    {
+      "code": "NP_TRN104",
+      "name": "UNSUPPORTED_MEDIA_TYPE",
+      "namespace": "NP",
+      "category": "TRN",
+      "layer": "protocol",
+      "http": 415,
+      "retryable": false,
+      "description": "想定外のメディア型（`/live` に画像以外、E2EE 時の非暗号本文など）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_TRN105",
+      "name": "UNSUPPORTED_VERSION",
+      "namespace": "NP",
+      "category": "TRN",
+      "layer": "protocol",
+      "http": 426,
+      "retryable": false,
+      "description": "Node-Protocol 版・URL パス非対応（`supported_versions[]` 付与）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_TRN106",
+      "name": "NOT_FOUND",
+      "namespace": "NP",
+      "category": "TRN",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "不明な `pairing_id` / `job_id` / `request_id` / `target_id` / パス",
+      "scope": "both"
+    },
+    {
+      "code": "NP_TRN107",
+      "name": "CONFLICT",
+      "namespace": "NP",
+      "category": "TRN",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "同一 `job_id` への別内容 result・登録済み鍵の重複・同一 `request_key` への別内容",
+      "scope": "both"
+    },
+    {
+      "code": "NP_AUT201",
+      "name": "UNAUTHORIZED",
+      "namespace": "NP",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "必須署名なし・`keyid` が承認済み `node_id` と不一致・Node 失効",
+      "scope": "http"
+    },
+    {
+      "code": "NP_AUT202",
+      "name": "SIGNATURE_INVALID",
+      "namespace": "NP",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "RFC 9421 `ecdsa-p256-sha256` 検証失敗・`@authority` 不一致・Content-Digest 不一致",
+      "scope": "http"
+    },
+    {
+      "code": "NP_AUT203",
+      "name": "SIGNATURE_REPLAY",
+      "namespace": "NP",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "リプレイ監視ウィンドウ（最低 180 秒）内の nonce 再利用",
+      "scope": "http"
+    },
+    {
+      "code": "NP_AUT204",
+      "name": "CLOCK_SKEW",
+      "namespace": "NP",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": true,
+      "description": "時刻ずれ（`server_time` 付与、Node はメモリ内補正で 1 回再試行可）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_AUT205",
+      "name": "FORBIDDEN",
+      "namespace": "NP",
+      "category": "AUT",
+      "layer": "disabled|stop|sign|guardrail|grant",
+      "http": 403,
+      "retryable": false,
+      "description": "ペアリング受付停止・未承認操作・`disabled[]` 無効化・表札 forbidden・権限/ガードレール拒否",
+      "scope": "both",
+      "layer_note": "disabled / stop / sign / guardrail / grant（上記優先順位で一意に決定）",
+      "layer_candidates": [
+        "disabled",
+        "stop",
+        "sign",
+        "guardrail",
+        "grant"
+      ]
+    },
+    {
+      "code": "NP_AUT206",
+      "name": "PAIRING_EXPIRED",
+      "namespace": "NP",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 410,
+      "retryable": false,
+      "description": "期限切れ・不一致破棄・確認コード 3 回不一致で破棄済みの `pairing_id` へのアクセス",
+      "scope": "http"
+    },
+    {
+      "code": "NP_AUT207",
+      "name": "NODE_STOPPED",
+      "namespace": "NP",
+      "category": "AUT",
+      "layer": "stop",
+      "http": 403,
+      "retryable": false,
+      "description": "Node 側・Server 側いずれかの停止中（新規ジョブ拒否・実行中ジョブの停止報告）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_CRP301",
+      "name": "E2EE_REQUIRED",
+      "namespace": "NP",
+      "category": "CRP",
+      "layer": "protocol",
+      "http": 403,
+      "retryable": false,
+      "description": "本番で平文アクセス・E2EE スイートが `disabled[]`・`policy=require` に対する平文",
+      "scope": "http"
+    },
+    {
+      "code": "NP_CRP302",
+      "name": "E2EE_UNSUPPORTED",
+      "namespace": "NP",
+      "category": "CRP",
+      "layer": "protocol",
+      "http": 501,
+      "retryable": false,
+      "description": "`policy=require` の相手が `supported=false`（交渉ブロック）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_CRP303",
+      "name": "E2EE_DECRYPT_FAILED",
+      "namespace": "NP",
+      "category": "CRP",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "暗号文が 81 バイト未満・AAD 不一致・本文破損",
+      "scope": "http"
+    },
+    {
+      "code": "NP_CRP304",
+      "name": "E2EE_KEY_MISMATCH",
+      "namespace": "NP",
+      "category": "CRP",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": true,
+      "description": "鍵交換中に古い `kid` を使用（猶予期間 300 秒超過）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_ENC401",
+      "name": "UNSUPPORTED_CHARSET",
+      "namespace": "NP",
+      "category": "ENC",
+      "layer": "protocol",
+      "http": 415,
+      "retryable": false,
+      "description": "明示的な文字コード変換で未対応 charset を指定（生バイト透過では発生しない）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_ENC402",
+      "name": "INVALID_ENCODING",
+      "namespace": "NP",
+      "category": "ENC",
+      "layer": "protocol",
+      "http": 422,
+      "retryable": false,
+      "description": "厳密な文字コード変換を明示要求したが変換不能（`encoding=base64` 推奨）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_JOB501",
+      "name": "SEQUENCE_GAP",
+      "namespace": "NP",
+      "category": "JOB",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": true,
+      "description": "イベント/結果の seq 欠番（`last_seq` 付与、欠落分を再送）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_JOB502",
+      "name": "OPERATION_HASH_MISMATCH",
+      "namespace": "NP",
+      "category": "JOB",
+      "layer": "approval",
+      "http": 409,
+      "retryable": false,
+      "description": "`operation_hash` が宣言 manifest と不一致（未承認・改変された操作定義）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_JOB503",
+      "name": "RESOURCE_BUSY",
+      "namespace": "NP",
+      "category": "JOB",
+      "layer": "sign",
+      "http": 409,
+      "retryable": true,
+      "description": "排他ロックグループ（例: `std.desktop.session`）のロック競合",
+      "scope": "both"
+    },
+    {
+      "code": "NP_JOB504",
+      "name": "JOB_TIMEOUT",
+      "namespace": "NP",
+      "category": "JOB",
+      "layer": "protocol",
+      "http": 408,
+      "retryable": true,
+      "description": "ジョブ実行が `timeout_sec` を超過（プロセスツリー終了・ロック解放）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_JOB505",
+      "name": "JOB_CANCELLED",
+      "namespace": "NP",
+      "category": "JOB",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "Server・ユーザー要求によりジョブがキャンセルされた",
+      "scope": "both"
+    },
+    {
+      "code": "NP_JOB506",
+      "name": "JOB_EXPIRED",
+      "namespace": "NP",
+      "category": "JOB",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "ack 期限（`ack_within_sec`）経過後（再配布可能、実行禁止）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_DAT601",
+      "name": "DIGEST_MISMATCH",
+      "namespace": "NP",
+      "category": "DAT",
+      "layer": "protocol",
+      "http": 422,
+      "retryable": true,
+      "description": "転送データのダイジェスト不一致（オフセット 0 から再転送）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_DAT602",
+      "name": "RANGE_NOT_SATISFIABLE",
+      "namespace": "NP",
+      "category": "DAT",
+      "layer": "protocol",
+      "http": 416,
+      "retryable": true,
+      "description": "要求 Range を満たせない（`Node-Offset` 付与、その位置から再開可）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_DAT603",
+      "name": "PRECONDITION_FAILED",
+      "namespace": "NP",
+      "category": "DAT",
+      "layer": "protocol",
+      "http": 412,
+      "retryable": false,
+      "description": "`std.fs.write` の `if_match` と既存ファイルの SHA-256 不一致（または対象不在）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_DAT604",
+      "name": "LIVE_GONE",
+      "namespace": "NP",
+      "category": "DAT",
+      "layer": "protocol",
+      "http": 410,
+      "retryable": false,
+      "description": "ライブ配信の終了（Node は送信停止）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_DAT605",
+      "name": "INSUFFICIENT_STORAGE",
+      "namespace": "NP",
+      "category": "DAT",
+      "layer": "quota_server",
+      "http": 507,
+      "retryable": false,
+      "description": "受け入れ先の容量不足（Server 総容量上限 `limits.storage_max_bytes` 超過時）",
+      "scope": "http"
+    },
+    {
+      "code": "NP_DAT606",
+      "name": "IO_ERROR",
+      "namespace": "NP",
+      "category": "DAT",
+      "layer": "protocol",
+      "http": 500,
+      "retryable": true,
+      "description": "下位 I/O 失敗（ディスク満杯・broken pipe・読み書きエラー）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS701",
+      "name": "PATH_MISMATCH",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "guardrail",
+      "http": 400,
+      "retryable": false,
+      "description": "symlink/junction 脱出拒否・曖昧/相対ネイティブパス拒否・親配下への move",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS702",
+      "name": "SYMLINK_FORBIDDEN",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "guardrail",
+      "http": 403,
+      "retryable": false,
+      "description": "symlink 経由の操作が禁止されている",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS703",
+      "name": "STALE_CAPTURE",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": true,
+      "description": "`capture_id` の期限切れ・幾何/対象変化（最新キャプチャを取り直す）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS704",
+      "name": "TARGET_OBSCURED",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": true,
+      "description": "対象座標が他ウィンドウに隠れている",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS705",
+      "name": "OUT_OF_BOUNDS",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "入力座標が対象範囲外",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS706",
+      "name": "SECURE_DESKTOP",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 403,
+      "retryable": false,
+      "description": "OS の保護デスクトップ表示中はキャプチャ・入力不可",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS707",
+      "name": "ELEVATION_FAILED",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 403,
+      "retryable": false,
+      "description": "通常権限で失敗（Node は勝手に管理者昇格しない）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS708",
+      "name": "COMMAND_FAILED",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 200,
+      "retryable": false,
+      "description": "`std.shell.exec` が非ゼロ終了（`exit_code` を併記）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS709",
+      "name": "UNSUPPORTED_OPERATION",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 501,
+      "retryable": false,
+      "description": "manifest に無い操作・OS/ハードウェア非対応の操作",
+      "scope": "both"
+    },
+    {
+      "code": "NP_OPS710",
+      "name": "DIR_NOT_EMPTY",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "空でないディレクトリへの非再帰 `std.fs.delete`",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS711",
+      "name": "ROOT_DELETE_FORBIDDEN",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "guardrail",
+      "http": 403,
+      "retryable": false,
+      "description": "ドライブルート・マウントルート・UNC 共有ルート・ボリュームルートの削除拒否",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS712",
+      "name": "ELEMENT_AMBIGUOUS",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": true,
+      "description": "`element_id` が複数要素に一致、または一致要素が無効",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS713",
+      "name": "IMAGE_LIMIT_EXCEEDED",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 413,
+      "retryable": false,
+      "description": "スクリーンショットの解像度・総画素数上限（16384x16384・64M 画素）超過",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS714",
+      "name": "ALREADY_EXISTS",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "対象が既に存在（`create_only` 等）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS715",
+      "name": "OS_ACCESS_DENIED",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "guardrail",
+      "http": 403,
+      "retryable": false,
+      "description": "OS のアクセス拒否（ACL/共有違反/読取専用/使用中）・`ro` マウントへの書込",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS716",
+      "name": "TARGET_NOT_FOUND",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "対象ファイル・ディレクトリ・ウィンドウ・モニタ・要素が存在しない",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS717",
+      "name": "COMMAND_LAUNCH_FAILED",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 500,
+      "retryable": false,
+      "description": "`std.shell.exec` がプロセスを起動できない（`cwd` 不在含む）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS718",
+      "name": "UNSUPPORTED_PARAMETER",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "スキーマ上は有効だがこの Node/OS では未対応（例: `supports_if_match:false` での `if_match`）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_OPS719",
+      "name": "ENCODE_TOO_LARGE",
+      "namespace": "NP",
+      "category": "OPS",
+      "layer": "protocol",
+      "http": 413,
+      "retryable": false,
+      "description": "エンコード後出力が `max_bytes` 予算・`max_file_bytes` を超過",
+      "scope": "result"
+    },
+    {
+      "code": "NP_SYS801",
+      "name": "RATE_LIMITED",
+      "namespace": "NP",
+      "category": "SYS",
+      "layer": "rate_limit",
+      "http": 429,
+      "retryable": true,
+      "description": "レート制限超過（`Retry-After` 付与。ペアリング系・`/live` 過剰フレーム等）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_SYS802",
+      "name": "QUOTA_EXCEEDED",
+      "namespace": "NP",
+      "category": "SYS",
+      "layer": "quota_node",
+      "http": 429,
+      "retryable": false,
+      "description": "Node 固有クォータ・予算超過（AI 推論課金・API クレジット・ハードウェア制限）",
+      "scope": "result"
+    },
+    {
+      "code": "NP_SYS803",
+      "name": "INTERNAL_ERROR",
+      "namespace": "NP",
+      "category": "SYS",
+      "layer": "protocol",
+      "http": 500,
+      "retryable": true,
+      "description": "Node/Server 内部エラー（指数バックオフで再試行）",
+      "scope": "both"
+    },
+    {
+      "code": "NP_SYS804",
+      "name": "UNAVAILABLE",
+      "namespace": "NP",
+      "category": "SYS",
+      "layer": "protocol",
+      "http": 503,
+      "retryable": true,
+      "description": "Server またはブリッジ配下の子機器がオフライン・再起動中",
+      "scope": "both"
+    },
+    {
+      "code": "SV_REQ101",
+      "name": "BAD_REQUEST",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "必須パラメータ欠落 / JSON 構文不正"
+    },
+    {
+      "code": "SV_REQ102",
+      "name": "INVALID_PARAMETER",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "パラメータ型・範囲・形式不正（例: `fps` 範囲外 `1..10`、`acknowledge_redirect_host` 欠落）"
+    },
+    {
+      "code": "SV_REQ103",
+      "name": "UNSUPPORTED_MEDIA_TYPE",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 415,
+      "retryable": false,
+      "description": "非対応 Content-Type"
+    },
+    {
+      "code": "SV_REQ301",
+      "name": "NOT_FOUND",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "未定義ルート / リソース不存在（未提供の Profile を含む）"
+    },
+    {
+      "code": "SV_REQ302",
+      "name": "METHOD_NOT_ALLOWED",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 405,
+      "retryable": false,
+      "description": "メソッド不許可（`Allow` ヘッダ付与）"
+    },
+    {
+      "code": "SV_REQ303",
+      "name": "PROFILE_SUNSET",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 410,
+      "retryable": false,
+      "description": "`sunset_at` 到達済み Profile へのアクセス（`Sunset` / `Deprecation` ヘッダ付与。`status: \"deprecated\"` 時点から同ヘッダを予告付与）"
+    },
+    {
+      "code": "SV_REQ401",
+      "name": "IDEMPOTENCY_CONFLICT",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "`idempotency_key` 衝突（同一キー＋別引数、24h 保持内）"
+    },
+    {
+      "code": "SV_REQ402",
+      "name": "PRECONDITION_FAILED",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 412,
+      "retryable": false,
+      "description": "前提条件・楽観ロックの不一致（`If-Match` / ETag 不一致等の汎用 412。ファイル系の `SV_FIL402` とは用途別）"
+    },
+    {
+      "code": "SV_REQ501",
+      "name": "PAYLOAD_TOO_LARGE",
+      "namespace": "SV",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 413,
+      "retryable": false,
+      "description": "リクエストボディ上限超過"
+    },
+    {
+      "code": "SV_OAU101",
+      "name": "REFRESH_TOKEN_REUSE_OR_INVALID",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "リフレッシュトークン不正 / 再利用検知（0 秒グレース・ファミリー全失効。`/token` は `invalid_grant`）",
+      "rfc_error": "invalid_grant"
+    },
+    {
+      "code": "SV_OAU102",
+      "name": "PKCE_INVALID",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "PKCE `S256` 欠落または不一致（`plain` 拒否。`/token` は `invalid_grant`）",
+      "rfc_error": "invalid_grant"
+    },
+    {
+      "code": "SV_OAU103",
+      "name": "CIMD_FETCH_FAILED",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "CIMD 取得失敗 / SSRF 保護による遮断",
+      "rfc_error": "invalid_client"
+    },
+    {
+      "code": "SV_OAU104",
+      "name": "INVALID_REDIRECT_URI",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "`redirect_uri` 不一致（リダイレクト禁止で JSON `400`）",
+      "rfc_error": "invalid_request"
+    },
+    {
+      "code": "SV_OAU105",
+      "name": "UNSUPPORTED_RESPONSE_TYPE",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "`response_type` 非対応（JSON 時 `400` / `redirect_uri` 検証済みリダイレクト時 `302`）",
+      "rfc_error": "unsupported_response_type"
+    },
+    {
+      "code": "SV_OAU106",
+      "name": "INVALID_SCOPE",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "`scope` 不正（JSON 時 `400` / redirect 時 `302`）。DCR 登録（`/register`）で `console` の `resource` / `scope` を要求した場合（`400`、JSON 応答）、および `/authorize` で DCR / CIMD が `resource=console` を要求した場合（`400`、JSON 応答）もここで拒否（CIMD 文書取得・検証時の `console` 系 scope は `400 SV_OAU109`）。`/authorize` の `resource=console` を JSON 直応答（`400 SV_OAU106`）とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い `redirect_uri` へのエラー送出を避ける意図的な設計である",
+      "rfc_error": "invalid_scope"
+    },
+    {
+      "code": "SV_OAU107",
+      "name": "UNSUPPORTED_GRANT_TYPE",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "`grant_type` 非対応（`/token`）",
+      "rfc_error": "unsupported_grant_type"
+    },
+    {
+      "code": "SV_OAU108",
+      "name": "DCR_INVALID_REDIRECT_URI",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "DCR の `redirect_uri` 不正（`/register`）",
+      "rfc_error": "invalid_redirect_uri"
+    },
+    {
+      "code": "SV_OAU109",
+      "name": "DCR_INVALID_CLIENT_METADATA",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "DCR クライアントメタデータ不正（`/register`）。CIMD 文書を取得・検証時（`/authorize` の `client_id` URL 解決時）に文書内へ `console` 系 scope がある場合も `400`（JSON 応答、リダイレクト禁止）",
+      "rfc_error": "invalid_client_metadata"
+    },
+    {
+      "code": "SV_OAU201",
+      "name": "MISSING_OR_INVALID_CREDENTIALS",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "認証資格情報欠落 / 形式不正（欠落時は `WWW-Authenticate` に `error` なし・`resource_metadata` あり、形式不正・IAT 不一致時は `error=\"invalid_token\"`）",
+      "rfc_error": "なし（欠落時）/ invalid_token（形式不正・IAT 不一致）"
+    },
+    {
+      "code": "SV_OAU202",
+      "name": "INVALID_OR_EXPIRED_TOKEN",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "アクセストークン期限切れ / 失効済み（`WWW-Authenticate: Bearer error=\"invalid_token\", resource_metadata=\"https://<host>/.well-known/oauth-protected-resource/<profile>\"`）",
+      "rfc_error": "invalid_token"
+    },
+    {
+      "code": "SV_OAU203",
+      "name": "DCR_DENIED",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 403,
+      "retryable": false,
+      "description": "DCR ポリシー拒否（`dcr_mode` が `disabled`、または `approval_required` で未承認のクライアントによる `/authorize`。IAT 無効は `401 SV_OAU201` / `SV_OAU202` に分離）",
+      "rfc_error": "access_denied"
+    },
+    {
+      "code": "SV_OAU204",
+      "name": "AUTH_ACCESS_DENIED",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 302,
+      "retryable": false,
+      "description": "8 桁承認がオーナーにより拒否（JSON 非返却。`/authorize` では RFC 6749 §4.1.2.1 どおり `Location: <redirect_uri>?error=access_denied` リダイレクト専用）",
+      "rfc_error": "access_denied"
+    },
+    {
+      "code": "SV_OAU205",
+      "name": "INVALID_CLIENT",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "事前登録 `client_id` / `client_secret` 不正・未承認 DCR クライアントの `/token`（`invalid_client`）",
+      "rfc_error": "invalid_client"
+    },
+    {
+      "code": "SV_OAU206",
+      "name": "INVALID_DPOP_PROOF",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "DPoP（RFC 9449）証明不正（`/token`・非 Console 保護リソース。Console 面は `CO_AUT206`）",
+      "rfc_error": "invalid_dpop_proof"
+    },
+    {
+      "code": "SV_OAU207",
+      "name": "INVALID_HTTP_SIGNATURE",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "RFC 9421 端末鍵署名検証失敗（非 Console 保護リソース。Console 面は `CO_AUT207`、Node 面は `NP_AUT201/203/204`）",
+      "rfc_error": "invalid_token"
+    },
+    {
+      "code": "SV_OAU208",
+      "name": "USE_DPOP_NONCE",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": true,
+      "description": "DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与で再試行可。Console 面は `CO_AUT208`）",
+      "rfc_error": "use_dpop_nonce"
+    },
+    {
+      "code": "SV_OAU301",
+      "name": "AUTH_CODE_NOT_FOUND",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "8 桁承認コード / 認可コードが存在しない（照会時 `404`、`/token` は `400 invalid_grant`）",
+      "rfc_error": "invalid_grant（/token）"
+    },
+    {
+      "code": "SV_OAU302",
+      "name": "AUTH_CODE_EXPIRED",
+      "namespace": "SV",
+      "category": "OAU",
+      "layer": "protocol",
+      "http": 410,
+      "retryable": false,
+      "description": "8 桁承認コード / 認可コードが期限切れ（照会時 `410`、`/token` は `400 invalid_grant`）",
+      "rfc_error": "invalid_grant（/token）"
+    },
+    {
+      "code": "SV_AUT201",
+      "name": "INSUFFICIENT_SCOPE",
+      "namespace": "SV",
+      "category": "AUT",
+      "layer": "grant",
+      "http": 403,
+      "retryable": false,
+      "description": "必要スコープ / 権限不足（`WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"...\", resource_metadata=\"...\"` 付与）"
+    },
+    {
+      "code": "SV_AUT202",
+      "name": "AUDIENCE_MISMATCH",
+      "namespace": "SV",
+      "category": "AUT",
+      "layer": "grant",
+      "http": 403,
+      "retryable": false,
+      "description": "Audience 不一致（例: `aud=mcp` で `/api/v0`・`/dav/` を呼び出し）"
+    },
+    {
+      "code": "SV_AUT203",
+      "name": "PRINCIPAL_DISABLED",
+      "namespace": "SV",
+      "category": "AUT",
+      "layer": "disabled",
+      "http": 403,
+      "retryable": false,
+      "description": "主体（クライアント / トークン）が無効化・停止中"
+    },
+    {
+      "code": "SV_AUT204",
+      "name": "FEATURE_DISABLED",
+      "namespace": "SV",
+      "category": "AUT",
+      "layer": "disabled",
+      "http": 403,
+      "retryable": false,
+      "description": "Server 側の機能フラグ／キルスイッチで機能が無効（例: `/f/{token}` 共有 OFF・`api.uploads_enabled=false`・`mcp.static_bearer_enabled=false`）"
+    },
+    {
+      "code": "SV_APR201",
+      "name": "APPROVAL_DENIED",
+      "namespace": "SV",
+      "category": "APR",
+      "layer": "approval",
+      "http": 403,
+      "retryable": false,
+      "description": "オーナーにより操作が却下された"
+    },
+    {
+      "code": "SV_APR301",
+      "name": "APPROVAL_NOT_FOUND",
+      "namespace": "SV",
+      "category": "APR",
+      "layer": "approval",
+      "http": 404,
+      "retryable": false,
+      "description": "承認 ID が存在しない"
+    },
+    {
+      "code": "SV_APR302",
+      "name": "APPROVAL_EXPIRED",
+      "namespace": "SV",
+      "category": "APR",
+      "layer": "approval",
+      "http": 410,
+      "retryable": false,
+      "description": "承認リクエストが期限切れになった"
+    },
+    {
+      "code": "SV_APR401",
+      "name": "APPROVAL_ALREADY_DECIDED",
+      "namespace": "SV",
+      "category": "APR",
+      "layer": "approval",
+      "http": 409,
+      "retryable": false,
+      "description": "既に承認 / 却下済み（二重決裁）"
+    },
+    {
+      "code": "SV_GRD201",
+      "name": "DENY_PATH_BLOCKED",
+      "namespace": "SV",
+      "category": "GRD",
+      "layer": "guardrail",
+      "http": 403,
+      "retryable": false,
+      "description": "`guardrails.deny_paths` により拒否"
+    },
+    {
+      "code": "SV_GRD202",
+      "name": "COMMAND_RULE_BLOCKED",
+      "namespace": "SV",
+      "category": "GRD",
+      "layer": "guardrail",
+      "http": 403,
+      "retryable": false,
+      "description": "`guardrails.command_rules` により拒否"
+    },
+    {
+      "code": "SV_GRD203",
+      "name": "EMERGENCY_STOP_ACTIVE",
+      "namespace": "SV",
+      "category": "GRD",
+      "layer": "stop",
+      "http": 423,
+      "retryable": false,
+      "description": "緊急停止（kill-switch / `stops`）発動中"
+    },
+    {
+      "code": "SV_FIL101",
+      "name": "INVALID_PATH",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "不正な仮想パス / パストラバーサル / 曖昧 Windows パス / ADS / 予約デバイス名 / 末尾ドット・空白"
+    },
+    {
+      "code": "SV_FIL102",
+      "name": "INVALID_PATH_MODE",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "`path_mode` 非対応または無効値（`\"native\"` で `node_id` 欠落含む）"
+    },
+    {
+      "code": "SV_FIL103",
+      "name": "ARCHIVE_REJECTED",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "アーカイブ展開拒否（Zip Bomb / Zip Slip / symlink・特殊ファイル検知）"
+    },
+    {
+      "code": "SV_FIL104",
+      "name": "MIME_NOT_ALLOWED",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 415,
+      "retryable": false,
+      "description": "非許可 MIME タイプ（マウント `allowed_mime` 制限）"
+    },
+    {
+      "code": "SV_FIL301",
+      "name": "FILE_NOT_FOUND",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "ファイル / フォルダが存在しない"
+    },
+    {
+      "code": "SV_FIL302",
+      "name": "VERSION_NOT_FOUND",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "指定バージョン（世代）が存在しない"
+    },
+    {
+      "code": "SV_FIL401",
+      "name": "FILE_CONFLICT",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "パス重複 / 既存ファイルとの衝突"
+    },
+    {
+      "code": "SV_FIL402",
+      "name": "IF_MATCH_FAILED",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 412,
+      "retryable": false,
+      "description": "CAS `if_match` 不一致（`/server/*` は `SV_FIL402`、`/nodes/*` 透過時は `NP_DAT603`、いずれも HTTP `412`）"
+    },
+    {
+      "code": "SV_FIL501",
+      "name": "STORAGE_QUOTA_EXCEEDED",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "quota_server",
+      "http": 507,
+      "retryable": false,
+      "description": "`storage_max_bytes` 容量超過（最新版は自動削除しない。Node 透過時は `NP_DAT605`）"
+    },
+    {
+      "code": "SV_FIL901",
+      "name": "PROBE_UNAVAILABLE",
+      "namespace": "SV",
+      "category": "FIL",
+      "layer": "protocol",
+      "http": 501,
+      "retryable": false,
+      "description": "`file_probe` 利用不可（ホスト任意利用の `ffprobe` 未導入または非対応形式）"
+    },
+    {
+      "code": "SV_SHR301",
+      "name": "SHARE_NOT_FOUND",
+      "namespace": "SV",
+      "category": "SHR",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "共有トークンが存在しない（または `/f/` 機能 OFF 時は別コード `SV_AUT204`）"
+    },
+    {
+      "code": "SV_SHR302",
+      "name": "SHARE_EXPIRED",
+      "namespace": "SV",
+      "category": "SHR",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "共有リンク期限切れ（情報漏えい防止のため外部応答は `SV_SHR301` と同一本文 `404`。管理 API・監査ログでのみ区別）"
+    },
+    {
+      "code": "SV_SHR303",
+      "name": "SHARE_REVOKED",
+      "namespace": "SV",
+      "category": "SHR",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "共有リンク失効済み（外部応答は同一本文 `404`。管理 API・監査ログでのみ区別）"
+    },
+    {
+      "code": "SV_SHR304",
+      "name": "SHARE_HITS_EXCEEDED",
+      "namespace": "SV",
+      "category": "SHR",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "共有リンク `max_hits` / 総バイト予算到達（外部応答は同一本文 `404`。管理 API・監査ログでのみ区別）"
+    },
+    {
+      "code": "SV_DAV201",
+      "name": "WEBDAV_ACCESS_DENIED",
+      "namespace": "SV",
+      "category": "DAV",
+      "layer": "grant",
+      "http": 403,
+      "retryable": false,
+      "description": "主体の権限フィルタ外パスへの直接アクセス（`detail` に実パス・`deny_paths` ルール・内部 `node_id` を含めない。親 `PROPFIND` 列挙には非露出）"
+    },
+    {
+      "code": "SV_DAV301",
+      "name": "WEBDAV_WRITE_NOT_ALLOWED",
+      "namespace": "SV",
+      "category": "DAV",
+      "layer": "protocol",
+      "http": 405,
+      "retryable": false,
+      "description": "RO WebDAV に対する書き込み系・`PROPPATCH`/`LOCK`/`UNLOCK` 拒否（`Allow` 付与）"
+    },
+    {
+      "code": "SV_SYS501",
+      "name": "RATE_LIMITED",
+      "namespace": "SV",
+      "category": "SYS",
+      "layer": "rate_limit",
+      "http": 429,
+      "retryable": true,
+      "description": "レート制限超過（`Retry-After` 付与）"
+    },
+    {
+      "code": "SV_SYS901",
+      "name": "SERVICE_UNAVAILABLE",
+      "namespace": "SV",
+      "category": "SYS",
+      "layer": "protocol",
+      "http": 503,
+      "retryable": true,
+      "description": "一時的に利用不可（DB ロック・起動中・メンテ）"
+    },
+    {
+      "code": "SV_SYS902",
+      "name": "INTERNAL_ERROR",
+      "namespace": "SV",
+      "category": "SYS",
+      "layer": "protocol",
+      "http": 500,
+      "retryable": false,
+      "description": "Server 内部エラー（非冪等操作の二重実行防止のため既定 `false`。`idempotency_key` 付きの場合のみ再試行可）"
+    },
+    {
+      "code": "MC_PRO101",
+      "name": "UNSUPPORTED_MCP_VERSION",
+      "namespace": "MC",
+      "category": "PRO",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "非対応 MCP プロトコルバージョン（対応: `2026-07-28` 正、Legacy `2025-11-25`, `2025-06-18`, `2025-03-26`）。JSON-RPC `-32022` + `data.supported`/`data.requested`",
+      "jsonrpc_code": -32022
+    },
+    {
+      "code": "MC_PRO102",
+      "name": "MCP_HEADER_MISMATCH",
+      "namespace": "MC",
+      "category": "PRO",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "必須 MCP ヘッダー（`MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`）と本文の不一致・欠落・不正。JSON-RPC `-32020`",
+      "jsonrpc_code": -32020
+    },
+    {
+      "code": "MC_PRO103",
+      "name": "MCP_MISSING_CLIENT_CAPABILITY",
+      "namespace": "MC",
+      "category": "PRO",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "要求処理に必要なクライアント capability が未宣言。JSON-RPC `-32021` + `data.requiredCapabilities`",
+      "jsonrpc_code": -32021
+    },
+    {
+      "code": "MC_PRO301",
+      "name": "MCP_SESSION_NOT_FOUND",
+      "namespace": "MC",
+      "category": "PRO",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "MCP セッションが存在しない / 失効済み（**Legacy 互換モード専用**。`2026-07-28` ステートレスでは発行しない）"
+    },
+    {
+      "code": "MC_TOL101",
+      "name": "MCP_INVALID_ARGUMENTS",
+      "namespace": "MC",
+      "category": "TOL",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "ツール引数スキーマ検証エラー（例: `fps` 範囲外 `1..10`）。JSON-RPC `-32602`",
+      "jsonrpc_code": -32602
+    },
+    {
+      "code": "MC_TOL301",
+      "name": "MCP_TARGET_NOT_FOUND",
+      "namespace": "MC",
+      "category": "TOL",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "指定ツール / リソース / プロンプトが存在しない。JSON-RPC `-32602`（現行 `mcp.go` 整合）",
+      "jsonrpc_code": -32602
+    },
+    {
+      "code": "MC_TOL401",
+      "name": "MCP_PRECONDITION_FAILED",
+      "namespace": "MC",
+      "category": "TOL",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "必須事前条件不足（例: 画面操作時の `capture_id` 欠落・期限切れ）。`result.isError: true`"
+    },
+    {
+      "code": "MC_TOL901",
+      "name": "MCP_TOOL_TIMEOUT",
+      "namespace": "MC",
+      "category": "TOL",
+      "layer": "protocol",
+      "http": 504,
+      "retryable": true,
+      "description": "ツール実行待ちタイムアウト。`result.isError: true`"
+    },
+    {
+      "code": "CO_AUT201",
+      "name": "CONSOLE_CLIENT_FORBIDDEN",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "grant",
+      "http": 403,
+      "retryable": false,
+      "description": "信頼済み Console クライアント以外からのアクセス（DCR / CIMD クライアントを含む）"
+    },
+    {
+      "code": "CO_AUT202",
+      "name": "REAUTH_REQUIRED",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 403,
+      "retryable": false,
+      "description": "`reauth` 必須操作に対して `X-Suzume-Reauth` が未実施 / `action_scope` 不一致 / 期限切れ / 消費済み / `target_id` 不一致"
+    },
+    {
+      "code": "CO_AUT203",
+      "name": "CSRF_OR_ORIGIN_INVALID",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 403,
+      "retryable": false,
+      "description": "CSRF トークン / `Origin`・`Sec-Fetch-Site` 検証失敗"
+    },
+    {
+      "code": "CO_AUT204",
+      "name": "MFA_FAILED",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "MFA 検証失敗（WebAuthn / Passkey / TOTP、詳細は非露出）"
+    },
+    {
+      "code": "CO_AUT205",
+      "name": "CONSOLE_SESSION_EXPIRED",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "管理者セッション期限切れ / 失効済み（再ログイン必要。`/oauth/code/lookup` でも返る）"
+    },
+    {
+      "code": "CO_AUT206",
+      "name": "CONSOLE_INVALID_DPOP_PROOF",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "Console Profile（`/console/v0`）での DPoP（RFC 9449）証明不正"
+    },
+    {
+      "code": "CO_AUT207",
+      "name": "CONSOLE_INVALID_HTTP_SIGNATURE",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "Console Profile（`/console/v0`）での RFC 9421 端末鍵署名（ECDSA P-256）検証失敗"
+    },
+    {
+      "code": "CO_AUT208",
+      "name": "CONSOLE_USE_DPOP_NONCE",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": true,
+      "description": "Console Profile（`/console/v0`）での DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与・再試行可）"
+    },
+    {
+      "code": "CO_AUT501",
+      "name": "CONSOLE_RATE_LIMITED",
+      "namespace": "CO",
+      "category": "AUT",
+      "layer": "protocol",
+      "http": 429,
+      "retryable": true,
+      "description": "ログイン・MFA・`reauth`・8 桁コード照会・DCR 承認 API の失敗回数上限（段階バックオフ、上限 15 分、`Retry-After` 付与）"
+    },
+    {
+      "code": "CO_CFG101",
+      "name": "INVALID_CONFIG",
+      "namespace": "CO",
+      "category": "CFG",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "設定値バリデーションエラー（未知キー含む）"
+    },
+    {
+      "code": "CO_RES301",
+      "name": "CONSOLE_RESOURCE_NOT_FOUND",
+      "namespace": "CO",
+      "category": "RES",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "対象ノード / クライアント / ルール / トークンが存在しない"
+    },
+    {
+      "code": "CO_RES401",
+      "name": "PAIRING_STATE_CONFLICT",
+      "namespace": "CO",
+      "category": "RES",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "ペアリング未確認または既に承認済み"
+    },
+    {
+      "code": "CO_RES402",
+      "name": "LAST_ADMIN_PROTECTED",
+      "namespace": "CO",
+      "category": "RES",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "最後の Console 資格情報または最後の MFA 要素の削除・停止を拒否（ロックアウト防止）"
+    },
+    {
+      "code": "CO_SSE201",
+      "name": "SSE_CHALLENGE_INVALID",
+      "namespace": "CO",
+      "category": "SSE",
+      "layer": "protocol",
+      "http": 401,
+      "retryable": false,
+      "description": "SSE 再接続チャレンジ不一致 / 期限切れ"
+    },
+    {
+      "code": "AP_UPL101",
+      "name": "UPLOAD_INVALID_CHUNK",
+      "namespace": "AP",
+      "category": "UPL",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "チャンク順序 / オフセット / サイズ不正"
+    },
+    {
+      "code": "AP_UPL301",
+      "name": "UPLOAD_NOT_FOUND",
+      "namespace": "AP",
+      "category": "UPL",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "アップロードセッションが存在しない"
+    },
+    {
+      "code": "AP_UPL302",
+      "name": "UPLOAD_EXPIRED",
+      "namespace": "AP",
+      "category": "UPL",
+      "layer": "protocol",
+      "http": 410,
+      "retryable": false,
+      "description": "アップロードセッション期限切れ（ロングポーリングの正常タイムアウトは `200` 空応答）"
+    },
+    {
+      "code": "AP_UPL401",
+      "name": "UPLOAD_CHECKSUM_MISMATCH",
+      "namespace": "AP",
+      "category": "UPL",
+      "layer": "protocol",
+      "http": 409,
+      "retryable": false,
+      "description": "最終 SHA-256 検証不一致（分割アップロード完了時）"
+    },
+    {
+      "code": "AP_REQ101",
+      "name": "INVALID_PAGINATION",
+      "namespace": "AP",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 400,
+      "retryable": false,
+      "description": "`cursor` / `limit` ページネーション指定不正"
+    },
+    {
+      "code": "BO_RES301",
+      "name": "BOARD_RESOURCE_NOT_FOUND",
+      "namespace": "BO",
+      "category": "RES",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "Board / スレッド / メッセージが存在しない"
+    },
+    {
+      "code": "BO_RES302",
+      "name": "RECIPIENT_NOT_FOUND",
+      "namespace": "BO",
+      "category": "RES",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "宛先主体が見つからない / 受信不可"
+    },
+    {
+      "code": "BO_RES303",
+      "name": "ATTACHMENT_NOT_FOUND",
+      "namespace": "BO",
+      "category": "RES",
+      "layer": "protocol",
+      "http": 404,
+      "retryable": false,
+      "description": "添付ファイル参照切れ（削除済みまたは失効）"
+    },
+    {
+      "code": "BO_REQ501",
+      "name": "BOARD_PAYLOAD_TOO_LARGE",
+      "namespace": "BO",
+      "category": "REQ",
+      "layer": "protocol",
+      "http": 413,
+      "retryable": false,
+      "description": "メッセージ本文 / 添付上限超過"
+    },
+    {
+      "code": "BO_AUT201",
+      "name": "BOARD_ACCESS_DENIED",
+      "namespace": "BO",
+      "category": "AUT",
+      "layer": "grant",
+      "http": 403,
+      "retryable": false,
+      "description": "閲覧・投稿・添付アクセス権限なし"
+    },
+    {
+      "code": "BO_SYS501",
+      "name": "BOARD_RATE_LIMITED",
+      "namespace": "BO",
+      "category": "SYS",
+      "layer": "rate_limit",
+      "http": 429,
+      "retryable": true,
+      "description": "投稿 / 送信レート制限超過"
+    }
+  ]
+}

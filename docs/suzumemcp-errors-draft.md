@@ -1,7 +1,7 @@
-# SuzumeMCP エラーコード体系 確定版（2 文字名前空間＋3 文字カテゴリ＋百の位ルール・146 件）
+# SuzumeMCP エラーコード体系（2 文字名前空間＋3 文字カテゴリ＋百の位ルール・146 件）
 
-更新日: 2026-12-31（レビュー指摘・ユーザー確定決定・Claude たん追加レビュー全 6 領域を反映した最終確定版 ＋ 案 A 百の位ルール・`SV_REQ402` 追加を反映）  
-状態: 最終確定版（`server` リポ `errors/`・`profiles/*/errors.json` 反映待ち。旧番号との対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md`）
+更新日: 2026-12-31  
+状態: 確定仕様
 
 ## 名前空間一覧（全 6 系統・衝突ゼロ・合計 146 件）
 
@@ -14,9 +14,9 @@
 | **`AP`** | API Profile (`/api/v0`) | `profiles/api/errors.json`（`/profiles/api/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 5 | `AP_UPL301`, `AP_UPL401` |
 | **`BO`** | Board Profile (`/board/v0`・標準) | `profiles/board/errors.json`（`/profiles/board/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 6 | `BO_RES301`, `BO_RES303` |
 
-## 番号ルール（百の位ルール・案 A）
+## 番号ルール（百の位ルール）
 
-`SV` / `MC` / `CO` / `AP` / `BO` の全 91 件（既存 90 件の振り直し ＋ 新規 `SV_REQ402`）は、コード末尾 3 桁の**百の位でエラーの種類**を表す。`NP` 55 件は SNP `v0.2.0` の契約で固定のため、このルールの対象外（SNP の番号をそのまま透過する）。
+`SV` / `MC` / `CO` / `AP` / `BO` の全 91 件は、コード末尾 3 桁の**百の位でエラーの種類**を表す。`NP` 55 件は SNP `v0.2.0` の契約で固定のため、このルールの対象外（SNP の番号をそのまま透過する）。
 
 | 百の位 | 意味 | 対応する HTTP ステータス | 状態 |
 | :---: | --- | --- | --- |
@@ -32,7 +32,6 @@
 
 - 例: `SV_REQ402` ＝「Server 共通コア・リクエスト検証・競合/前提条件（4xx）」、`BO_SYS501` ＝「Board・システム・制限（5xx）」。
 - `6xx`〜`8xx` は予約帯であり、現行 146 件に該当コードは無い。新規コードは必ず百の位ルールに従って採番する。
-- 旧番号（百の位ルール適用前の連番）との対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md` に履歴として保存している。
 
 ## 共通ルール
 - **応答 JSON**: `{ "code", "name", "layer", "http_status", "retryable", "detail"?, "location"? }`
@@ -42,7 +41,7 @@
   - `http_status` は HTTP トランスポートで応答するときのステータス。JSON-RPC の `result.isError` 内に入る場合は参考値。
 - **`layer`（10 値）**: `disabled` / `stop` / `grant` / `guardrail` / `sign` / `approval` / `rate_limit` / `quota_node` / `quota_server` / `protocol`。
 - **カタログの中身**: 各 `errors.json` は `name`・`description_en`・`description_ja`・`code_format` を持ち、UI 向け文言（i18n message）は持たない。
-- **OAuth 標準互換**: 実エンドポイントはルート直下の `/authorize`・`/token`・`/register`・`/revoke`。応答は RFC 6749 の標準 `error` フィールドを維持し、補助で `code: "SV_OAU..."` を添える。
+- **OAuth 標準互換**: 実エンドポイントはルート直下の `/authorize`・`/token`・`/register`・`/revoke`。応答は RFC 6749 の標準 `error` フィールドを維持し、補助で `code: "SV_OAU..."` を添える。console audience の拒否は 3 分岐で一意に定める: ① **DCR 登録（`/register`）** で `console` の `resource` / `scope` を要求 → `400 SV_OAU106`（JSON 応答）、② **CIMD 文書を取得・検証時**（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope がある → `400 SV_OAU109`（JSON 応答、リダイレクト禁止）、③ **`/authorize`** で DCR / CIMD が `resource=console` を要求 → `400 SV_OAU106`（JSON 応答）。**MCP `2026-07-28` では DCR は非推奨（互換用）・CIMD を推奨**。
 - **Bearer エラー（RFC 6750）**: `resource_metadata` は 401・403 のいずれの `WWW-Authenticate` にも必ず付与する（`<profile>` は `mcp` / `api` / `board`）。
   - トークン欠落時（401）: `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`（`error` パラメータなし）。
   - トークン不正・期限切れ時（401・`SV_OAU202`）: `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`。
@@ -55,7 +54,7 @@
 - **`Deprecation` / `Sunset` ヘッダ（RFC 9745 / RFC 8594）**:
   - **予告付与**: Profile が `status: "deprecated"` になった時点（`deprecated_at` 到達以降）から、その Profile 配下の**すべてのレスポンス**に `Deprecation`（RFC 9745・Structured Field Date `@<unix秒>`）と `Sunset`（RFC 8594・HTTP-date IMF-fixdate、`sunset_at` 設定時のみ）を付与する。`sunset_at` 到達を待たずに予告するのが原則。
   - **`sunset_at` 到達後**: すべてのリクエストへ `410`（`SV_REQ303`）＋同じ `Deprecation` / `Sunset` ヘッダを付与。
-- **欠番**: なし（前版で Server カタログから削除した「クライアント側 `iss` 不一致」は下記「クライアント実装要件」へ移動済み。百の位ルール適用後の現行番号に欠番は無い）。
+- **欠番**: なし（「クライアント側 `iss` 不一致」は Server から返さないためカタログに含めず、下記「クライアント実装要件」に記載する）。
 
 ---
 
@@ -65,7 +64,7 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 
 ### SNP `scope` と返却面の対応（`/mcp` 面は一意に `result.isError` へ正規化）
 
-| SNP `scope` | 件数 | SNP 面（`/node/v0`）での返却形態 | `/mcp` での載せ方（確定） |
+| SNP `scope` | 件数 | SNP 面（`/node/v0`）での返却形態 | `/mcp` での載せ方 |
 | --- | ---: | --- | --- |
 | `http` | 17 | HTTP エラー応答（JSON）・SNP `http_status` をそのまま使用 | **`result.isError: true`**（HTTP 200）・`content[].text` に `NP_...` 共通エラー JSON |
 | `both` | 17 | HTTP または JSON-RPC | **`result.isError: true`**（HTTP 200）・同上 |
@@ -189,13 +188,13 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | `SV_OAU103` | `CIMD_FETCH_FAILED` | protocol | 400 | false | CIMD 取得失敗 / SSRF 保護による遮断 |
 | `SV_OAU104` | `INVALID_REDIRECT_URI` | protocol | 400 | false | `redirect_uri` 不一致（リダイレクト禁止で JSON `400`） |
 | `SV_OAU105` | `UNSUPPORTED_RESPONSE_TYPE` | protocol | 400 | false | `response_type` 非対応（JSON 時 `400` / `redirect_uri` 検証済みリダイレクト時 `302`） |
-| `SV_OAU106` | `INVALID_SCOPE` | protocol | 400 | false | `scope` 不正（JSON 時 `400` / redirect 時 `302`。DCR / CIMD による console audience 要求もここで拒否） |
+| `SV_OAU106` | `INVALID_SCOPE` | protocol | 400 | false | `scope` 不正（JSON 時 `400` / redirect 時 `302`）。DCR 登録（`/register`）で `console` の `resource` / `scope` を要求した場合（`400`、JSON 応答）、および `/authorize` で DCR / CIMD が `resource=console` を要求した場合（`400`、JSON 応答）もここで拒否（CIMD 文書取得・検証時の `console` 系 scope は `400 SV_OAU109`）。`/authorize` の `resource=console` を JSON 直応答（`400 SV_OAU106`）とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い `redirect_uri` へのエラー送出を避ける意図的な設計である |
 | `SV_OAU107` | `UNSUPPORTED_GRANT_TYPE` | protocol | 400 | false | `grant_type` 非対応（`/token`） |
 | `SV_OAU108` | `DCR_INVALID_REDIRECT_URI` | protocol | 400 | false | DCR の `redirect_uri` 不正（`/register`） |
-| `SV_OAU109` | `DCR_INVALID_CLIENT_METADATA` | protocol | 400 | false | DCR クライアントメタデータ不正（`/register`） |
+| `SV_OAU109` | `DCR_INVALID_CLIENT_METADATA` | protocol | 400 | false | DCR クライアントメタデータ不正（`/register`）。CIMD 文書を取得・検証時（`/authorize` の `client_id` URL 解決時）に文書内へ `console` 系 scope がある場合も `400`（JSON 応答、リダイレクト禁止） |
 | `SV_OAU201` | `MISSING_OR_INVALID_CREDENTIALS` | protocol | 401 | false | 認証資格情報欠落 / 形式不正（欠落時は `WWW-Authenticate` に `error` なし・`resource_metadata` あり、形式不正・IAT 不一致時は `error="invalid_token"`） |
 | `SV_OAU202` | `INVALID_OR_EXPIRED_TOKEN` | protocol | 401 | false | アクセストークン期限切れ / 失効済み（`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`） |
-| `SV_OAU203` | `DCR_DENIED` | protocol | 403 | false | DCR ポリシー拒否（`dcr_mode` が `disabled`、または `approval_required` で未承認のクライアントによる `/authorize`・`/token`。IAT 無効は `401 SV_OAU201` / `SV_OAU202` に分離） |
+| `SV_OAU203` | `DCR_DENIED` | protocol | 403 | false | DCR ポリシー拒否（`dcr_mode` が `disabled`、または `approval_required` で未承認のクライアントによる `/authorize`。IAT 無効は `401 SV_OAU201` / `SV_OAU202` に分離） |
 | `SV_OAU204` | `AUTH_ACCESS_DENIED` | protocol | 302 | false | 8 桁承認がオーナーにより拒否（JSON 非返却。`/authorize` では RFC 6749 §4.1.2.1 どおり `Location: <redirect_uri>?error=access_denied` リダイレクト専用） |
 | `SV_OAU205` | `INVALID_CLIENT` | protocol | 401 | false | 事前登録 `client_id` / `client_secret` 不正・未承認 DCR クライアントの `/token`（`invalid_client`） |
 | `SV_OAU206` | `INVALID_DPOP_PROOF` | protocol | 401 | false | DPoP（RFC 9449）証明不正（`/token`・非 Console 保護リソース。Console 面は `CO_AUT206`） |
@@ -213,10 +212,10 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | `SV_OAU103` | `invalid_client` | 400 | JSON（`/authorize`・`/register`） |
 | `SV_OAU104` | `invalid_request` | 400 | JSON（リダイレクト禁止） |
 | `SV_OAU105` | `unsupported_response_type` | 400（JSON）／302（redirect） | redirect（`redirect_uri` 検証済み時）／JSON |
-| `SV_OAU106` | `invalid_scope` | 400（JSON）／302（redirect） | redirect／JSON |
+| `SV_OAU106` | `invalid_scope` | 400（JSON）／302（redirect） | redirect／JSON（`/authorize` の `resource=console` は認可コード発行前の禁止リソース要求（境界違反）として RFC 6749 §4.1.2.1 の `redirect_uri` リダイレクト原則によらず意図的に JSON 直応答 `400 SV_OAU106`） |
 | `SV_OAU107` | `unsupported_grant_type` | 400 | JSON（`/token`） |
 | `SV_OAU108` | `invalid_redirect_uri` | 400 | JSON（`/register`） |
-| `SV_OAU109` | `invalid_client_metadata` | 400 | JSON（`/register`） |
+| `SV_OAU109` | `invalid_client_metadata` | 400 | JSON（`/register`・CIMD 文書取得・検証時） |
 | `SV_OAU201` | なし（欠落時）/ `invalid_token`（形式不正・IAT 不一致） | 401 | JSON（`WWW-Authenticate: Bearer resource_metadata="..."` または `Bearer error="invalid_token", resource_metadata="..."`） |
 | `SV_OAU202` | `invalid_token` | 401 | JSON（`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`） |
 | `SV_OAU203` | `access_denied` | 403 | JSON（`/register`・`/authorize`） |
@@ -393,9 +392,8 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | `BO` | 6 |
 | **合計** | **146** |
 
-- `SV` の内訳: REQ 9（`SV_REQ402` 追加）・OAU 19・AUT 4・APR 4・GRD 3・FIL 10・SHR 4・DAV 2・SYS 3（計 58）。
+- `SV` の内訳: REQ 9・OAU 19・AUT 4・APR 4・GRD 3・FIL 10・SHR 4・DAV 2・SYS 3（計 58）。
 - `NP` の内訳: SNP `v0.2.0` `errors.json` 55 件（`scope`: http 17・both 17・result 21）。全件 `layer` 確定済み。
 - `MC` の内訳: `MC_PRO101`〜`MC_PRO103`・`MC_PRO301`（4） / `MC_TOL101`・`MC_TOL301`・`MC_TOL401`・`MC_TOL901`（4）（計 8）。
 - `CO` の内訳: `CO_AUT201`〜`CO_AUT208`・`CO_AUT501` / `CO_CFG101` / `CO_RES301`・`CO_RES401`・`CO_RES402` / `CO_SSE201`（計 14）。
-- 前版（145 件・百の位ルール適用前）からの差分: コード総数 +1（`SV_REQ402` 追加 → 146 件）。既存 90 件（SV/MC/CO/AP/BO）は案 A 百の位ルールで振り直し（旧番号対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md`）。
 - 件数内訳の合計: 55 + 58 + 8 + 14 + 5 + 6 = **146**（重複 0）。

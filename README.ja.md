@@ -49,6 +49,8 @@
 | [`docs/suzumemcp-profile-schema-draft.json`](docs/suzumemcp-profile-schema-draft.json) | `/.well-known/suzume-mcp` 索引と 4 Profile の `profile.json` サンプル |
 | [`docs/snp-fps-roadmap-note.md`](docs/snp-fps-roadmap-note.md) | Suzume Node Protocol のリモート FPS 方針メモ（現行上限 10 fps・minor `v0.3.0` で 20 fps） |
 | [`docs/suzumemcp-compatibility.md`](docs/suzumemcp-compatibility.md) | 互換性ルール・プロトコル別方針（MCP / SNP / Board / Console）・`GET /api/v0/meta` の確認・イベントとフック |
+| [`docs/suzumemcp-server-implementation-plan.md`](docs/suzumemcp-server-implementation-plan.md) | M1〜M4 の実装設計・PR 分割（PR-01〜PR-16）：Go パッケージ構成・SQLite スキーマ・受け入れ条件 |
+| [`docs/structured/`](docs/structured/) | `docs/` から生成した機械可読 JSON（全 146 件のエラーコード・Profile マニフェスト・`meta` / `schema.changed` 例・イベント・上限と TTL）と生成スクリプト `build_structured.py` |
 
 ## 🎁 リリース
 

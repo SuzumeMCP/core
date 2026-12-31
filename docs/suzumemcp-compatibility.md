@@ -1,6 +1,7 @@
-# SuzumeMCP 互換性ルール・プロトコル方針（確定版）
+# SuzumeMCP 互換性ルール・プロトコル方針
 
-更新日: 2026-12-31（§4 `GET /api/v0/meta`・§5 `schema.changed` を確定反映）
+更新日: 2026-12-31  
+状態: 確定仕様
 
 ## 1. 対象と正本
 
@@ -30,7 +31,7 @@
 | **Board（`/board/v0`）** | 読み手は AI と AI が作ったフックコードだけ。人・外部アプリ向けには設計しない。形式の更新は `schema.changed` イベント（変更の事実のみを伝え、AI への命令は書かない）で読み手に知らせる。読み手がイベントを見ない場合も、ポーリングで最新のスキーマ・形式を確認すれば検知できる（ポーリング確認のみでも可）。 |
 | **Console（`/console/v0`）** | WebUI（console-web）と CLI（console-cli）に加え、将来 Android / iOS などのネイティブアプリを作る。**古いネイティブアプリのサポート期間は廃止告知から 6 か月以上**（`Deprecation` / `Sunset` ヘッダ、`profile.status: "deprecated"` の告知から数える）。リアルタイム配信は**必要になるまで SSE のみ**。 |
 
-## 4. Server の版・機能の返却（`GET /api/v0/meta`・確定）
+## 4. Server の版・機能の返却（`GET /api/v0/meta`）
 
 - Server は `GET /api/v0/meta` で `server`（`name` / `version` / `commit` / `build_time`）に加え、`api_version`（API 版）・`profiles`（4 Profile の `version` / `status` / `mandatory` / `endpoint`）・`features`（有効な機能の実効値一覧）・`limits`・`time` を返す。認証不要（public）・`Cache-Control: no-store`・`ETag` なし。
 - **`api_version`** は `"YYYY-MM-DD"` の日付文字列（`/api/v0` の契約に破壊的変更が入った日。追加変更では変えない。初版は `"2026-12-31"`）。
@@ -107,7 +108,7 @@
 
 - **フックは `/api/v0/events` を読む**。`/api/v0` は `events` と分割アップロードのために残す（`/mcp` と二重持ちしない）。
 - **Board の更新通知**: `schema.changed` イベント（事実のみ・AI への命令は書かない）＋ポーリング確認のみでも可。既存の `board.updated` との役割分担は、`board.updated` が投稿・スレッドなど Board 内容の更新、`schema.changed` が形式（スキーマ）の変更の通知。
-- **`schema.changed` の確定形**（2026-12-31 ユーザー承認）:
+- **`schema.changed` の形**:
   - 全イベントは共通エンベロープ `{seq, stream_epoch, type, created_at, data}`（`/api/v0/events`・`briefing(after=...)`・SSE で同一）。`data` は**事実のみ**（AI への命令・助言・プロンプト文を含めない）。
 
 ```json
@@ -140,6 +141,6 @@
 
 ## 6. 確定状況
 
-- `/api/v0/meta` の `api_version`・`features` のキー名・型は §4 で確定済み（2026-12-31 ユーザー承認）。
-- `schema.changed` イベントの詳細（`seq` / `stream_epoch` の共通エンベロープ、`changes[]`、`compat`、`GET /board/v0/schema`、`X-Suzume-Schema-Version`）は §5 で確定済み（2026-12-31 ユーザー承認）。
+- `/api/v0/meta` の `api_version`・`features` のキー名・型は §4 のとおり。
+- `schema.changed` イベントの詳細（`seq` / `stream_epoch` の共通エンベロープ、`changes[]`、`compat`、`GET /board/v0/schema`、`X-Suzume-Schema-Version`）は §5 のとおり。
 - 未確定項目なし。

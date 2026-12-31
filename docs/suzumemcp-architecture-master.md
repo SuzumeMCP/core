@@ -1,13 +1,15 @@
-# SuzumeMCP 全体設計・規約 確定版（親文書）
+# SuzumeMCP 全体設計・規約（親文書）
 
-更新日: 2026-12-31（第三者レビュー・ユーザー確定決定を全反映）  
-前提: **旧 `DTT-JP/mcphub` との後方互換性は一切持たない完全新規設計**。  
+更新日: 2026-12-31  
+状態: 確定仕様  
+前提: **`DTT-JP/mcphub` との後方互換性は一切持たない完全新規設計**。  
 正本群（すべて `server/docs/` に配置）:
 - `suzumemcp-spec-oauth-and-files.md`（OAuth・完全パスワードレス Console 認証・仮想 POSIX ファイル系）
 - `suzumemcp-spec-v0.1.md`（機能一覧・エンドポイント・MCP ツール・`std.*` 22 操作写像）
 - `suzumemcp-errors-draft.md`（エラーコード体系・全 146 件・百の位ルール）
 - `suzumemcp-profile-schema-draft.json`（`/.well-known/suzume-mcp` 索引・4 Profile `profile.json` サンプル）
 - `snp-fps-roadmap-note.md`（リモート FPS 公的方針: 当面 10 fps・将来 minor で 20 fps）
+- `suzumemcp-compatibility.md`（互換性ルール・プロトコル別方針・`GET /api/v0/meta`・`schema.changed`）
 
 ---
 
@@ -33,7 +35,7 @@
 - **MCP ツール露出方針**: `guides_*` は**標準**、`ai_*`（`ai_models_list`, `ai_task`, `ai_tasks_list`, `ai_result`）は**オプション**（`mcp.ai_tools_enabled`、既定 `false`）。
 - **発見導線**: `GET /.well-known/suzume-mcp` は索引のみ（正本は `/profiles/{id}/profile.json` と `/profiles/{id}/errors.json`）。Opaque トークン統一のため、公開鍵配布エンドポイント（JWKS）は**提供しない**。
 - **`experimental.enabled`**（既定 `false`）OFF 時は、実験的 Profile・feature・`dev.*` op をすべて無効（well-known には `enabled: false` で列挙）。
-- **非推奨の予告ヘッダ（修正）**: Profile が `status: "deprecated"` になった時点（`deprecated_at` 到達以降）から、その Profile 配下の**すべてのレスポンス**に `Deprecation`（RFC 9745・SF Date `@<unix秒>`）と `Sunset`（RFC 8594・HTTP-date、`sunset_at` 設定時のみ）を**予告付与**する。`sunset_at` 到達後は `410`（`SV_REQ303`）＋同じ `Deprecation` / `Sunset` ヘッダを返す。
+- **非推奨の予告ヘッダ**: Profile が `status: "deprecated"` になった時点（`deprecated_at` 到達以降）から、その Profile 配下の**すべてのレスポンス**に `Deprecation`（RFC 9745・SF Date `@<unix秒>`）と `Sunset`（RFC 8594・HTTP-date、`sunset_at` 設定時のみ）を**予告付与**する。`sunset_at` 到達後は `410`（`SV_REQ303`）＋同じ `Deprecation` / `Sunset` ヘッダを返す。
 
 - **プロトコル方針（要約）**: MCP は仕様が変わってもある程度の旧版互換を保ち、ツールの中身はほぼ同じに保つ。SNP は `suzume-node-protocol` で厳密に定義する。Board の読み手は AI と AI が作ったフックコードだけで、人・外部アプリ向けには設計しない。Console は Web / CLI に加えて将来 Android / iOS などのネイティブアプリを作り、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。Console のリアルタイム配信は**必要になるまで SSE のみ**。Board の更新通知は **`schema.changed` イベント（事実のみ）＋ポーリング確認のみでも可**（ポーリングは `GET /board/v0/schema` と `/board/v0` 全応答の `X-Suzume-Schema-Version` ヘッダ）。詳細は `suzumemcp-compatibility.md`。
 
@@ -41,11 +43,11 @@
 
 ## 3. 認証・認可サマリー
 
-- **OAuth**: ルート直下 `/authorize`（8 桁コード表示待機のみ・待機セッション Cookie `suzume_oauth_wait` 発行）・`/token`・`/register`（`dcr_mode` 既定 `"disabled"`）・`/revoke`、および待機画面ポーリング `GET /authorize/status`（待機 Cookie 必須）。
-  - **8 桁コード承認（フィッシング対策込みで確定）**: 数字 `0-9` の 8 桁固定（CSPRNG・DB は HMAC-SHA-256 のみ）、TTL **600 秒**、単回使用、照会失敗 **5 回 / 15 分** で `429 CO_AUT501`（ロック単位 `(admin_principal_id, IP)`・段階バックオフ上限 15 分・自動解除、同一コード失敗 10 回でコード失効）。
+- **OAuth**: ルート直下 `/authorize`（8 桁コード表示待機のみ・待機セッション Cookie `suzume_oauth_wait` 発行）・`/token`・`/register`（`dcr_mode` 既定 `"disabled"`。**MCP `2026-07-28` で非推奨（互換用）・推奨は CIMD**）・`/revoke`、および待機画面ポーリング `GET /authorize/status`（待機 Cookie 必須）。認可サーバーメタデータ `/.well-known/oauth-authorization-server` に **`"client_id_metadata_document_supported": true`** を明記する。
+  - **8 桁コード承認（フィッシング対策込み）**: 数字 `0-9` の 8 桁固定（CSPRNG・DB は HMAC-SHA-256 のみ）、TTL **600 秒**、単回使用、照会失敗 **5 回 / 15 分** で `429 CO_AUT501`（ロック単位 `(admin_principal_id, IP)`・段階バックオフ上限 15 分・自動解除、同一コード失敗 10 回でコード失効）。
   - 決裁は `POST /console/v0/oauth/code/lookup`（**認証済み Console セッション必須**）→ `POST /console/v0/oauth/code/decide`（`reauth` 単発消費 `oauth.decide`／`target_id`=`request_id`）の常時 2 ステップ（一覧 API なし）。
   - `lookup` 応答の必須項目: `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered` / `dcr` / `cimd`）**, `scope`, 作成時刻・残り時間、**`phishing_warning`**（未知 `dcr`/`cimd`・高権限スコープ・loopback 以外の `redirect_host` 等で `caution`/`danger`、`danger` は決裁時に `acknowledge_redirect_host: true` 必須）。
-  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**（`aud=console` は事前登録の信頼済み Console クライアント限定。DCR/CIMD の console audience 要求は `400 SV_OAU106` で拒否）。
+  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**（`aud=console` は事前登録の信頼済み Console クライアント限定。① **DCR 登録（`/register`）** で `console` の `resource` / `scope` を要求 → `400 SV_OAU106`（JSON 応答）、② **CIMD 文書を取得・検証時**（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope がある → `400 SV_OAU109`（JSON 応答、リダイレクト禁止）、③ **`/authorize`** で DCR / CIMD が `resource=console` を要求 → `400 SV_OAU106`。`/authorize` の `resource=console` を JSON 直応答 `400 SV_OAU106` とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い、`redirect_uri` へのエラー送出を避ける意図的な設計である）
   - **DCR `approval_required`**: 未承認クライアントは `/authorize` 不可（`403 SV_OAU203`）。承認/却下は Console API `GET /console/v0/oauth/dcr/pending`・`GET /console/v0/oauth/dcr/{client_id}`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`、`target_id`=`client_id`）、またはローカル `suzumectl oauth dcr ...`。未承認のまま 24 時間で自動削除。
   - ローカル `suzumectl` CLI は **Unix ドメインソケット `/run/suzumemcp/console.sock`（`0600`、owner=`suzumemcp`）** 経由のみ、`SO_PEERCRED` でサービス OS ユーザー（または root）に限定。
 - **トークン**: **Opaque 統一**（CSPRNG 256 bit・DB ハッシュ保存）。RT 再利用検知は **即失効（0 秒グレース）**。`console-web` は **Web Locks API / `BroadcastChannel`** でタブ間リフレッシュを 1 本化。
@@ -63,15 +65,15 @@
 
 | プレフィックス | 由来 | 公開 URL | 件数 |
 | --- | --- | --- | ---: |
-| `NP` | SNP `v0.2.0` 自動ラップ（全 55 件に `layer` 確定・番号は SNP 契約固定） | `/errors/np.json` | 55 |
-| `SV` | Server 共通コア（`SV_REQ402` 追加） | `/errors/sv.json` | 58 |
+| `NP` | SNP `v0.2.0` 自動ラップ（全 55 件に `layer` あり・番号は SNP 契約固定） | `/errors/np.json` | 55 |
+| `SV` | Server 共通コア | `/errors/sv.json` | 58 |
 | `MC` | MCP Profile | `/profiles/mcp/errors.json` | 8 |
 | `CO` | Console Profile | `/profiles/console/errors.json` | 14 |
 | `AP` | API Profile | `/profiles/api/errors.json` | 5 |
 | `BO` | Board Profile | `/profiles/board/errors.json` | 6 |
 | **合計** | | | **146** |
 
-- **百の位ルール（案 A）**: `SV`/`MC`/`CO`/`AP`/`BO` の全 91 件は末尾 3 桁の百の位で種類を表す（`1xx` 入力・構文・形式 400/415 / `2xx` 認証・権限・停止・拒否 401/403/423/302 / `3xx` 不存在・ルート・期限切れ・廃止 404/405/410 / `4xx` 競合・前提条件・冪等 409/412 / `5xx` 制限・上限・容量・レート 413/429/507 / `6xx〜8xx` 将来用予約 / `9xx` 内部エラー・一時障害・未実装・タイムアウト 500/501/503/504）。`NP` 55 件は対象外。旧番号との対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md`。
+- **百の位ルール**: `SV`/`MC`/`CO`/`AP`/`BO` の全 91 件は末尾 3 桁の百の位で種類を表す（`1xx` 入力・構文・形式 400/415 / `2xx` 認証・権限・停止・拒否 401/403/423/302 / `3xx` 不存在・ルート・期限切れ・廃止 404/405/410 / `4xx` 競合・前提条件・冪等 409/412 / `5xx` 制限・上限・容量・レート 413/429/507 / `6xx〜8xx` 将来用予約 / `9xx` 内部エラー・一時障害・未実装・タイムアウト 500/501/503/504）。`NP` 55 件は対象外。
 - 詳細は `suzumemcp-errors-draft.md`。`/f/{token}` の `SV_SHR301`〜`304` は外部 HTTP **`404` 統一**、`/dav/` の `SV_DAV201` は **`403`（最小情報漏えい・親列挙非露出）**。`/f/` OFF 等の Server 機能無効は `SV_AUT204`（`layer: disabled`）。
 
 - **MCP JSON-RPC 対応（一意ルール）**: プロトコル層（parse / invalid request / method not found / invalid params / version / header / capability）のみ JSON-RPC `error` を返し、`MC_PRO101` → **`-32022`**、`MC_TOL301`・`MC_TOL101` → **`-32602`**、`MC_PRO102` → **`-32020`**、`MC_PRO103` → **`-32021`**、`MC_PRO301` は Legacy 互換モード専用、`MC_TOL401`/`MC_TOL901` と全 `NP_*`・`SV_*` のツール実行失敗は `result.isError: true`（HTTP 200）。Suzume 独自コードは `error.code` 数値にせず `error.data.suzume_code` に載せる。
@@ -81,7 +83,7 @@
 ## 5. 署名運用・確定事項・SNP 方針
 
 - **署名鍵分離**: SNP 契約鍵（Ed25519）＝オフライン手動、製品リリース鍵（Ed25519）＝CI Environment Secrets＋承認、APT/RPM（OpenPGP）、**ブレイクグラス予備鍵（Ed25519）を 2 鍵目としてクライアントに事前埋め込み**。
-- **検証統一**: 配布リリースは `SHA256SUMS.txt`（`./` なし）＋ `SHA256SUMS.txt.sig`。`internal/snp/bundle.go` は `PinnedKeys[]`＋`revoked_key_ids[]`＋`ProtocolMajor == 0 && ProtocolMinor >= 2` 許容へ変更。
+- **検証統一**: 配布リリースは `SHA256SUMS.txt`（`./` なし）＋ `SHA256SUMS.txt.sig`。`internal/snp/bundle.go` は `PinnedKeys[]`＋`revoked_key_ids[]`＋`ProtocolMajor == 0 && ProtocolMinor >= 2` 許容とする。
 - **確定 5 点**:
   1. ペアリング承認＝`std.*` 自動承認（`dev.*`/`x.*`/`node_docs` は手動）。
   2. `approval` 待ちは `status: "pending"`、却下は `SV_APR201`。`idempotency_key` TTL **24 時間**（衝突 `SV_REQ401`）。

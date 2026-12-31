@@ -1,16 +1,18 @@
 # SuzumeMCP/server M1〜M4 実装設計・PR分割書
 
 更新日: 2026-12-31  
+状態: 確定（実装設計・正本ではない）  
 対象リポジトリ: `SuzumeMCP/server`（Go、Apache-2.0）  
-前提: 完全新規設計（旧 `DTT-JP/mcphub` との後方互換なし）。正本は `server/docs/` の以下の 8 本（本メモは実装設計であり正本ではない）:
+前提: 完全新規設計（`DTT-JP/mcphub` との後方互換なし）。正本は `server/docs/` の以下の 7 本（本メモは実装設計であり正本ではない）と Org 共通規約 `.github/docs/` の 2 本:
 
 - `suzumemcp-architecture-master.md`
+- `suzumemcp-compatibility.md`
 - `suzumemcp-spec-v0.1.md`
 - `suzumemcp-spec-oauth-and-files.md`
 - `suzumemcp-errors-draft.md`（全 146 件・百の位ルール）
 - `suzumemcp-profile-schema-draft.json`
 - `snp-fps-roadmap-note.md`
-- `.github/docs/CONVENTIONS.md` / `.github/docs/REPOSITORY_LAYOUT.md`
+- `.github/docs/CONVENTIONS.md` / `.github/docs/REPOSITORY_LAYOUT.md`（Org 共通規約）
 
 本書はコード・ワークフローファイルを作らず、上記正本だけを根拠にした**実装設計・タスク分解**である。正本と食い違う箇所があれば正本が優先。
 
@@ -45,12 +47,12 @@
 | 項目 | 値 |
 | --- | --- |
 | モジュール名 | `github.com/SuzumeMCP/server` |
-| Go バージョン | **`go 1.26`**（`toolchain go1.26.x` を固定、CI も 1.26 系最新パッチ） |
+| Go バージョン | **`go 1.27`**（`go.mod` は `go 1.27`、`toolchain go1.27.x` を固定、CI の `actions/setup-go` は `go-version: '1.27'`、1.27 系最新パッチ） |
 | ビルド | `CGO_ENABLED=0`（純 Go。Linux amd64/arm64、Windows 参考ビルド） |
 | ライセンス | Apache-2.0（既存 `LICENSE` / `NOTICE` を維持。依存の BSD/MIT/Apache 表記を `NOTICE`/`THIRD_PARTY_LICENSES.md` に追記） |
 | バイナリ | `cmd/suzumemcp`（単一バイナリ）。`suzumectl` は別リポ `console-cli` 側で、本リポはソケットサーバー側だけ持つ |
 
-**Go 1.26 を推奨する理由**: Go 1.26（2026-02 リリース）で標準ライブラリに **`crypto/hpke`（RFC 9180, base mode）** が入り、HPKE を外部依存なしで使える（`DHKEM(P-256, HKDF-SHA256)`・`HKDFSHA256`・`AES256GCM` を選択）。`crypto/hkdf`（1.24）、`crypto/sha3`、`net/http.ServeMux` のメソッド＋ワイルドカードパターン（1.22 以降、リテラル優先で静的一致が動的 `{id}` より先に評価される）も使え、SNP `v0.2.0` の RFC 9421/9530・HPKE 要件を最小依存で満たせる。
+**Go 1.27 を採用する理由**: Go 1.26（2026-02 リリース）で標準ライブラリに **`crypto/hpke`（RFC 9180, base mode）** が入り、Go 1.27 でも引き続き標準ライブラリの `crypto/hpke` を外部依存なしで利用できる（`DHKEM(P-256, HKDF-SHA256)`・`HKDFSHA256`・`AES256GCM` を選択）。`crypto/hkdf`（1.24）、`crypto/sha3`、`net/http.ServeMux` のメソッド＋ワイルドカードパターン（1.22 以降、リテラル優先で静的一致が動的 `{id}` より先に評価される）も使え、SNP `v0.2.0` の RFC 9421/9530・HPKE 要件を最小依存で満たせる。
 
 ### 1.2 リポジトリレイアウト
 
@@ -99,7 +101,7 @@ server/
 │       ├── dav/                # /dav/
 │       └── mcp/                # /mcp
 ├── data/                       # 実行時データ（既定 /var/lib/suzumemcp）: suzumemcp.db, blobs/, tmp/
-├── docs/                       # 正本 8 本 + openapi-console.yaml 等
+├── docs/                       # 正本 7 本 + openapi-console.yaml 等
 └── .github/workflows/          # ci.yml（vet / test -race / build / arch check / docs verify）
 ```
 
@@ -160,7 +162,7 @@ L0 platform / config / errors / crypto / snp / ratelimit
 | `store` | L1 | SQLite オープン（WAL・PRAGMA・rw 1 接続＋ro プール）、migration ランナー（checksum 検証・前方のみ・適用前バックアップ）、`WithTx`/`WithImmediateTx`、ドメイン別リポジトリ、制約違反→ドメインエラー変換。**SQL はここだけ** | platform, errors, crypto | PR-03〜 |
 | `authz` | L2 | **唯一の認可判定 `Evaluate(ctx, Request) Decision`**。優先順位 `disabled / stops / signs ＞ guardrails（deny_paths・command_rules） ＞ grants（深い階層優先・deny > approve > allow） ＞ 既定拒否`。`path_mode`・`case_sensitive` 駆動の正規化、`$suzume_ref` 解決時の再評価、配信前再評価、`NP_AUT205` の `layer` 一意決定、`check_access` の裏付け | store, snp, platform | PR-11 |
 | `principals` | L2 | 主体（owner / ai / node）CRUD、静的 Bearer / 主体トークン発行・一覧・失効、セッション一覧・強制終了、`revoke-all`、通知・wake 設定 | store, crypto | PR-08 |
-| `oauth` | L2 | OAuth ドメイン: クライアント（事前登録 / DCR / CIMD）、認可リクエスト状態機械と 8 桁コード（HMAC 保存・TTL 600 秒・単回）、待機 Cookie `suzume_oauth_wait`、認可コード、Opaque AT/RT 発行・検証・ローテーション（**0 秒グレース family 失効**）、PKCE `S256`、DPoP 検証、Audience 分離、DCR `approval_required`、CIMD SSRF クライアント、フィッシング警告、照会ロックアウト | store, crypto, config, ratelimit | PR-06/08 |
+| `oauth` | L2 | OAuth ドメイン: クライアント（事前登録 / DCR（**非推奨・互換用**）/ CIMD（**推奨**））、認可リクエスト状態機械と 8 桁コード（HMAC 保存・TTL 600 秒・単回）、待機 Cookie `suzume_oauth_wait`、認可コード、Opaque AT/RT 発行・検証・ローテーション（**0 秒グレース family 失効**）、PKCE `S256`、DPoP 検証、Audience 分離、DCR `approval_required`、CIMD SSRF クライアント、フィッシング警告、照会ロックアウト | store, crypto, config, ratelimit | PR-06/08 |
 | `consoleauth` | L2 | 完全パスワードレス Console 認証: WebAuthn（`userVerification: required`）、TOTP（±1 step・`used_totp_step`）、端末鍵 P-256（DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）、`__Host-` Cookie セッション＋CSRF/`Origin`/`Sec-Fetch-Site`、チャレンジ単発、**`reauth`（単発＋`target_id`／同一 `action_scope` 300 秒再利用）**、最後の資格情報保護（`CO_RES402`） | store, crypto, ratelimit | PR-07 |
 | `consoleipc` | L4 | `/run/suzumemcp/console.sock`（mode `0600`、owner=`suzumemcp`、`SO_PEERCRED` で uid ∈ {`suzumemcp`, root} 以外は EPERM）ローカル管理プロトコル。`admin recover`・`oauth code approve`・`oauth dcr pending|approve|deny` を `core` の同一ユースケースへ委譲 | core, consoleauth, oauth | PR-09 |
 | `guardrails` | L2 | `guardrails`（`deny_paths` / `command_rules`）、`settings`、`experimental_features{}`、`mcp_aliases` の文書管理（ETag 楽観ロック、`If-Match` 必須）、検証 | store, config | PR-11 |
@@ -186,7 +188,7 @@ L0 platform / config / errors / crypto / snp / ratelimit
 
 ### 1.5 `sMCPHub` 監査教訓 12 点 → パッケージ・不変条件の対応表
 
-出典: 2026-12-31 の外部レビュー（`sMCPHub v0.3.0-Suzume.7` 重大 1〜12＋追加指摘）。「どこで必ず防ぐか」を不変条件とテストで固定する。
+出典: `sMCPHub v0.3.0-Suzume.7` の監査（重大 1〜12＋追加指摘）。「どこで必ず防ぐか」を不変条件とテストで固定する。
 
 | # | 監査教訓（sMCPHub で起きた穴） | 防ぐパッケージ | 不変条件（実装ルール） | 検証（テスト/CI） | PR |
 | --- | --- | --- | --- | --- | --- |
@@ -194,7 +196,7 @@ L0 platform / config / errors / crypto / snp / ratelimit
 | 2 | **起動時の一括承認 backfill** | `nodes.Init`＋`cmd/suzumemcp` | 起動処理は `approval_status` を一切書き換えない（migration を除く）。承認変更は `nodes.ApproveOperation`（Console またはペアリング承認）だけ。静的検査で `node_operations` への UPDATE を `nodes` パッケージに限定 | pending を仕込んで再起動→pending のまま。起動ログ・監査に承認記録が増えない | PR-11 |
 | 3 | **署名検証前に 1〜10 GiB をメモリ読込（未認証 OOM）** | `httpapi`（`MaxBytesReader`）＋`entry/nodev0` | 署名検証・認証**より前**に読むリクエストボディの上限は `pre_signature_body_max_bytes`（既定 64 KiB、上限 1 MiB）。`/node/v0/jobs/{id}/content`・`/live` と `/api/v0/uploads` パートは検証後にストリーミング（メモリに全量を貯めない）。`/node/v0/pair` も同じ上限。並行接続数と IP レート制限を併用 | 巨大 `Content-Length` の未署名 POST が割当増なしで `413 NP_TRN103`／ストリーミング経路で RSS 上限テスト | PR-10 |
 | 4 | **SNP 配信時に依頼者の権限・停止・承認を再評価しない** | `jobs`＋`authz` | `jobs.Deliver` は配信直前の同一 Tx 内で `authz.Evaluate()` を再実行（disabled / stops / signs / guardrails / grants / 主体 disabled / 承認有効性 / `operation_hash` / 表札）。不許可ならジョブを `cancelled`（理由記録）して配信しない。**冪等リプレイも再利用前に再評価** | 投入→主体無効化/停止/表札 forbidden/権限剥奪→`GET /jobs` が空。冪等キー再送も拒否 | PR-12 |
-| 5 | **HPKE が RFC 9180 非準拠（自前変種）** | `crypto`（stdlib `crypto/hpke`）＋`snp/e2ee.go` | HPKE は自前実装を持たず **Go 1.26 標準 `crypto/hpke` のみ**。suite は `DHKEM(P-256, HKDF-SHA256)`＋`HKDF-SHA256`＋`AES-256-GCM` の base mode 固定。RFC 9180 付録 A の DHKEM(P-256, HKDF-SHA256)＋HKDF-SHA256＋AES-256-GCM（base mode）テストベクタで known-answer テスト | RFC ベクタ一致テスト／依存に自前 HPKE 実装が無いことの確認（`go list -deps`） | PR-10 |
+| 5 | **HPKE が RFC 9180 非準拠（自前変種）** | `crypto`（stdlib `crypto/hpke`）＋`snp/e2ee.go` | HPKE は自前実装を持たず **Go 1.27 標準 `crypto/hpke` のみ**。suite は `DHKEM(P-256, HKDF-SHA256)`＋`HKDF-SHA256`＋`AES-256-GCM` の base mode 固定（SNP `v0.2.0` の `e2ee_suites` 識別子名は `hpke-base-p256-hkdf-sha256-aes-256-gcm`）。RFC 9180 付録 A の DHKEM(P-256, HKDF-SHA256)＋HKDF-SHA256＋AES-256-GCM（base mode）テストベクタで known-answer テスト | RFC ベクタ一致テスト／依存に自前 HPKE 実装が無いことの確認（`go list -deps`） | PR-10 |
 | 6 | **E2EE の `kid` が逆向き** | `snp/e2ee.go`＋`crypto` | `kid` は**常に受信者鍵**の thumbprint。Server 宛（Node→Server）は Server の E2EE 鍵、Node 宛（Server→Node）は Node の E2EE 鍵。方向ごとの対応表をコードの単一関数 `recipientKid(direction)` にし、テストで両方向・鍵ローテーション 300 秒猶予（`NP_CRP304`）を確認 | リクエスト/応答の両方向で kid 検証。旧 `kid` 猶予超過→`NP_CRP304` | PR-10 |
 | 7 | **E2EE 交渉・暗号化失敗時に平文へフォールバック** | `snp/e2ee.go`＋`jobs`（送受信 choke point） | `policy=require` では鍵欠落・交渉 blocked・暗号化失敗・平文応答のいずれでも**平文を送信も受理もしない**（`NP_CRP301/302/303/304` で失敗）。送信・受信は各 1 つの choke point を通り、そこ以外で平文バイト列を扱わない。`policy=off` 以外は `e2ee_supported=false` の相手に本番ジョブを流さない | 交渉失敗・鍵欠落・暗号化失敗の各ケースで平文が流れない（キャプチャ検証） | PR-10/12 |
 | 8 | **HTTP 署名の必須コンポーネント未強制** | `snp/httpsig.go`＋`snp/digest.go` | 必須集合を方向・本文有無で定義し、**欠落・重複・未知コンポーネントは拒否**。リクエスト必須: `@method`・`@authority`・`@path`・（クエリあれば `@query`）・（ボディがあれば `content-digest`）・`created`（±60 秒）・`nonce`（16 バイト以上・単発）・`keyid`・`alg`（`ecdsa-p256-sha256` のみ）・`tag`（`suzume-node`）。204 以外の応答にも `content-digest` を必須化。`Content-Digest`（RFC 9530 SHA-256）は「あれば照合」ではなく必須照合 | digest 省略リクエスト拒否／必須欠落・重複・alg 違い・tag 違い・nonce 再利用・時刻ずれの個別テスト | PR-10 |
@@ -203,7 +205,7 @@ L0 platform / config / errors / crypto / snp / ratelimit
 | 11 | **アップロード/イベントの総量上限なし** | `jobs`＋`files`＋`store` | ジョブ単位で `content_total_bytes ≤ content_max_bytes`（既定 1 GiB、`limits` で設定）、`events_total_bytes ≤ events_max_bytes_per_job`、`event_count ≤ max_events_per_job`、保持期間あり。`/content` 1 チャンク ≤ `chunk_max_bytes`（既定 8 MiB、`Range` 長も同じ上限）。書き込みはファイルへストリーミングしメモリに全量を読まない。超過は `NP_TRN103`／容量は `NP_DAT605` | 総量超過で `413`/`507`／イベント連打で上限到達後拒否／RSS 増加なし | PR-12/13 |
 | 12 | **admin 向け raw SNP ジョブが権限・承認境界を迂回** | `jobs.Enqueue`＋`entry/console`＋`authz` | ジョブ投入は `jobs.Enqueue` の 1 経路のみ（Console API・MCP・Node 起点のすべてが同一）。`Enqueue` 内で必ず ①`authz.Evaluate` ②承認要否判定と `approvals` 生成／ハッシュ束縛 ③引数 JSON Schema 検証 ④排他ロック ⑤冪等キー を行う。raw な `INSERT INTO jobs` は `jobs` パッケージ以外に無い（静的検査） | Console 経由でも停止・権限なし・未承認 op・引数不正が同じコードで拒否される／SQL 検査 | PR-12 |
 
-**追加で防ぐ（レビューで挙がった 2 件＋中程度の重要項目）**:
+**追加で防ぐ項目（2 件＋中程度の重要項目）**:
 
 | # | 教訓 | 防ぐパッケージ | 不変条件 | 検証 | PR |
 | --- | --- | --- | --- | --- | --- |
@@ -446,7 +448,7 @@ CREATE TABLE cimd_cache (
 );
 ```
 
-不変条件: 8 桁コードは数字 `0-9` の 8 桁固定・CSPRNG・HMAC のみ保存・TTL 600 秒・単回。`lookup` は認証済み Console セッション必須、応答必須項目（`request_id, client_id, client_name, redirect_uri, redirect_host, resource, registration_method, scope, created_at, expires_at, remaining_sec, phishing_warning`）。`registration_method != 'pre_registered'` のクライアントには `aud=console` を発行しない（`/register` で `400 SV_OAU106`、CIMD は `SV_OAU109`）。未承認 DCR は `/authorize` → `403 SV_OAU203`、`/token` → `401 SV_OAU205`、24 時間で自動削除。
+不変条件: 8 桁コードは数字 `0-9` の 8 桁固定・CSPRNG・HMAC のみ保存・TTL 600 秒・単回。`lookup` は認証済み Console セッション必須、応答必須項目（`request_id, client_id, client_name, redirect_uri, redirect_host, resource, registration_method, scope, created_at, expires_at, remaining_sec, phishing_warning`）。`registration_method != 'pre_registered'` のクライアントには `aud=console` を発行しない。console audience の拒否は 3 分岐で一意に定める: ① **DCR 登録（`/register`）** で `console` の `resource` / `scope` を要求 → **`400 SV_OAU106`**（JSON 応答）、② **CIMD 文書を取得・検証時**（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope がある → **`400 SV_OAU109`**（JSON 応答、リダイレクト禁止）、③ **`/authorize`** で DCR / CIMD が `resource=console` を要求 → **`400 SV_OAU106`**（`/authorize` の `resource=console` を JSON 直応答 `400 SV_OAU106` とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い、`redirect_uri` へのエラー送出を避ける意図的な設計であるため）。未承認 DCR は `/authorize` → `403 SV_OAU203`、`/token` → `401 SV_OAU205`、24 時間で自動削除。
 
 #### 2.3.3 Console 認証（M2 / PR-07・PR-09）
 
@@ -1141,7 +1143,7 @@ CREATE TABLE rate_counters (
 ) WITHOUT ROWID;
 ```
 
-並行書込時の欠番防止は「単一ライター／トランザクション内 `seq` 払い出し」を実装規約とする。保持窓（件数・日数の既定は `settings.events_retention`）を超えた古い行は削除し `min_retained_seq` を上げる。クライアントの `after < min_retained_seq` または `stream_epoch` 不一致は `resync_required: true`。`type` の CHECK は `兼容性ルール`（追加は互換）に合わせ、将来のイベント種追加時は migration で CHECK を更新する。
+並行書込時の欠番防止は「単一ライター／トランザクション内 `seq` 払い出し」を実装規約とする。保持窓（件数・日数の既定は `settings.events_retention`）を超えた古い行は削除し `min_retained_seq` を上げる。クライアントの `after < min_retained_seq` または `stream_epoch` 不一致は `resync_required: true`。`type` の CHECK は `互換性ルール`（追加は互換）に合わせ、将来のイベント種追加時は migration で CHECK を更新する。
 
 ### 2.4 TTL・掃除方針（定期ジョブ、既定 60 秒間隔）
 
@@ -1194,17 +1196,17 @@ CREATE TABLE rate_counters (
 - **タイトル案**: `chore: bootstrap Go module, layout, CI (vet/test -race/build) and dependency rules`
 - **依存**: なし
 - **含めるもの**:
-  - `go.mod`（`module github.com/SuzumeMCP/server`, `go 1.26`）、`go.sum`（空でもコミット）
+  - `go.mod`（`module github.com/SuzumeMCP/server`, `go 1.27`）、`go.sum`（空でもコミット）
   - `cmd/suzumemcp/main.go`（`serve`/`migrate`/`init`/`version`/`doctor` の骨格。`version` は ldflags の version/commit を出す）
   - `internal/platform`（Clock インタフェース＋Fake、CSPRNG、プレフィックス ULID、予約語リスト、`slog`、IP/UA ハッシュの置き場）
   - 空パッケージの置き場（`internal/...` ディレクトリ、`doc.go` のみ）
-  - `.github/workflows/ci.yml`: `go vet ./...`、`go test -race ./...`、`CGO_ENABLED=0 go build ./...`（linux/amd64・linux/arm64・windows/amd64 参考）、`gofmt -l` チェック
+  - `.github/workflows/ci.yml`: `go vet ./...`、`go test -race ./...`、`CGO_ENABLED=0 go build ./...`（linux/amd64・linux/arm64・windows/amd64 参考）、`gofmt -l` チェック（`actions/setup-go` は `go-version: '1.27'`）
   - `scripts/check-arch.sh`（`go list -f '{{.ImportPath}} {{join .Imports " "}}' ./...` で層間ルール・SQL 置き場ルール・`net/http` in core 禁止を検査）＋ `internal/arch/arch_test.go` から呼ぶ
   - `.golangci.yml`（任意。導入するなら errcheck/staticcheck のみ）
 - **含めないもの**: 業務ロジック、DB、HTTP ハンドラ（404 のみ）、docs の変更
 - **受け入れ条件**:
   - [ ] `go build ./...`（CGO_ENABLED=0）・`go vet ./...`・`go test -race ./...` が成功し CI が緑
-  - [ ] `suzumemcp version` が `name=SuzumeMCP version=… commit=… go=go1.26.x` を出力
+  - [ ] `suzumemcp version` が `name=SuzumeMCP version=… commit=… go=go1.27.x` を出力
   - [ ] `scripts/check-arch.sh` が現状の空リポで PASS し、わざと違反 import を入れたフィクスチャで FAIL する
   - [ ] `internal/platform` の単体テスト: トークン長 32 バイト・8 桁コードが `00000000`〜`99999999` に一様に収まる・ID のプレフィックスと予約語拒否・Fake Clock
   - [ ] `go.sum` が存在し `go mod tidy` 後も差分なし
@@ -1254,7 +1256,7 @@ CREATE TABLE rate_counters (
 - **タイトル案**: `feat(errors): single-source 146-code catalog, typed errors, public JSON generator`
 - **依存**: PR-01, PR-03
 - **含めるもの**:
-  - `internal/errors/catalog.json`（**単一ソース**）: 146 件すべて（`code,name,layer,http_status,retryable,scope?,description_en,description_ja,namespace`）。内訳 NP 55 / SV 58 / MC 8 / CO 14 / AP 5 / BO 6（旧番号からの振り返りは `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md`）。`NP` 55 件は SNP `v0.2.0` `errors.json` と code/name/scope/http_status/retryable が全件一致
+  - `internal/errors/catalog.json`（**単一ソース**）: 146 件すべて（`code,name,layer,http_status,retryable,scope?,description_en,description_ja,namespace`）。内訳 NP 55 / SV 58 / MC 8 / CO 14 / AP 5 / BO 6。`NP` 55 件は SNP `v0.2.0` `errors.json` と code/name/scope/http_status/retryable が全件一致
   - `go generate` 生成器 `internal/errors/gen`: `/errors/np.json`・`/errors/sv.json`・`/profiles/{mcp,console,api,board}/errors.json` を生成し `internal/errors/public/` に embed（`code_format`・件数・`name`・`description_en`・`description_ja`、UI 文言 `message` は持たない）
   - 型付き `errors.Error`（`{code,name,layer,http_status,retryable,detail?,location?}`、JSON タグ）。`New(code)`・`WithDetail`・`WithLocation`
   - HTTP 書き出し（ステータス・`WWW-Authenticate`：401 欠落は `error` なし／不正・期限切れは `error="invalid_token"`／403 scope 不足は `error="insufficient_scope", scope=...`。いずれも `resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"` 必須）
@@ -1264,7 +1266,7 @@ CREATE TABLE rate_counters (
 - **受け入れ条件**:
   - [ ] 件数アサーション: NP=55, SV=58, MC=8, CO=14, AP=5, BO=6, total=146、重複 0、形式 `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$`（NP/SV 含め全件）
   - [ ] 百の位ルール検証: SV/MC/CO/AP/BO の全 91 件で百の位と HTTP ステータスが一致（`1xx` 400/415・`2xx` 401/403/423/302・`3xx` 404/405/410・`4xx` 409/412・`5xx` 413/429/507・`9xx` 500/501/503/504）、予約帯 `6xx〜8xx` は 0 件、`SV_REQ402`（`PRECONDITION_FAILED` / `protocol` / 412 / `retryable: false`）が存在
-  - [ ] 旧番号（百の位ルール適用前）のコードが 0 件／旧 2 桁形式（`MC_101` 等）が 0 件
+  - [ ] 全コードが現行形式（`^[A-Z]{2}_[A-Z]{3}[0-9]{3}$`、NP/SV を含む全件）に一致し、カタログ外のコードが 0 件
   - [ ] `layer` が 10 値のいずれか・全件に付与（NP は §正本の表と一致）
   - [ ] `go generate ./...` が冪等（再実行で差分なし）、生成物の golden テスト
   - [ ] 汎用 412（`If-Match` / ETag 不一致）は `SV_REQ402` を使う（正本に無いコードは作らない）
@@ -1281,7 +1283,7 @@ CREATE TABLE rate_counters (
     - `GET /.well-known/suzume-mcp`（索引のみ。`schema: suzumemcp.well-known/0.1`、`index_only: true`、`server`（name/version/experimental/lifecycle/token_format/errors）、`profiles[4]`（`enabled` は 2 段階ゲート反映））
     - `GET /profiles/{id}/profile.json`（`id` は `mcp|console|api|board` のみ。正本 `profile-schema-draft.json` の `profile_manifests` と同形）
     - `GET /profiles/{id}/errors.json`、`GET /errors/sv.json`、`GET /errors/np.json`
-    - `GET /.well-known/oauth-protected-resource`・`.../mcp`・`.../api`・`.../board`、`GET /.well-known/oauth-authorization-server`（RFC 8414、`issuer`・各エンドポイント URL・PKCE `S256`・DPoP `ES256`）
+    - `GET /.well-known/oauth-protected-resource`・`.../mcp`・`.../api`・`.../board`、`GET /.well-known/oauth-authorization-server`（RFC 8414、`issuer`・各エンドポイント URL・PKCE `S256`・DPoP `ES256`・**`"client_id_metadata_document_supported": true`**）
     - `GET /.well-known/suzume-node`（静的部。`signed_bundle` の検証・`disabled[]` は M3 PR-10 で接続）
     - `GET /api/v0/meta`（§4.1 の確定 JSON。`features` は実行時 `FeatureView` を反映）
   - Profile ライフサイクル: `status` が `deprecated` かつ `deprecated_at <= now` なら、その Profile 配下の全レスポンスに `Deprecation: @<unix秒>` と `Sunset: <IMF-fixdate>`（`sunset_at` 設定時のみ）。`sunset_at <= now` は全リクエストに `410 SV_REQ303`＋同ヘッダ
@@ -1291,6 +1293,7 @@ CREATE TABLE rate_counters (
   - [ ] `/.well-known/suzume-mcp` が索引のみで正本 URL を返す。JWKS エンドポイントは存在しない（404 `SV_REQ301`）
   - [ ] 4 Profile の `profile.json` が golden 一致（`mandatory: true`、`status: recommended`、`errors.count`、`supported_snp`）
   - [ ] `/api/v0/meta` が public で 200、`api_version`・`features` が §4.1 の形、`experimental.enabled=false` を反映
+  - [ ] `/.well-known/oauth-authorization-server` に `"client_id_metadata_document_supported": true` が含まれる
   - [ ] テスト用に `status: deprecated` へ差し替えると全レスポンスに `Deprecation`/`Sunset` が付き、`sunset_at` 超過後は `410 SV_REQ303`＋同ヘッダ
   - [ ] 未知の Profile id は `SV_REQ301` 404、未知ルートは `SV_REQ301`
   - [ ] 署名前ボディ上限ミドルウェアの単体テスト（上限超過は `SV_REQ501`/`NP_TRN103` へ振り分け）
@@ -1305,8 +1308,8 @@ CREATE TABLE rate_counters (
 - **含めるもの**:
   - migration `0002_oauth.sql`: §2.3.2 の全テーブル（`oauth_clients`・`oauth_authorize_requests`・`oauth_auth_codes`・`token_families`・`tokens`・`nonces`・`dpop_nonces`・`auth_failures`・`cimd_cache`）
   - `internal/oauth` ドメイン:
-    - クライアント: 事前登録（Console 経由で発行）、DCR `/register`（`dcr_mode`: `disabled`（既定・`403 SV_OAU203`）/`approval_required`（`201`＋`registration_status: "pending_approval"`）/`open`/`initial_access_token`）、CIMD（HTTPS 必須・接続直前 IP 検証・リダイレクト拒否・サイズ/タイムアウト上限・Content-Type 検証）
-    - **DCR/CIMD の console audience 禁止**: `/register` で `resource`/`scope` に console が含まれる → `400 SV_OAU106`（CIMD メタデータに console 系 scope → `SV_OAU109`）。`aud=console` は事前登録の信頼済み Console クライアントのみ
+    - クライアント: 事前登録（Console 経由で発行）、DCR `/register`（**MCP `2026-07-28` で非推奨（互換用）。推奨は CIMD**。`dcr_mode`: `disabled`（既定・`403 SV_OAU203`）/`approval_required`（`201`＋`registration_status: "pending_approval"`）/`open`/`initial_access_token`）、CIMD（**推奨**。HTTPS 必須・接続直前 IP 検証・リダイレクト拒否・サイズ/タイムアウト上限・Content-Type 検証）
+    - **DCR/CIMD の console audience 禁止（3 分岐で一意）**: ① DCR 登録（`/register`）で `console` の `resource` / `scope` を要求 → `400 SV_OAU106`（JSON 応答）、② CIMD 文書を取得・検証時（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope がある → `400 SV_OAU109`（JSON 応答、リダイレクト禁止）、③ `/authorize` で DCR / CIMD が `resource=console` を要求 → `400 SV_OAU106`（`/authorize` の `resource=console` を JSON 直応答 `400 SV_OAU106` とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い、`redirect_uri` へのエラー送出を避ける意図的な設計であるため）。`aud=console` は事前登録の信頼済み Console クライアントのみ
     - `/authorize`: `response_type=code`、`redirect_uri` 完全一致（不一致は `400 SV_OAU104`、リダイレクト禁止）、PKCE `S256` 必須（`plain` は `SV_OAU102`）、`resource`（RFC 8707）正規化、未承認 DCR は `403 SV_OAU203`。**8 桁コード（0-9・CSPRNG・一様・HMAC-SHA-256 保存・TTL 600 秒・単回・1:1 バインド）だけを表示して待機**。待機 Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB は SHA-256）発行。ヘッダ `frame-ancestors 'none'`、`Referrer-Policy: no-referrer`
     - `/authorize/status?request_id=...`: 待機 Cookie 一致時のみ `pending|approved|denied|expired` を返す（不一致・欠落は `404 SV_OAU301`）。`approved` は `Location` を 1 回だけ配信、配信後 Cookie 無効化
     - `/token`: `authorization_code`（PKCE 照合、認可コード単回）／`refresh_token`（**ローテーション必須・`used_at` 再提示は 0 秒グレースで family 全体即失効＋`SV_OAU101`（`invalid_grant`）**・絶対上限 `absolute_expires_at`）／クライアント認証（`client_secret_basic`/`post`/`none`）。Opaque AT/RT（CSPRNG 256 bit・ハッシュ保存）、`audience` は `resource` から決定、`cnf_jkt` は DPoP 時のみ。DPoP 検証（`typ: dpop+jwt`・`htm`・`htu`・`jti` リプレイ・`iat±60秒`・`ath` 定数時間・`DPoP-Nonce` は `401 SV_OAU208`＋`DPoP-Nonce`・`ES256` のみ、`d` 混入拒否）
@@ -1317,7 +1320,8 @@ CREATE TABLE rate_counters (
 - **含めないもの**: 8 桁コードの `lookup`/`decide` Console API（PR-08）、Console ログイン（PR-07）、MCP ツール（PR-16）
 - **受け入れ条件**:
   - [ ] `dcr_mode` 4 値の挙動テスト（`disabled` 拒否、`approval_required` の `201`＋pending＋`/authorize` 403 `SV_OAU203`、`open`、`initial_access_token`）
-  - [ ] DCR/CIMD の console audience 要求が `400 SV_OAU106`（CIMD は `SV_OAU109`）
+  - [ ] console audience 拒否の 3 分岐: DCR 登録（`/register`）の `console` 要求 → `400 SV_OAU106`（JSON 応答）／CIMD 文書取得・検証時（`/authorize` の `client_id` URL 解決時）の `console` 系 scope → `400 SV_OAU109`（JSON 応答、リダイレクト禁止）／`/authorize` の DCR / CIMD `resource=console` 要求 → `400 SV_OAU106`（`/authorize` の `resource=console` を JSON 直応答 `400 SV_OAU106` とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い、`redirect_uri` へのエラー送出を避ける意図的な設計であるため）
+  - [ ] `GET /.well-known/oauth-authorization-server` に `"client_id_metadata_document_supported": true` が含まれる
   - [ ] PKCE `plain` 拒否、`redirect_uri` 不一致でリダイレクトしない
   - [ ] `/authorize` HTML に 8 桁コードが 1 回だけ表示され、ログ・URL に残らない
   - [ ] `/authorize/status` が Cookie 不一致で `404 SV_OAU301`、配信は 1 回限り
@@ -1363,7 +1367,7 @@ CREATE TABLE rate_counters (
     - `POST /console/v0/oauth/code/lookup`: 認証済み Console セッション必須（未認証 `401 CO_AUT205`、CSRF 不良 `403 CO_AUT203`、AI トークン `403 CO_AUT201`）。入力 `{code}`。応答必須項目: `request_id, client_id, client_name, redirect_uri, redirect_host, resource, registration_method, scope, created_at, expires_at, remaining_sec, phishing_warning{level,reasons,message_ja}`。失敗 5 回 / 15 分（スライディング）で `429 CO_AUT501`＋`Retry-After`（単位 `(admin_principal_id, IP)`、バックオフ 60 秒→倍増→上限 15 分→自動解除）、成功でカウンタリセット、同一コード失敗 10 回で `invalidated`（以後 `410 SV_OAU302`）
     - `POST /console/v0/oauth/code/decide`: `{request_id|code, decision: approve|deny, acknowledge_redirect_host?, reason?}`。`reauth` 単発消費（`action_scope: oauth.decide`, `target_id: request_id`）。`phishing_warning.level == "danger"` で `acknowledge_redirect_host: true` 欠落は `400 SV_REQ102`。既決裁 `409 SV_APR401`、期限切れ `410 SV_OAU302`、不存在 `404 SV_OAU301`。`deny` は待機セッションへ `access_denied` 配信（`SV_OAU204`）
     - フィッシング警告判定（`none`/`caution`/`danger`）: ①`registration_method` が `dcr`/`cimd` ②`resource` が高権限（`aud=console`・書込/破壊系 scope） ③書込・実行・破壊系 scope ④`redirect_host` が loopback 以外 ⑤既知の信頼済みクライアント名と類似。複数該当/高リスクは `danger`
-    - DCR `approval_required`: `GET /console/v0/oauth/dcr/pending`、`GET /console/v0/oauth/dcr/{client_id}`、`POST .../approve`、`POST .../deny`（approve/deny は認証済みセッション＋`reauth` 単発 `oauth.decide`・`target_id=client_id`、成功で監査 `oauth.dcr.approved`/`oauth.dcr.denied`、不存在 `404 SV_REQ301`、既決裁 `409 SV_OAU109`（`detail.state`）、deny は即時削除で `client_id` 再利用不可）
+    - DCR `approval_required`: `GET /console/v0/oauth/dcr/pending`、`GET /console/v0/oauth/dcr/{client_id}`、`POST .../approve`、`POST .../deny`（approve/deny は認証済みセッション＋`reauth` 単発 `oauth.decide`・`target_id=client_id`、成功で監査 `oauth.dcr.approved`/`oauth.dcr.denied`、不存在 `404 SV_REQ301`、既決裁 `409 SV_APR401`（`detail.state`）、deny は即時削除で `client_id` 再利用不可）
     - `GET/POST/PUT/DELETE /console/v0/oauth/clients*`（事前登録クライアント・secret ローテーション）
   - 主体・トークン・セッション管理: `GET/POST /console/v0/principals`、`GET/PUT/DELETE /console/v0/principals/{id}`、`PUT .../notify`、`PUT .../wake`（scope_reusable `principals.wake`）、`GET/PUT .../grants`（ETag `If-Match`、`reauth` `grants.write`）、`POST .../revoke-all`、`GET/POST .../tokens`、`DELETE .../tokens/{tid}`、`GET /console/v0/tokens`、`GET /console/v0/sessions`、`DELETE /console/v0/sessions/{id}`
   - 監査: すべての決裁・承認・発行・失効を `audit` へ（コード平文は載せない）
@@ -1601,13 +1605,13 @@ CREATE TABLE rate_counters (
 
 ---
 
-## 4. 実装前に決めた確定事項（2026-12-31 ユーザー承認済み・正本反映済み）
+## 4. 確定事項
 
-「実装前」に決めておくべきだった 3 点は 2026-12-31 にユーザー承認を得て確定し、正本（`suzumemcp-compatibility.md` §4・§5、`suzumemcp-errors-draft.md` の `SV_REQ402`）へ反映済み。以下は確定形の記録。いずれも互換性ルール（追加は互換・未知キーは無視）に沿う。
+以下の 3 点は確定し、正本（`suzumemcp-compatibility.md` §4・§5、`suzumemcp-errors-draft.md` の `SV_REQ402`）へ反映している。いずれも互換性ルール（追加は互換・未知キーは無視）に沿う。
 
-### 4.1 `GET /api/v0/meta` の `api_version`・`features` 具体 JSON（確定 → 正本 `suzumemcp-compatibility.md` §4 に反映済み）
+### 4.1 `GET /api/v0/meta` の `api_version`・`features` 具体 JSON（正本 `suzumemcp-compatibility.md` §4）
 
-**確定**:  `api_version` は **`"YYYY-MM-DD"` の日付文字列**（`/api/v0` の契約に破壊的変更が入った日。追加変更では変えない。初版は `"2026-12-31"`）。`features` は **ドット区切りのフラットなマップ**（値は bool / 文字列 / 数値 / 配列）。Console クライアントは「接続時に `api_version` の範囲と `features` のキーを見て、未知キーは無視し、無い機能は呼ばない」。
+`api_version` は **`"YYYY-MM-DD"` の日付文字列**（`/api/v0` の契約に破壊的変更が入った日。追加変更では変えない。初版は `"2026-12-31"`）。`features` は **ドット区切りのフラットなマップ**（値は bool / 文字列 / 数値 / 配列）。Console クライアントは「接続時に `api_version` の範囲と `features` のキーを見て、未知キーは無視し、無い機能は呼ばない」。
 
 ```json
 {
@@ -1677,9 +1681,9 @@ CREATE TABLE rate_counters (
 - `api_version` 比較規則: Console は `min_supported_api_version <= server.api_version` を必須とし、`server.api_version` が自分の `max_tested` より新しくても未知の `features` を無視して接続可（互換性ルール「追加は互換」）。
 - 認証不要（public）。`Cache-Control: no-store`。`ETag` 任意（付けない）。
 
-### 4.2 `schema.changed` イベントの具体 JSON（確定 → 正本 `suzumemcp-compatibility.md` §5 に反映済み）
+### 4.2 `schema.changed` イベントの具体 JSON（正本 `suzumemcp-compatibility.md` §5）
 
-**確定**:  全イベントは共通エンベロープ `{seq, stream_epoch, type, created_at, data}`（`/api/v0/events`・`briefing(after=...)`・SSE で同一）。`schema.changed` の `data` は **事実のみ**（AI への命令・助言・プロンプト文を含めない）。
+全イベントは共通エンベロープ `{seq, stream_epoch, type, created_at, data}`（`/api/v0/events`・`briefing(after=...)`・SSE で同一）。`schema.changed` の `data` は **事実のみ**（AI への命令・助言・プロンプト文を含めない）。
 
 ```json
 {
@@ -1715,10 +1719,10 @@ Apache-2.0 との互換性は「MIT / BSD-2 / BSD-3 / ISC / Apache-2.0 / Public 
 
 | 用途 | 採用候補 | 版 | ライセンス | Apache-2.0 互換 | 選定理由 / 代替 |
 | --- | --- | --- | --- | --- | --- |
-| 言語・標準ライブラリ | **Go 1.26.x**（`crypto/hpke`・`crypto/hkdf`・`crypto/ecdh`・`crypto/ecdsa`・`crypto/ed25519`・`crypto/aes`+GCM・`net/http.ServeMux`・`encoding/xml`・`log/slog`・`flag`） | 1.26 | BSD-3-Clause（Go） | 可 | `crypto/hpke` が RFC 9180 base mode を標準実装（Go 1.26, 2026-02）。Router は 1.22 以降の `ServeMux` パターン（リテラル優先＝静的パスが `{id}` より先）で十分。代替: chi/v5（MIT）不要 |
+| 言語・標準ライブラリ | **Go 1.27.x**（`crypto/hpke`・`crypto/hkdf`・`crypto/ecdh`・`crypto/ecdsa`・`crypto/ed25519`・`crypto/aes`+GCM・`net/http.ServeMux`・`encoding/xml`・`log/slog`・`flag`） | 1.27 | BSD-3-Clause（Go） | 可 | `crypto/hpke` が RFC 9180 base mode を標準実装（Go 1.26 で導入・Go 1.27 でも標準）。Router は 1.22 以降の `ServeMux` パターン（リテラル優先＝静的パスが `{id}` より先）で十分。代替: chi/v5（MIT）不要 |
 | SQLite ドライバ | **`modernc.org/sqlite`** | 最新安定（v1.3x 系） | BSD-3-Clause（同梱 SQLite は Public Domain、`modernc.org/libc` BSD-3、musl MIT、`sqlite-vec` MIT、`go-humanize` MIT） | 可 | CGO 不要（`CGO_ENABLED=0`）で linux/windows クロスビルド容易、`database/sql` 標準インタフェース。代替: `mattn/go-sqlite3`（MIT、cgo 必須）は不採用。`zombiezen.com/go/sqlite`（BSD-3）は独自 API のため見送り |
 | WebAuthn / Passkey | **`github.com/go-webauthn/webauthn`** | v0.15 以降（0.x なので minor 固定＋更新時レビュー） | BSD-3-Clause | 可 | FIDO2 準拠・Level 3 対応、現行メンテ。代替: `duo-labs/webauthn`（アーカイブ）は不採用 |
-| HPKE (RFC 9180) | **stdlib `crypto/hpke`** | Go 1.26 | BSD-3-Clause | 可 | `hpke.DHKEM(ecdh.P256())`＋`hpke.HKDFSHA256()`＋`hpke.AES256GCM()` の base mode 固定。外部依存ゼロ。代替: `cloudflare/circl`（BSD-3-Clause、`hpke` パッケージ）— Go < 1.26 しか使えない場合のみ。`circl` は RFC 9180 対応だが自前実装を持つ必要はない |
+| HPKE (RFC 9180) | **stdlib `crypto/hpke`** | Go 1.27 | BSD-3-Clause | 可 | `hpke.DHKEM(ecdh.P256())`＋`hpke.HKDFSHA256()`＋`hpke.AES256GCM()` の base mode 固定。外部依存ゼロ。代替: `cloudflare/circl`（BSD-3-Clause、`hpke` パッケージ）— Go < 1.26 しか使えない場合のみ。`circl` は RFC 9180 対応だが自前実装を持つ必要はない |
 | TOTP (RFC 6238) | **自前（約 60 行、stdlib `crypto/hmac`+`crypto/sha1`）** | — | Apache-2.0（自リポ） | — | ±1 step・`used_totp_step` リプレイ拒否・暗号化保管を自前で確実に。RFC 6238 テストベクタで検証。代替: `github.com/pquerna/otp`（Apache-2.0）も可だが依存を増やす利点が小さい |
 | JCS (RFC 8785) | **`github.com/cyberphone/json-canonicalization`**（Go パッケージ `jsoncanonicalizer`） | 最新 | Apache-2.0（Go 実装。リポジトリ LICENSE は Apache-2.0） | 可 | RFC 8785 参照実装の 1 つ。`operation_hash`/`manifest_hash`/承認ハッシュの正規化。代替: `github.com/gowebpki/jcs`（Apache-2.0、2026 年も更新あり） |
 | ULID / ID | **`github.com/oklog/ulid/v2`** | v2.1.x | Apache-2.0 | 可 | プレフィックス付き ULID（`node_01J...`）の生成・パース。ライブラリが対応しないプレフィックスは自前ラップ |

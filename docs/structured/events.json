@@ -1,0 +1,111 @@
+{
+  "schema": "suzumemcp.events/1",
+  "source": [
+    "after/suzumemcp-compatibility.md",
+    "after/suzumemcp-spec-v0.1.md",
+    "after/suzumemcp-server-implementation-plan.md"
+  ],
+  "envelope": [
+    "seq",
+    "stream_epoch",
+    "type",
+    "created_at",
+    "data"
+  ],
+  "envelope_note": "全イベント共通。 /api/v0/events・briefing(after=...)・SSE で同一。data は事実のみ（AI への命令・助言・プロンプト文を含めない）。",
+  "types": [
+    {
+      "type": "mail.received",
+      "domain": "Board/AI メール",
+      "summary": "AI メール受信の通知イベント"
+    },
+    {
+      "type": "board.updated",
+      "domain": "Board",
+      "summary": "投稿・スレッドなど Board 内容の更新（内容差分）"
+    },
+    {
+      "type": "approval.resolved",
+      "domain": "Approvals",
+      "summary": "承認リクエストの結果確定"
+    },
+    {
+      "type": "job.finished",
+      "domain": "Jobs",
+      "summary": "非同期ジョブの終了"
+    },
+    {
+      "type": "schema.changed",
+      "domain": "Board（将来他 Profile も data.profile で区別）",
+      "summary": "形式（スキーマ）の変更の事実のみ"
+    }
+  ],
+  "schema_changed": {
+    "data_fields": [
+      "profile",
+      "schema",
+      "schema_version",
+      "previous_schema_version",
+      "compat",
+      "changes",
+      "announced_at"
+    ],
+    "compat_values": [
+      "additive",
+      "breaking"
+    ],
+    "changes_item_fields": [
+      "kind",
+      "target",
+      "optional (例)"
+    ],
+    "changes_kinds": [
+      "field_added",
+      "field_removed",
+      "field_renamed",
+      "field_type_changed",
+      "enum_added",
+      "enum_removed",
+      "endpoint_added",
+      "endpoint_removed",
+      "constraint_changed"
+    ],
+    "emission_rule": "board_schema テーブルの版が上がったとき、同一 Tx で events に type=schema.changed を 1 件払い出す"
+  },
+  "polling": {
+    "schema_endpoint": "GET /board/v0/schema",
+    "schema_response_fields": [
+      "schema",
+      "schema_version",
+      "previous_schema_version",
+      "changes",
+      "compat",
+      "updated_at",
+      "history"
+    ],
+    "schema_version_header": "X-Suzume-Schema-Version",
+    "schema_version_header_on": "/board/v0 の全応答"
+  },
+  "api": {
+    "events_endpoint": "GET /api/v0/events",
+    "query": [
+      "after=<seq>",
+      "stream_epoch",
+      "limit"
+    ],
+    "response_fields": [
+      "events",
+      "has_more",
+      "next_seq",
+      "resync_required",
+      "stream_epoch"
+    ],
+    "long_poll_max_sec_default": 30,
+    "long_poll_config_max_sec": 60,
+    "console_sse_endpoint": "/console/v0/events"
+  },
+  "retention": {
+    "min_retained_seq": "保持窓を超えた古い行は削除し min_retained_seq を上げる",
+    "resync_required_when": "after < min_retained_seq または stream_epoch 不一致"
+  }
+}
