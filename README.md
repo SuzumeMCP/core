@@ -26,7 +26,7 @@
 - 🪪 **OAuth 2.0 & Opaque tokens** — all access and refresh tokens are opaque (CSPRNG 256-bit, hashed in the database); audience separation follows RFC 8707 `resource`; refresh-token reuse immediately revokes the whole token family.
 - 🔐 **Passwordless administration** — WebAuthn / Passkey first, TOTP fallback, and ECDSA P-256 device keys (DPoP `ES256` / RFC 9421 `tag: "suzume-console"`); sensitive actions require a single-use `reauth` bound to the target.
 - 🧩 **Four mandatory Profiles** — MCP, Console, API, and Board, each with its own manifest and error catalog under `/.well-known/suzume-mcp` and `/profiles/{id}/`.
-- ⚠️ **Unified error catalog** — 145 structured error codes across six namespaces (`NP` 55, `SV` 57, `MC` 8, `CO` 14, `AP` 5, `BO` 6), all in the `XX_XXX000` format.
+- ⚠️ **Unified error catalog** — 146 structured error codes across six namespaces (`NP` 55, `SV` 58, `MC` 8, `CO` 14, `AP` 5, `BO` 6), all in the `XX_XXX000` format.
 - 🛟 **Layered safety** — evaluation order is `disabled` / `stops` / `signs` ＞ `guardrails` ＞ `grants` ＞ default deny; emergency stops and kill switches apply immediately.
 
 ## 🧭 Profiles
@@ -45,7 +45,7 @@
 | [`docs/suzumemcp-architecture-master.md`](docs/suzumemcp-architecture-master.md) | Parent specification: Profiles, authentication, error namespaces, signing and confirmed decisions |
 | [`docs/suzumemcp-spec-oauth-and-files.md`](docs/suzumemcp-spec-oauth-and-files.md) | OAuth, passwordless Console authentication, `reauth`, and the virtual POSIX file system |
 | [`docs/suzumemcp-spec-v0.1.md`](docs/suzumemcp-spec-v0.1.md) | Complete feature list, endpoint list, MCP tools, and the `std.*` 22-operation mapping |
-| [`docs/suzumemcp-errors-draft.md`](docs/suzumemcp-errors-draft.md) | Error code system: all 145 codes with name, layer, HTTP status, and retryability |
+| [`docs/suzumemcp-errors-draft.md`](docs/suzumemcp-errors-draft.md) | Error code system: all 146 codes with name, layer, HTTP status, and retryability |
 | [`docs/suzumemcp-profile-schema-draft.json`](docs/suzumemcp-profile-schema-draft.json) | `/.well-known/suzume-mcp` index and `profile.json` samples for the four Profiles |
 | [`docs/snp-fps-roadmap-note.md`](docs/snp-fps-roadmap-note.md) | Remote FPS policy note for Suzume Node Protocol (current 10 fps ceiling; 20 fps in minor `v0.3.0`) |
 | [`docs/suzumemcp-compatibility.md`](docs/suzumemcp-compatibility.md) | Compatibility rules, per-protocol policy (MCP / SNP / Board / Console), the `GET /api/v0/meta` check, and events & hooks |

@@ -32,7 +32,7 @@
 ### 混在環境での安全ルール
 - **Server → 旧 Node（`protocol_minor < 3`）**: `min(requested, 10)` にクランプして投入（旧 Node の `TRN101` 失敗防止）。
 - **Node 側**: `min(live_options.fps, live_rate_limit_per_sec, 上限)` にクランプ。
-- **REST / MCP 入力境界**: 範囲外（`0`, `-1`, 上限超過）はクランプせず **`400`（`SV_REQ102` / `MC_TOL102`）** で拒否。
+- **REST / MCP 入力境界**: 範囲外（`0`, `-1`, 上限超過）はクランプせず **`400`（`SV_REQ102` / `MC_TOL101`）** で拒否。
 
 ### 事前確認しておく既存コードの注意点（`sMCPHub` からの移植時）
 - `internal/snp/bundle.go`: `VerifyBundleBytes()` の `b.ProtocolMinor != 2` 固定は、将来の `v0.3.0` で停止するため **`b.ProtocolMajor == 0 && b.ProtocolMinor >= 2`** に変更しておく。

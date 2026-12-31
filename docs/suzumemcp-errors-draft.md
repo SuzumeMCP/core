@@ -1,18 +1,38 @@
-# SuzumeMCP エラーコード体系 確定版（2 文字名前空間＋3 文字カテゴリ・145 件）
+# SuzumeMCP エラーコード体系 確定版（2 文字名前空間＋3 文字カテゴリ＋百の位ルール・146 件）
 
-更新日: 2026-12-31（レビュー指摘・ユーザー確定決定・Claude たん追加レビュー全 6 領域を反映した最終確定版）  
-状態: 最終確定版（`server` リポ `errors/`・`profiles/*/errors.json` 反映待ち）
+更新日: 2026-12-31（レビュー指摘・ユーザー確定決定・Claude たん追加レビュー全 6 領域を反映した最終確定版 ＋ 案 A 百の位ルール・`SV_REQ402` 追加を反映）  
+状態: 最終確定版（`server` リポ `errors/`・`profiles/*/errors.json` 反映待ち。旧番号との対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md`）
 
-## 名前空間一覧（全 6 系統・衝突ゼロ・合計 145 件）
+## 名前空間一覧（全 6 系統・衝突ゼロ・合計 146 件）
 
 | プレフィックス | 由来 | 管理場所（公開 URL） | `code_format` | 件数 | 例 |
 | --- | --- | --- | --- | ---: | --- |
 | **`NP`** | Suzume Node Protocol (`v0.2.0`) | `errors/np.json`（`/errors/np.json`、SNP `errors.json` 55 件から自動取込・非破壊 minor のみ自動追従） | `^NP_[A-Z]{3}[0-9]{3}$` | 55 | `NP_AUT205`, `NP_OPS718`, `NP_JOB503` |
-| **`SV`** | SuzumeMCP Server 共通コア | `errors/sv.json`（`/errors/sv.json`） | `^SV_[A-Z]{3}[0-9]{3}$` | 57 | `SV_OAU101`, `SV_OAU120`, `SV_AUT104` |
-| **`MC`** | MCP Profile (`/mcp`) | `profiles/mcp/errors.json`（`/profiles/mcp/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 8 | `MC_PRO101`, `MC_TOL104`, `MC_PRO104` |
-| **`CO`** | Console Profile (`/console/v0`) | `profiles/console/errors.json`（`/profiles/console/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 14 | `CO_AUT101`, `CO_AUT107`, `CO_AUT109` |
-| **`AP`** | API Profile (`/api/v0`) | `profiles/api/errors.json`（`/profiles/api/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 5 | `AP_UPL101`, `AP_UPL104` |
-| **`BO`** | Board Profile (`/board/v0`・標準) | `profiles/board/errors.json`（`/profiles/board/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 6 | `BO_RES101`, `BO_RES103` |
+| **`SV`** | SuzumeMCP Server 共通コア | `errors/sv.json`（`/errors/sv.json`） | `^SV_[A-Z]{3}[0-9]{3}$` | 58 | `SV_REQ402`, `SV_OAU201`, `SV_OAU208`, `SV_AUT204` |
+| **`MC`** | MCP Profile (`/mcp`) | `profiles/mcp/errors.json`（`/profiles/mcp/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 8 | `MC_PRO101`, `MC_TOL901`, `MC_PRO103` |
+| **`CO`** | Console Profile (`/console/v0`) | `profiles/console/errors.json`（`/profiles/console/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 14 | `CO_AUT201`, `CO_AUT206`, `CO_AUT208` |
+| **`AP`** | API Profile (`/api/v0`) | `profiles/api/errors.json`（`/profiles/api/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 5 | `AP_UPL301`, `AP_UPL401` |
+| **`BO`** | Board Profile (`/board/v0`・標準) | `profiles/board/errors.json`（`/profiles/board/errors.json`） | `^[A-Z]{2}_[A-Z]{3}[0-9]{3}$` | 6 | `BO_RES301`, `BO_RES303` |
+
+## 番号ルール（百の位ルール・案 A）
+
+`SV` / `MC` / `CO` / `AP` / `BO` の全 91 件（既存 90 件の振り直し ＋ 新規 `SV_REQ402`）は、コード末尾 3 桁の**百の位でエラーの種類**を表す。`NP` 55 件は SNP `v0.2.0` の契約で固定のため、このルールの対象外（SNP の番号をそのまま透過する）。
+
+| 百の位 | 意味 | 対応する HTTP ステータス | 状態 |
+| :---: | --- | --- | --- |
+| `1xx` | 入力・構文・形式エラー | 400 / 415 | 使用中 |
+| `2xx` | 認証・権限・停止・拒否 | 401 / 403 / 423 / 302 拒否 | 使用中 |
+| `3xx` | 不存在・ルート・期限切れ・廃止 | 404 / 405 / 410 | 使用中 |
+| `4xx` | 競合・前提条件・冪等 | 409 / 412 | 使用中 |
+| `5xx` | 制限・上限・容量・レート | 413 / 429 / 507 | 使用中 |
+| `6xx` | データ・暗号・ファイル整合性 | — | 将来用予約（未使用） |
+| `7xx` | 外部サービス・上流連携失敗 | 502 系 | 将来用予約（未使用） |
+| `8xx` | 実験的機能・未対応拡張 | — | 将来用予約（未使用） |
+| `9xx` | 内部エラー・一時障害・未実装・タイムアウト | 500 / 501 / 503 / 504 | 使用中 |
+
+- 例: `SV_REQ402` ＝「Server 共通コア・リクエスト検証・競合/前提条件（4xx）」、`BO_SYS501` ＝「Board・システム・制限（5xx）」。
+- `6xx`〜`8xx` は予約帯であり、現行 146 件に該当コードは無い。新規コードは必ず百の位ルールに従って採番する。
+- 旧番号（百の位ルール適用前の連番）との対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md` に履歴として保存している。
 
 ## 共通ルール
 - **応答 JSON**: `{ "code", "name", "layer", "http_status", "retryable", "detail"?, "location"? }`
@@ -25,17 +45,17 @@
 - **OAuth 標準互換**: 実エンドポイントはルート直下の `/authorize`・`/token`・`/register`・`/revoke`。応答は RFC 6749 の標準 `error` フィールドを維持し、補助で `code: "SV_OAU..."` を添える。
 - **Bearer エラー（RFC 6750）**: `resource_metadata` は 401・403 のいずれの `WWW-Authenticate` にも必ず付与する（`<profile>` は `mcp` / `api` / `board`）。
   - トークン欠落時（401）: `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`（`error` パラメータなし）。
-  - トークン不正・期限切れ時（401・`SV_OAU102`）: `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`。
+  - トークン不正・期限切れ時（401・`SV_OAU202`）: `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`。
   - スコープ不足時（403）: `WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`。
 - **DPoP / RFC 9421 エラーの役割分担（重複回避）**:
-  - **`CO_AUT107` / `CO_AUT108` / `CO_AUT109`**: **Console Profile（`/console/v0`）専用**。
-  - **`SV_OAU118` / `SV_OAU119` / `SV_OAU120`**: **共通 OAuth（`/token`）および非 Console 保護リソース（`/mcp`, `/api/v0`, `/board/v0`）用**。
+  - **`CO_AUT206` / `CO_AUT207` / `CO_AUT208`**: **Console Profile（`/console/v0`）専用**。
+  - **`SV_OAU206` / `SV_OAU207` / `SV_OAU208`**: **共通 OAuth（`/token`）および非 Console 保護リソース（`/mcp`, `/api/v0`, `/board/v0`）用**。
   - Node 側 `/node/v0` は SNP `NP_AUT201` / `NP_AUT203` / `NP_AUT204` を使用し非重複。
-- **承認待ちは非エラー**: `approval` 待ちは `status: "pending"` で返す（拒否時のみ `SV_APR101` + `layer: "approval"`）。
+- **承認待ちは非エラー**: `approval` 待ちは `status: "pending"` で返す（拒否時のみ `SV_APR201` + `layer: "approval"`）。
 - **`Deprecation` / `Sunset` ヘッダ（RFC 9745 / RFC 8594）**:
   - **予告付与**: Profile が `status: "deprecated"` になった時点（`deprecated_at` 到達以降）から、その Profile 配下の**すべてのレスポンス**に `Deprecation`（RFC 9745・Structured Field Date `@<unix秒>`）と `Sunset`（RFC 8594・HTTP-date IMF-fixdate、`sunset_at` 設定時のみ）を付与する。`sunset_at` 到達を待たずに予告するのが原則。
-  - **`sunset_at` 到達後**: すべてのリクエストへ `410`（`SV_REQ108`）＋同じ `Deprecation` / `Sunset` ヘッダを付与。
-- **欠番**: `SV_OAU116`（旧「クライアント側 `iss` 不一致」）は Server カタログから削除・**欠番**とし、下記「クライアント実装要件」へ移動した。
+  - **`sunset_at` 到達後**: すべてのリクエストへ `410`（`SV_REQ303`）＋同じ `Deprecation` / `Sunset` ヘッダを付与。
+- **欠番**: なし（前版で Server カタログから削除した「クライアント側 `iss` 不一致」は下記「クライアント実装要件」へ移動済み。百の位ルール適用後の現行番号に欠番は無い）。
 
 ---
 
@@ -79,8 +99,8 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 4. **`guardrail`** — `deny_paths` / `command_rules` 等のガードレール拒否。
 5. **`grant`** — 権限不足（`grants` なし）・未ペアリング・ペアリング受付停止（`pairing: closed`）・未承認操作（`dev.*` / `x.*` の承認前）・その他既定拒否。
 
-- **`approval` は `NP_AUT205` に割り当てない**: 承認待ちはエラーにせず `status: "pending"`、却下は `SV_APR101`（`layer: "approval"`）で返す。
-- **Server 側機能無効は `NP_AUT205` を使わない**: `/f/{token}` 共有 OFF・`api.uploads_enabled=false` 等の Server 機能フラグ/キルスイッチによる無効化は **`SV_AUT104`（`FEATURE_DISABLED`, `layer: disabled`, HTTP 403）** を返す。
+- **`approval` は `NP_AUT205` に割り当てない**: 承認待ちはエラーにせず `status: "pending"`、却下は `SV_APR201`（`layer: "approval"`）で返す。
+- **Server 側機能無効は `NP_AUT205` を使わない**: `/f/{token}` 共有 OFF・`api.uploads_enabled=false` 等の Server 機能フラグ/キルスイッチによる無効化は **`SV_AUT204`（`FEATURE_DISABLED`, `layer: disabled`, HTTP 403）** を返す。
 
 ### `NP` 全 55 件 一覧（`name` / `scope` / HTTP / `retryable` / `layer`）
 
@@ -146,127 +166,128 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 
 ---
 
-## `SV` — Server 共通コア（57 件）
+## `SV` — Server 共通コア（58 件）
 
-### `SV_REQ`（共通リクエスト検証・プロトコル・8 件）
+### `SV_REQ`（共通リクエスト検証・プロトコル・9 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
 | `SV_REQ101` | `BAD_REQUEST` | protocol | 400 | false | 必須パラメータ欠落 / JSON 構文不正 |
 | `SV_REQ102` | `INVALID_PARAMETER` | protocol | 400 | false | パラメータ型・範囲・形式不正（例: `fps` 範囲外 `1..10`、`acknowledge_redirect_host` 欠落） |
-| `SV_REQ103` | `PAYLOAD_TOO_LARGE` | protocol | 413 | false | リクエストボディ上限超過 |
-| `SV_REQ104` | `UNSUPPORTED_MEDIA_TYPE` | protocol | 415 | false | 非対応 Content-Type |
-| `SV_REQ105` | `IDEMPOTENCY_CONFLICT` | protocol | 409 | false | `idempotency_key` 衝突（同一キー＋別引数、24h 保持内） |
-| `SV_REQ106` | `NOT_FOUND` | protocol | 404 | false | 未定義ルート / リソース不存在（未提供の Profile を含む） |
-| `SV_REQ107` | `METHOD_NOT_ALLOWED` | protocol | 405 | false | メソッド不許可（`Allow` ヘッダ付与） |
-| `SV_REQ108` | `PROFILE_SUNSET` | protocol | 410 | false | `sunset_at` 到達済み Profile へのアクセス（`Sunset` / `Deprecation` ヘッダ付与。`status: "deprecated"` 時点から同ヘッダを予告付与） |
+| `SV_REQ103` | `UNSUPPORTED_MEDIA_TYPE` | protocol | 415 | false | 非対応 Content-Type |
+| `SV_REQ301` | `NOT_FOUND` | protocol | 404 | false | 未定義ルート / リソース不存在（未提供の Profile を含む） |
+| `SV_REQ302` | `METHOD_NOT_ALLOWED` | protocol | 405 | false | メソッド不許可（`Allow` ヘッダ付与） |
+| `SV_REQ303` | `PROFILE_SUNSET` | protocol | 410 | false | `sunset_at` 到達済み Profile へのアクセス（`Sunset` / `Deprecation` ヘッダ付与。`status: "deprecated"` 時点から同ヘッダを予告付与） |
+| `SV_REQ401` | `IDEMPOTENCY_CONFLICT` | protocol | 409 | false | `idempotency_key` 衝突（同一キー＋別引数、24h 保持内） |
+| `SV_REQ402` | `PRECONDITION_FAILED` | protocol | 412 | false | 前提条件・楽観ロックの不一致（`If-Match` / ETag 不一致等の汎用 412。ファイル系の `SV_FIL402` とは用途別） |
+| `SV_REQ501` | `PAYLOAD_TOO_LARGE` | protocol | 413 | false | リクエストボディ上限超過 |
 
-### `SV_OAU`（内蔵 OAuth・非 Console 認証・19 件 ※`SV_OAU116` 欠番）
+### `SV_OAU`（内蔵 OAuth・非 Console 認証・19 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_OAU101` | `MISSING_OR_INVALID_CREDENTIALS` | protocol | 401 | false | 認証資格情報欠落 / 形式不正（欠落時は `WWW-Authenticate` に `error` なし・`resource_metadata` あり、形式不正・IAT 不一致時は `error="invalid_token"`） |
-| `SV_OAU102` | `INVALID_OR_EXPIRED_TOKEN` | protocol | 401 | false | アクセストークン期限切れ / 失効済み（`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`） |
-| `SV_OAU103` | `REFRESH_TOKEN_REUSE_OR_INVALID` | protocol | 400 | false | リフレッシュトークン不正 / 再利用検知（0 秒グレース・ファミリー全失効。`/token` は `invalid_grant`） |
-| `SV_OAU104` | `PKCE_INVALID` | protocol | 400 | false | PKCE `S256` 欠落または不一致（`plain` 拒否。`/token` は `invalid_grant`） |
-| `SV_OAU105` | `DCR_DENIED` | protocol | 403 | false | DCR ポリシー拒否（`dcr_mode` が `disabled`、または `approval_required` で未承認のクライアントによる `/authorize`・`/token`。IAT 無効は `401 SV_OAU101`/`102` に分離） |
-| `SV_OAU106` | `CIMD_FETCH_FAILED` | protocol | 400 | false | CIMD 取得失敗 / SSRF 保護による遮断 |
-| `SV_OAU107` | `AUTH_CODE_NOT_FOUND` | protocol | 404 | false | 8 桁承認コード / 認可コードが存在しない（照会時 `404`、`/token` は `400 invalid_grant`） |
-| `SV_OAU108` | `AUTH_ACCESS_DENIED` | protocol | 302 | false | 8 桁承認がオーナーにより拒否（JSON 非返却。`/authorize` では RFC 6749 §4.1.2.1 どおり `Location: <redirect_uri>?error=access_denied` リダイレクト専用） |
-| `SV_OAU109` | `INVALID_CLIENT` | protocol | 401 | false | 事前登録 `client_id` / `client_secret` 不正・未承認 DCR クライアントの `/token`（`invalid_client`） |
-| `SV_OAU110` | `INVALID_REDIRECT_URI` | protocol | 400 | false | `redirect_uri` 不一致（リダイレクト禁止で JSON `400`） |
-| `SV_OAU111` | `UNSUPPORTED_RESPONSE_TYPE` | protocol | 400 | false | `response_type` 非対応（JSON 時 `400` / `redirect_uri` 検証済みリダイレクト時 `302`） |
-| `SV_OAU112` | `INVALID_SCOPE` | protocol | 400 | false | `scope` 不正（JSON 時 `400` / redirect 時 `302`。DCR / CIMD による console audience 要求もここで拒否） |
-| `SV_OAU113` | `UNSUPPORTED_GRANT_TYPE` | protocol | 400 | false | `grant_type` 非対応（`/token`） |
-| `SV_OAU114` | `DCR_INVALID_REDIRECT_URI` | protocol | 400 | false | DCR の `redirect_uri` 不正（`/register`） |
-| `SV_OAU115` | `DCR_INVALID_CLIENT_METADATA` | protocol | 400 | false | DCR クライアントメタデータ不正（`/register`） |
-| `SV_OAU117` | `AUTH_CODE_EXPIRED` | protocol | 410 | false | 8 桁承認コード / 認可コードが期限切れ（照会時 `410`、`/token` は `400 invalid_grant`） |
-| `SV_OAU118` | `INVALID_DPOP_PROOF` | protocol | 401 | false | DPoP（RFC 9449）証明不正（`/token`・非 Console 保護リソース。Console 面は `CO_AUT107`） |
-| `SV_OAU119` | `INVALID_HTTP_SIGNATURE` | protocol | 401 | false | RFC 9421 端末鍵署名検証失敗（非 Console 保護リソース。Console 面は `CO_AUT108`、Node 面は `NP_AUT201/203/204`） |
-| `SV_OAU120` | `USE_DPOP_NONCE` | protocol | 401 | true | DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与で再試行可。Console 面は `CO_AUT109`） |
+| `SV_OAU101` | `REFRESH_TOKEN_REUSE_OR_INVALID` | protocol | 400 | false | リフレッシュトークン不正 / 再利用検知（0 秒グレース・ファミリー全失効。`/token` は `invalid_grant`） |
+| `SV_OAU102` | `PKCE_INVALID` | protocol | 400 | false | PKCE `S256` 欠落または不一致（`plain` 拒否。`/token` は `invalid_grant`） |
+| `SV_OAU103` | `CIMD_FETCH_FAILED` | protocol | 400 | false | CIMD 取得失敗 / SSRF 保護による遮断 |
+| `SV_OAU104` | `INVALID_REDIRECT_URI` | protocol | 400 | false | `redirect_uri` 不一致（リダイレクト禁止で JSON `400`） |
+| `SV_OAU105` | `UNSUPPORTED_RESPONSE_TYPE` | protocol | 400 | false | `response_type` 非対応（JSON 時 `400` / `redirect_uri` 検証済みリダイレクト時 `302`） |
+| `SV_OAU106` | `INVALID_SCOPE` | protocol | 400 | false | `scope` 不正（JSON 時 `400` / redirect 時 `302`。DCR / CIMD による console audience 要求もここで拒否） |
+| `SV_OAU107` | `UNSUPPORTED_GRANT_TYPE` | protocol | 400 | false | `grant_type` 非対応（`/token`） |
+| `SV_OAU108` | `DCR_INVALID_REDIRECT_URI` | protocol | 400 | false | DCR の `redirect_uri` 不正（`/register`） |
+| `SV_OAU109` | `DCR_INVALID_CLIENT_METADATA` | protocol | 400 | false | DCR クライアントメタデータ不正（`/register`） |
+| `SV_OAU201` | `MISSING_OR_INVALID_CREDENTIALS` | protocol | 401 | false | 認証資格情報欠落 / 形式不正（欠落時は `WWW-Authenticate` に `error` なし・`resource_metadata` あり、形式不正・IAT 不一致時は `error="invalid_token"`） |
+| `SV_OAU202` | `INVALID_OR_EXPIRED_TOKEN` | protocol | 401 | false | アクセストークン期限切れ / 失効済み（`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`） |
+| `SV_OAU203` | `DCR_DENIED` | protocol | 403 | false | DCR ポリシー拒否（`dcr_mode` が `disabled`、または `approval_required` で未承認のクライアントによる `/authorize`・`/token`。IAT 無効は `401 SV_OAU201` / `SV_OAU202` に分離） |
+| `SV_OAU204` | `AUTH_ACCESS_DENIED` | protocol | 302 | false | 8 桁承認がオーナーにより拒否（JSON 非返却。`/authorize` では RFC 6749 §4.1.2.1 どおり `Location: <redirect_uri>?error=access_denied` リダイレクト専用） |
+| `SV_OAU205` | `INVALID_CLIENT` | protocol | 401 | false | 事前登録 `client_id` / `client_secret` 不正・未承認 DCR クライアントの `/token`（`invalid_client`） |
+| `SV_OAU206` | `INVALID_DPOP_PROOF` | protocol | 401 | false | DPoP（RFC 9449）証明不正（`/token`・非 Console 保護リソース。Console 面は `CO_AUT206`） |
+| `SV_OAU207` | `INVALID_HTTP_SIGNATURE` | protocol | 401 | false | RFC 9421 端末鍵署名検証失敗（非 Console 保護リソース。Console 面は `CO_AUT207`、Node 面は `NP_AUT201/203/204`） |
+| `SV_OAU208` | `USE_DPOP_NONCE` | protocol | 401 | true | DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与で再試行可。Console 面は `CO_AUT208`） |
+| `SV_OAU301` | `AUTH_CODE_NOT_FOUND` | protocol | 404 | false | 8 桁承認コード / 認可コードが存在しない（照会時 `404`、`/token` は `400 invalid_grant`） |
+| `SV_OAU302` | `AUTH_CODE_EXPIRED` | protocol | 410 | false | 8 桁承認コード / 認可コードが期限切れ（照会時 `410`、`/token` は `400 invalid_grant`） |
 
 #### OAuth エラー対応表（RFC 6749 / 6750 / 7591 / 9449 ↔ `SV_OAU`）
 
 | Code | RFC 標準 `error` 値 | HTTP | 返却形態 |
 | --- | --- | ---: | --- |
-| `SV_OAU101` | なし（欠落時）/ `invalid_token`（形式不正・IAT 不一致） | 401 | JSON（`WWW-Authenticate: Bearer resource_metadata="..."` または `Bearer error="invalid_token", resource_metadata="..."`） |
-| `SV_OAU102` | `invalid_token` | 401 | JSON（`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`） |
-| `SV_OAU103` | `invalid_grant` | 400 | JSON（`/token`） |
-| `SV_OAU104` | `invalid_grant` | 400 | JSON（`/token`） |
-| `SV_OAU105` | `access_denied` | 403 | JSON（`/register`・`/authorize`） |
-| `SV_OAU106` | `invalid_client` | 400 | JSON（`/authorize`・`/register`） |
-| `SV_OAU107` | `invalid_grant`（`/token`） | 404（照会）／400（`/token`） | JSON |
-| `SV_OAU108` | `access_denied` | 302 | redirect 専用（`redirect_uri?error=access_denied&state=...`） |
-| `SV_OAU109` | `invalid_client` | 401 | JSON（`/token`） |
-| `SV_OAU110` | `invalid_request` | 400 | JSON（リダイレクト禁止） |
-| `SV_OAU111` | `unsupported_response_type` | 400（JSON）／302（redirect） | redirect（`redirect_uri` 検証済み時）／JSON |
-| `SV_OAU112` | `invalid_scope` | 400（JSON）／302（redirect） | redirect／JSON |
-| `SV_OAU113` | `unsupported_grant_type` | 400 | JSON（`/token`） |
-| `SV_OAU114` | `invalid_redirect_uri` | 400 | JSON（`/register`） |
-| `SV_OAU115` | `invalid_client_metadata` | 400 | JSON（`/register`） |
-| `SV_OAU117` | `invalid_grant`（`/token`） | 410（照会）／400（`/token`） | JSON |
-| `SV_OAU118` | `invalid_dpop_proof` | 401 | JSON（`WWW-Authenticate: DPoP error=\"invalid_dpop_proof\"`） |
-| `SV_OAU119` | `invalid_token` | 401 | JSON |
-| `SV_OAU120` | `use_dpop_nonce` | 401 | JSON（`DPoP-Nonce` ヘッダ付与・`retryable: true`） |
+| `SV_OAU101` | `invalid_grant` | 400 | JSON（`/token`） |
+| `SV_OAU102` | `invalid_grant` | 400 | JSON（`/token`） |
+| `SV_OAU103` | `invalid_client` | 400 | JSON（`/authorize`・`/register`） |
+| `SV_OAU104` | `invalid_request` | 400 | JSON（リダイレクト禁止） |
+| `SV_OAU105` | `unsupported_response_type` | 400（JSON）／302（redirect） | redirect（`redirect_uri` 検証済み時）／JSON |
+| `SV_OAU106` | `invalid_scope` | 400（JSON）／302（redirect） | redirect／JSON |
+| `SV_OAU107` | `unsupported_grant_type` | 400 | JSON（`/token`） |
+| `SV_OAU108` | `invalid_redirect_uri` | 400 | JSON（`/register`） |
+| `SV_OAU109` | `invalid_client_metadata` | 400 | JSON（`/register`） |
+| `SV_OAU201` | なし（欠落時）/ `invalid_token`（形式不正・IAT 不一致） | 401 | JSON（`WWW-Authenticate: Bearer resource_metadata="..."` または `Bearer error="invalid_token", resource_metadata="..."`） |
+| `SV_OAU202` | `invalid_token` | 401 | JSON（`WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://<host>/.well-known/oauth-protected-resource/<profile>"`） |
+| `SV_OAU203` | `access_denied` | 403 | JSON（`/register`・`/authorize`） |
+| `SV_OAU204` | `access_denied` | 302 | redirect 専用（`redirect_uri?error=access_denied&state=...`） |
+| `SV_OAU205` | `invalid_client` | 401 | JSON（`/token`） |
+| `SV_OAU206` | `invalid_dpop_proof` | 401 | JSON（`WWW-Authenticate: DPoP error=\"invalid_dpop_proof\"`） |
+| `SV_OAU207` | `invalid_token` | 401 | JSON |
+| `SV_OAU208` | `use_dpop_nonce` | 401 | JSON（`DPoP-Nonce` ヘッダ付与・`retryable: true`） |
+| `SV_OAU301` | `invalid_grant`（`/token`） | 404（照会）／400（`/token`） | JSON |
+| `SV_OAU302` | `invalid_grant`（`/token`） | 410（照会）／400（`/token`） | JSON |
 
-#### クライアント実装要件（Server カタログ外・旧 `SV_OAU116`）
-- **RFC 9207 `iss` 不一致**: 認可応答の `iss` が期待する Authorization Server の `issuer` と一致しない場合は、クライアント側で認可フローを中止する（Server からは返さないため `/errors/sv.json` から除外・`SV_OAU116` は欠番）。
+#### クライアント実装要件（Server カタログ外）
+- **RFC 9207 `iss` 不一致**: 認可応答の `iss` が期待する Authorization Server の `issuer` と一致しない場合は、クライアント側で認可フローを中止する（Server からは返さないため `/errors/sv.json` から除外）。
 
 ### `SV_AUT`（認可・スコープ・Audience・4 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_AUT101` | `INSUFFICIENT_SCOPE` | grant | 403 | false | 必要スコープ / 権限不足（`WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="..."` 付与） |
-| `SV_AUT102` | `AUDIENCE_MISMATCH` | grant | 403 | false | Audience 不一致（例: `aud=mcp` で `/api/v0`・`/dav/` を呼び出し） |
-| `SV_AUT103` | `PRINCIPAL_DISABLED` | disabled | 403 | false | 主体（クライアント / トークン）が無効化・停止中 |
-| `SV_AUT104` | `FEATURE_DISABLED` | disabled | 403 | false | Server 側の機能フラグ／キルスイッチで機能が無効（例: `/f/{token}` 共有 OFF・`api.uploads_enabled=false`・`mcp.static_bearer_enabled=false`） |
+| `SV_AUT201` | `INSUFFICIENT_SCOPE` | grant | 403 | false | 必要スコープ / 権限不足（`WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="..."` 付与） |
+| `SV_AUT202` | `AUDIENCE_MISMATCH` | grant | 403 | false | Audience 不一致（例: `aud=mcp` で `/api/v0`・`/dav/` を呼び出し） |
+| `SV_AUT203` | `PRINCIPAL_DISABLED` | disabled | 403 | false | 主体（クライアント / トークン）が無効化・停止中 |
+| `SV_AUT204` | `FEATURE_DISABLED` | disabled | 403 | false | Server 側の機能フラグ／キルスイッチで機能が無効（例: `/f/{token}` 共有 OFF・`api.uploads_enabled=false`・`mcp.static_bearer_enabled=false`） |
 
 ### `SV_APR`（承認フロー・4 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_APR101` | `APPROVAL_DENIED` | approval | 403 | false | オーナーにより操作が却下された |
-| `SV_APR102` | `APPROVAL_EXPIRED` | approval | 410 | false | 承認リクエストが期限切れになった |
-| `SV_APR103` | `APPROVAL_NOT_FOUND` | approval | 404 | false | 承認 ID が存在しない |
-| `SV_APR104` | `APPROVAL_ALREADY_DECIDED` | approval | 409 | false | 既に承認 / 却下済み（二重決裁） |
+| `SV_APR201` | `APPROVAL_DENIED` | approval | 403 | false | オーナーにより操作が却下された |
+| `SV_APR301` | `APPROVAL_NOT_FOUND` | approval | 404 | false | 承認 ID が存在しない |
+| `SV_APR302` | `APPROVAL_EXPIRED` | approval | 410 | false | 承認リクエストが期限切れになった |
+| `SV_APR401` | `APPROVAL_ALREADY_DECIDED` | approval | 409 | false | 既に承認 / 却下済み（二重決裁） |
 
 ### `SV_GRD`（安全ガードレール・3 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_GRD101` | `DENY_PATH_BLOCKED` | guardrail | 403 | false | `guardrails.deny_paths` により拒否 |
-| `SV_GRD102` | `COMMAND_RULE_BLOCKED` | guardrail | 403 | false | `guardrails.command_rules` により拒否 |
-| `SV_GRD103` | `EMERGENCY_STOP_ACTIVE` | stop | 423 | false | 緊急停止（kill-switch / `stops`）発動中 |
+| `SV_GRD201` | `DENY_PATH_BLOCKED` | guardrail | 403 | false | `guardrails.deny_paths` により拒否 |
+| `SV_GRD202` | `COMMAND_RULE_BLOCKED` | guardrail | 403 | false | `guardrails.command_rules` により拒否 |
+| `SV_GRD203` | `EMERGENCY_STOP_ACTIVE` | stop | 423 | false | 緊急停止（kill-switch / `stops`）発動中 |
 
 ### `SV_FIL`（CAS・仮想 POSIX・編集・アーカイブ・10 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_FIL101` | `FILE_NOT_FOUND` | protocol | 404 | false | ファイル / フォルダが存在しない |
-| `SV_FIL102` | `FILE_CONFLICT` | protocol | 409 | false | パス重複 / 既存ファイルとの衝突 |
-| `SV_FIL103` | `IF_MATCH_FAILED` | protocol | 412 | false | CAS `if_match` 不一致（`/server/*` は `SV_FIL103`、`/nodes/*` 透過時は `NP_DAT603`、いずれも HTTP `412`） |
-| `SV_FIL104` | `INVALID_PATH` | protocol | 400 | false | 不正な仮想パス / パストラバーサル / 曖昧 Windows パス / ADS / 予約デバイス名 / 末尾ドット・空白 |
-| `SV_FIL105` | `INVALID_PATH_MODE` | protocol | 400 | false | `path_mode` 非対応または無効値（`"native"` で `node_id` 欠落含む） |
-| `SV_FIL106` | `STORAGE_QUOTA_EXCEEDED` | quota_server | 507 | false | `storage_max_bytes` 容量超過（最新版は自動削除しない。Node 透過時は `NP_DAT605`） |
-| `SV_FIL107` | `VERSION_NOT_FOUND` | protocol | 404 | false | 指定バージョン（世代）が存在しない |
-| `SV_FIL108` | `ARCHIVE_REJECTED` | protocol | 400 | false | アーカイブ展開拒否（Zip Bomb / Zip Slip / symlink・特殊ファイル検知） |
-| `SV_FIL109` | `PROBE_UNAVAILABLE` | protocol | 501 | false | `file_probe` 利用不可（ホスト任意利用の `ffprobe` 未導入または非対応形式） |
-| `SV_FIL110` | `MIME_NOT_ALLOWED` | protocol | 415 | false | 非許可 MIME タイプ（マウント `allowed_mime` 制限） |
+| `SV_FIL101` | `INVALID_PATH` | protocol | 400 | false | 不正な仮想パス / パストラバーサル / 曖昧 Windows パス / ADS / 予約デバイス名 / 末尾ドット・空白 |
+| `SV_FIL102` | `INVALID_PATH_MODE` | protocol | 400 | false | `path_mode` 非対応または無効値（`"native"` で `node_id` 欠落含む） |
+| `SV_FIL103` | `ARCHIVE_REJECTED` | protocol | 400 | false | アーカイブ展開拒否（Zip Bomb / Zip Slip / symlink・特殊ファイル検知） |
+| `SV_FIL104` | `MIME_NOT_ALLOWED` | protocol | 415 | false | 非許可 MIME タイプ（マウント `allowed_mime` 制限） |
+| `SV_FIL301` | `FILE_NOT_FOUND` | protocol | 404 | false | ファイル / フォルダが存在しない |
+| `SV_FIL302` | `VERSION_NOT_FOUND` | protocol | 404 | false | 指定バージョン（世代）が存在しない |
+| `SV_FIL401` | `FILE_CONFLICT` | protocol | 409 | false | パス重複 / 既存ファイルとの衝突 |
+| `SV_FIL402` | `IF_MATCH_FAILED` | protocol | 412 | false | CAS `if_match` 不一致（`/server/*` は `SV_FIL402`、`/nodes/*` 透過時は `NP_DAT603`、いずれも HTTP `412`） |
+| `SV_FIL501` | `STORAGE_QUOTA_EXCEEDED` | quota_server | 507 | false | `storage_max_bytes` 容量超過（最新版は自動削除しない。Node 透過時は `NP_DAT605`） |
+| `SV_FIL901` | `PROBE_UNAVAILABLE` | protocol | 501 | false | `file_probe` 利用不可（ホスト任意利用の `ffprobe` 未導入または非対応形式） |
 
 ### `SV_SHR`（URL 共有 `/f/{token}`・4 件 ※外部 HTTP はすべて `404` 統一）
 | Code | `name` | `layer` | HTTP（外部） | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_SHR101` | `SHARE_NOT_FOUND` | protocol | 404 | false | 共有トークンが存在しない（または `/f/` 機能 OFF 時は別コード `SV_AUT104`） |
-| `SV_SHR102` | `SHARE_EXPIRED` | protocol | 404 | false | 共有リンク期限切れ（情報漏えい防止のため外部応答は `SV_SHR101` と同一本文 `404`。管理 API・監査ログでのみ区別） |
-| `SV_SHR103` | `SHARE_REVOKED` | protocol | 404 | false | 共有リンク失効済み（外部応答は同一本文 `404`。管理 API・監査ログでのみ区別） |
-| `SV_SHR104` | `SHARE_HITS_EXCEEDED` | protocol | 404 | false | 共有リンク `max_hits` / 総バイト予算到達（外部応答は同一本文 `404`。管理 API・監査ログでのみ区別） |
+| `SV_SHR301` | `SHARE_NOT_FOUND` | protocol | 404 | false | 共有トークンが存在しない（または `/f/` 機能 OFF 時は別コード `SV_AUT204`） |
+| `SV_SHR302` | `SHARE_EXPIRED` | protocol | 404 | false | 共有リンク期限切れ（情報漏えい防止のため外部応答は `SV_SHR301` と同一本文 `404`。管理 API・監査ログでのみ区別） |
+| `SV_SHR303` | `SHARE_REVOKED` | protocol | 404 | false | 共有リンク失効済み（外部応答は同一本文 `404`。管理 API・監査ログでのみ区別） |
+| `SV_SHR304` | `SHARE_HITS_EXCEEDED` | protocol | 404 | false | 共有リンク `max_hits` / 総バイト予算到達（外部応答は同一本文 `404`。管理 API・監査ログでのみ区別） |
 
 ### `SV_DAV`（RO WebDAV・2 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_DAV101` | `WEBDAV_WRITE_NOT_ALLOWED` | protocol | 405 | false | RO WebDAV に対する書き込み系・`PROPPATCH`/`LOCK`/`UNLOCK` 拒否（`Allow` 付与） |
-| `SV_DAV102` | `WEBDAV_ACCESS_DENIED` | grant | 403 | false | 主体の権限フィルタ外パスへの直接アクセス（`detail` に実パス・`deny_paths` ルール・内部 `node_id` を含めない。親 `PROPFIND` 列挙には非露出） |
+| `SV_DAV201` | `WEBDAV_ACCESS_DENIED` | grant | 403 | false | 主体の権限フィルタ外パスへの直接アクセス（`detail` に実パス・`deny_paths` ルール・内部 `node_id` を含めない。親 `PROPFIND` 列挙には非露出） |
+| `SV_DAV301` | `WEBDAV_WRITE_NOT_ALLOWED` | protocol | 405 | false | RO WebDAV に対する書き込み系・`PROPPATCH`/`LOCK`/`UNLOCK` 拒否（`Allow` 付与） |
 
 ### `SV_SYS`（共通システム・レート制限・3 件）
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `SV_SYS101` | `RATE_LIMITED` | rate_limit | 429 | true | レート制限超過（`Retry-After` 付与） |
-| `SV_SYS102` | `SERVICE_UNAVAILABLE` | protocol | 503 | true | 一時的に利用不可（DB ロック・起動中・メンテ） |
-| `SV_SYS103` | `INTERNAL_ERROR` | protocol | 500 | false | Server 内部エラー（非冪等操作の二重実行防止のため既定 `false`。`idempotency_key` 付きの場合のみ再試行可） |
+| `SV_SYS501` | `RATE_LIMITED` | rate_limit | 429 | true | レート制限超過（`Retry-After` 付与） |
+| `SV_SYS901` | `SERVICE_UNAVAILABLE` | protocol | 503 | true | 一時的に利用不可（DB ロック・起動中・メンテ） |
+| `SV_SYS902` | `INTERNAL_ERROR` | protocol | 500 | false | Server 内部エラー（非冪等操作の二重実行防止のため既定 `false`。`idempotency_key` 付きの場合のみ再試行可） |
 
 ---
 
@@ -275,13 +296,13 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
 | `MC_PRO101` | `UNSUPPORTED_MCP_VERSION` | protocol | 400 | false | 非対応 MCP プロトコルバージョン（対応: `2026-07-28` 正、Legacy `2025-11-25`, `2025-06-18`, `2025-03-26`）。JSON-RPC `-32022` + `data.supported`/`data.requested` |
-| `MC_PRO102` | `MCP_SESSION_NOT_FOUND` | protocol | 404 | false | MCP セッションが存在しない / 失効済み（**Legacy 互換モード専用**。`2026-07-28` ステートレスでは発行しない） |
-| `MC_PRO103` | `MCP_HEADER_MISMATCH` | protocol | 400 | false | 必須 MCP ヘッダー（`MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`）と本文の不一致・欠落・不正。JSON-RPC `-32020` |
-| `MC_PRO104` | `MCP_MISSING_CLIENT_CAPABILITY` | protocol | 400 | false | 要求処理に必要なクライアント capability が未宣言。JSON-RPC `-32021` + `data.requiredCapabilities` |
-| `MC_TOL101` | `MCP_TARGET_NOT_FOUND` | protocol | 404 | false | 指定ツール / リソース / プロンプトが存在しない。JSON-RPC `-32602`（現行 `mcp.go` 整合） |
-| `MC_TOL102` | `MCP_INVALID_ARGUMENTS` | protocol | 400 | false | ツール引数スキーマ検証エラー（例: `fps` 範囲外 `1..10`）。JSON-RPC `-32602` |
-| `MC_TOL103` | `MCP_PRECONDITION_FAILED` | protocol | 409 | false | 必須事前条件不足（例: 画面操作時の `capture_id` 欠落・期限切れ）。`result.isError: true` |
-| `MC_TOL104` | `MCP_TOOL_TIMEOUT` | protocol | 504 | true | ツール実行待ちタイムアウト。`result.isError: true` |
+| `MC_PRO102` | `MCP_HEADER_MISMATCH` | protocol | 400 | false | 必須 MCP ヘッダー（`MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`）と本文の不一致・欠落・不正。JSON-RPC `-32020` |
+| `MC_PRO103` | `MCP_MISSING_CLIENT_CAPABILITY` | protocol | 400 | false | 要求処理に必要なクライアント capability が未宣言。JSON-RPC `-32021` + `data.requiredCapabilities` |
+| `MC_PRO301` | `MCP_SESSION_NOT_FOUND` | protocol | 404 | false | MCP セッションが存在しない / 失効済み（**Legacy 互換モード専用**。`2026-07-28` ステートレスでは発行しない） |
+| `MC_TOL101` | `MCP_INVALID_ARGUMENTS` | protocol | 400 | false | ツール引数スキーマ検証エラー（例: `fps` 範囲外 `1..10`）。JSON-RPC `-32602` |
+| `MC_TOL301` | `MCP_TARGET_NOT_FOUND` | protocol | 404 | false | 指定ツール / リソース / プロンプトが存在しない。JSON-RPC `-32602`（現行 `mcp.go` 整合） |
+| `MC_TOL401` | `MCP_PRECONDITION_FAILED` | protocol | 409 | false | 必須事前条件不足（例: 画面操作時の `capture_id` 欠落・期限切れ）。`result.isError: true` |
+| `MC_TOL901` | `MCP_TOOL_TIMEOUT` | protocol | 504 | true | ツール実行待ちタイムアウト。`result.isError: true` |
 
 ### MCP（JSON-RPC 2.0 / MCP `2026-07-28`）標準エラーとの対応規則（一意ルール）
 
@@ -289,28 +310,28 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
    - JSON-RPC メッセージ・ヘッダー・バージョン・capability・メソッド・引数スキーマの検証段階でのみ `error` を返す。`error.code` は下表の標準コードだけを使い、`error.data` に `{ "suzume_code": "MC_...", ...共通エラー JSON }` を載せる。
    - MCP `2026-07-28` は `-32020`〜`-32099` を仕様専用に予約しているため、Suzume 独自コードを `error.code` の数値へ割り当てない。
 2. **ツール実行の失敗 ＝ `result.isError: true`**（HTTP 200、`content[0].text` に共通エラー JSON 文字列）
-   - `tools/call` の実行段階で起きたすべてのエラー（`NP_*` 55 件・`SV_*`・`MC_TOL103`・`MC_TOL104`）をここに載せる。発生源が Node でも Server でも同じ扱い。SNP `scope`（http / both / result）は `/node/v0` 面の分類であり、`/mcp` 面では全件 `result.isError: true` に正規化する。
+   - `tools/call` の実行段階で起きたすべてのエラー（`NP_*` 55 件・`SV_*`・`MC_TOL401`・`MC_TOL901`）をここに載せる。発生源が Node でも Server でも同じ扱い。SNP `scope`（http / both / result）は `/node/v0` 面の分類であり、`/mcp` 面では全件 `result.isError: true` に正規化する。
    - **`NP_*` を JSON-RPC `error` へ載せることはない**（上表 `scope` 解説の一意ルール）。
 3. **HTTP トランスポート層 ＝ HTTP ステータス ＋ `WWW-Authenticate` ＋ JSON 本文**
-   - `/mcp` の JSON-RPC 処理に入る前のエラー（`SV_OAU*`・`SV_AUT*`・`SV_SYS101`・`SV_REQ103` 等）はこちら。JSON-RPC の `error` 形式にはしない。
+   - `/mcp` の JSON-RPC 処理に入る前のエラー（`SV_OAU*`・`SV_AUT*`・`SV_SYS501`・`SV_REQ501` 等）はこちら。JSON-RPC の `error` 形式にはしない。
 
 | JSON-RPC `code` | 名称（MCP `2026-07-28`） | HTTP | `error.data.suzume_code` | 発生条件 |
 | ---: | --- | ---: | --- | --- |
 | `-32700` | ParseError | 400 | なし | JSON 構文不正 |
 | `-32600` | InvalidRequest | 400 | なし | JSON-RPC 構造不正（`jsonrpc != "2.0"`・`method` 欠落・`id` 不正など） |
 | `-32601` | MethodNotFound | 404（modern）／200（Legacy 互換） | なし | 未定義メソッド |
-| `-32602` | InvalidParams | 200（現行 `mcp.go` 整合）／400（`_meta` の必須 protocol フィールド欠落） | `MC_TOL101`（不明ツール / リソース / プロンプト）、`MC_TOL102`（引数スキーマ違反） | ツール名不明・引数不正 |
+| `-32602` | InvalidParams | 200（現行 `mcp.go` 整合）／400（`_meta` の必須 protocol フィールド欠落） | `MC_TOL301`（不明ツール / リソース / プロンプト）、`MC_TOL101`（引数スキーマ違反） | ツール名不明・引数不正 |
 | `-32603` | InternalError | 500 | なし | JSON-RPC 層の内部エラー |
-| `-32020` | HeaderMismatch | 400 | `MC_PRO103` | `MCP-Protocol-Version`・`Mcp-Method`・`Mcp-Name` が本文と不一致・欠落・不正 |
-| `-32021` | MissingRequiredClientCapability | 400 | `MC_PRO104`（`data.requiredCapabilities` を併記） | 処理に必要な capability が `clientCapabilities` に無い |
+| `-32020` | HeaderMismatch | 400 | `MC_PRO102` | `MCP-Protocol-Version`・`Mcp-Method`・`Mcp-Name` が本文と不一致・欠落・不正 |
+| `-32021` | MissingRequiredClientCapability | 400 | `MC_PRO103`（`data.requiredCapabilities` を併記） | 処理に必要な capability が `clientCapabilities` に無い |
 | `-32022` | UnsupportedProtocolVersion | 400 | `MC_PRO101`（`data.supported` / `data.requested` を併記） | 未対応プロトコルバージョン（modern の `_meta` または `MCP-Protocol-Version`） |
 | `-32002` | （旧 ResourceNotFound・`2025-11-25` 以前のみ） | — | 発行しない | 予約のみ。新実装は `-32602` を使い、クライアントは旧 `-32002` も受理する |
 | `-32042` | （旧 UrlElicitationRequired・`2025-11-25` のみ） | — | 発行しない | 予約のみ（入力要求は `2026-07-28` の `resultType: "input_required"` で扱う） |
 
 - **`MC_PRO101` は `-32022`**（HTTP 400、`data: { suzume_code: "MC_PRO101", supported: [...], requested: "<version>" }`）。Legacy `initialize` で未対応版が来た場合はエラーにせず、対応する Legacy 版（`2025-11-25` / `2025-06-18` / `2025-03-26` のいずれか）へネゴシエーションして `protocolVersion` を返す。
-- **`MC_PRO102` は Legacy 互換モード専用**（`2025-11-25` 以前のステートフルセッション向け。`2026-07-28` はステートレスなのでセッション失効は存在しない）。
-- **`MC_TOL101` は `-32602`**（現行 `mcp.go` の不明ツール応答と整合）。未定義メソッド専用の標準コードは不明ツール / ターゲットに使わない。
-- **`MC_TOL102` は `-32602`**。`MC_TOL103` / `MC_TOL104` / すべての `NP_*` / `SV_*` は `result.isError: true`。
+- **`MC_PRO301` は Legacy 互換モード専用**（`2025-11-25` 以前のステートフルセッション向け。`2026-07-28` はステートレスなのでセッション失効は存在しない）。
+- **`MC_TOL301` は `-32602`**（現行 `mcp.go` の不明ツール応答と整合）。未定義メソッド専用の標準コードは不明ツール / ターゲットに使わない。
+- **`MC_TOL101` は `-32602`**。`MC_TOL401` / `MC_TOL901` / すべての `NP_*` / `SV_*` は `result.isError: true`。
 
 ---
 
@@ -318,20 +339,20 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `CO_AUT101` | `CONSOLE_CLIENT_FORBIDDEN` | grant | 403 | false | 信頼済み Console クライアント以外からのアクセス（DCR / CIMD クライアントを含む） |
-| `CO_AUT102` | `REAUTH_REQUIRED` | protocol | 403 | false | `reauth` 必須操作に対して `X-Suzume-Reauth` が未実施 / `action_scope` 不一致 / 期限切れ / 消費済み / `target_id` 不一致 |
-| `CO_AUT103` | `CSRF_OR_ORIGIN_INVALID` | protocol | 403 | false | CSRF トークン / `Origin`・`Sec-Fetch-Site` 検証失敗 |
-| `CO_AUT104` | `MFA_FAILED` | protocol | 401 | false | MFA 検証失敗（WebAuthn / Passkey / TOTP、詳細は非露出） |
-| `CO_AUT105` | `CONSOLE_SESSION_EXPIRED` | protocol | 401 | false | 管理者セッション期限切れ / 失効済み（再ログイン必要。`/oauth/code/lookup` でも返る） |
-| `CO_AUT106` | `CONSOLE_RATE_LIMITED` | protocol | 429 | true | ログイン・MFA・`reauth`・8 桁コード照会・DCR 承認 API の失敗回数上限（段階バックオフ、上限 15 分、`Retry-After` 付与） |
-| `CO_AUT107` | `CONSOLE_INVALID_DPOP_PROOF` | protocol | 401 | false | Console Profile（`/console/v0`）での DPoP（RFC 9449）証明不正 |
-| `CO_AUT108` | `CONSOLE_INVALID_HTTP_SIGNATURE` | protocol | 401 | false | Console Profile（`/console/v0`）での RFC 9421 端末鍵署名（ECDSA P-256）検証失敗 |
-| `CO_AUT109` | `CONSOLE_USE_DPOP_NONCE` | protocol | 401 | true | Console Profile（`/console/v0`）での DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与・再試行可） |
+| `CO_AUT201` | `CONSOLE_CLIENT_FORBIDDEN` | grant | 403 | false | 信頼済み Console クライアント以外からのアクセス（DCR / CIMD クライアントを含む） |
+| `CO_AUT202` | `REAUTH_REQUIRED` | protocol | 403 | false | `reauth` 必須操作に対して `X-Suzume-Reauth` が未実施 / `action_scope` 不一致 / 期限切れ / 消費済み / `target_id` 不一致 |
+| `CO_AUT203` | `CSRF_OR_ORIGIN_INVALID` | protocol | 403 | false | CSRF トークン / `Origin`・`Sec-Fetch-Site` 検証失敗 |
+| `CO_AUT204` | `MFA_FAILED` | protocol | 401 | false | MFA 検証失敗（WebAuthn / Passkey / TOTP、詳細は非露出） |
+| `CO_AUT205` | `CONSOLE_SESSION_EXPIRED` | protocol | 401 | false | 管理者セッション期限切れ / 失効済み（再ログイン必要。`/oauth/code/lookup` でも返る） |
+| `CO_AUT206` | `CONSOLE_INVALID_DPOP_PROOF` | protocol | 401 | false | Console Profile（`/console/v0`）での DPoP（RFC 9449）証明不正 |
+| `CO_AUT207` | `CONSOLE_INVALID_HTTP_SIGNATURE` | protocol | 401 | false | Console Profile（`/console/v0`）での RFC 9421 端末鍵署名（ECDSA P-256）検証失敗 |
+| `CO_AUT208` | `CONSOLE_USE_DPOP_NONCE` | protocol | 401 | true | Console Profile（`/console/v0`）での DPoP-Nonce 必須 / 期限切れ（`DPoP-Nonce` 付与・再試行可） |
+| `CO_AUT501` | `CONSOLE_RATE_LIMITED` | protocol | 429 | true | ログイン・MFA・`reauth`・8 桁コード照会・DCR 承認 API の失敗回数上限（段階バックオフ、上限 15 分、`Retry-After` 付与） |
 | `CO_CFG101` | `INVALID_CONFIG` | protocol | 400 | false | 設定値バリデーションエラー（未知キー含む） |
-| `CO_RES101` | `CONSOLE_RESOURCE_NOT_FOUND` | protocol | 404 | false | 対象ノード / クライアント / ルール / トークンが存在しない |
-| `CO_RES102` | `PAIRING_STATE_CONFLICT` | protocol | 409 | false | ペアリング未確認または既に承認済み |
-| `CO_RES103` | `LAST_ADMIN_PROTECTED` | protocol | 409 | false | 最後の Console 資格情報または最後の MFA 要素の削除・停止を拒否（ロックアウト防止） |
-| `CO_SSE101` | `SSE_CHALLENGE_INVALID` | protocol | 401 | false | SSE 再接続チャレンジ不一致 / 期限切れ |
+| `CO_RES301` | `CONSOLE_RESOURCE_NOT_FOUND` | protocol | 404 | false | 対象ノード / クライアント / ルール / トークンが存在しない |
+| `CO_RES401` | `PAIRING_STATE_CONFLICT` | protocol | 409 | false | ペアリング未確認または既に承認済み |
+| `CO_RES402` | `LAST_ADMIN_PROTECTED` | protocol | 409 | false | 最後の Console 資格情報または最後の MFA 要素の削除・停止を拒否（ロックアウト防止） |
+| `CO_SSE201` | `SSE_CHALLENGE_INVALID` | protocol | 401 | false | SSE 再接続チャレンジ不一致 / 期限切れ |
 
 ---
 
@@ -339,10 +360,10 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `AP_UPL101` | `UPLOAD_NOT_FOUND` | protocol | 404 | false | アップロードセッションが存在しない |
-| `AP_UPL102` | `UPLOAD_EXPIRED` | protocol | 410 | false | アップロードセッション期限切れ（ロングポーリングの正常タイムアウトは `200` 空応答） |
-| `AP_UPL103` | `UPLOAD_INVALID_CHUNK` | protocol | 400 | false | チャンク順序 / オフセット / サイズ不正 |
-| `AP_UPL104` | `UPLOAD_CHECKSUM_MISMATCH` | protocol | 409 | false | 最終 SHA-256 検証不一致（分割アップロード完了時） |
+| `AP_UPL101` | `UPLOAD_INVALID_CHUNK` | protocol | 400 | false | チャンク順序 / オフセット / サイズ不正 |
+| `AP_UPL301` | `UPLOAD_NOT_FOUND` | protocol | 404 | false | アップロードセッションが存在しない |
+| `AP_UPL302` | `UPLOAD_EXPIRED` | protocol | 410 | false | アップロードセッション期限切れ（ロングポーリングの正常タイムアウトは `200` 空応答） |
+| `AP_UPL401` | `UPLOAD_CHECKSUM_MISMATCH` | protocol | 409 | false | 最終 SHA-256 検証不一致（分割アップロード完了時） |
 | `AP_REQ101` | `INVALID_PAGINATION` | protocol | 400 | false | `cursor` / `limit` ページネーション指定不正 |
 
 ---
@@ -351,12 +372,12 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 
 | Code | `name` | `layer` | HTTP | `retryable` | 意味 |
 | --- | --- | --- | ---: | :---: | --- |
-| `BO_RES101` | `BOARD_RESOURCE_NOT_FOUND` | protocol | 404 | false | Board / スレッド / メッセージが存在しない |
-| `BO_RES102` | `RECIPIENT_NOT_FOUND` | protocol | 404 | false | 宛先主体が見つからない / 受信不可 |
-| `BO_RES103` | `ATTACHMENT_NOT_FOUND` | protocol | 404 | false | 添付ファイル参照切れ（削除済みまたは失効） |
-| `BO_REQ101` | `BOARD_PAYLOAD_TOO_LARGE` | protocol | 413 | false | メッセージ本文 / 添付上限超過 |
-| `BO_AUT101` | `BOARD_ACCESS_DENIED` | grant | 403 | false | 閲覧・投稿・添付アクセス権限なし |
-| `BO_SYS101` | `BOARD_RATE_LIMITED` | rate_limit | 429 | true | 投稿 / 送信レート制限超過 |
+| `BO_RES301` | `BOARD_RESOURCE_NOT_FOUND` | protocol | 404 | false | Board / スレッド / メッセージが存在しない |
+| `BO_RES302` | `RECIPIENT_NOT_FOUND` | protocol | 404 | false | 宛先主体が見つからない / 受信不可 |
+| `BO_RES303` | `ATTACHMENT_NOT_FOUND` | protocol | 404 | false | 添付ファイル参照切れ（削除済みまたは失効） |
+| `BO_REQ501` | `BOARD_PAYLOAD_TOO_LARGE` | protocol | 413 | false | メッセージ本文 / 添付上限超過 |
+| `BO_AUT201` | `BOARD_ACCESS_DENIED` | grant | 403 | false | 閲覧・投稿・添付アクセス権限なし |
+| `BO_SYS501` | `BOARD_RATE_LIMITED` | rate_limit | 429 | true | 投稿 / 送信レート制限超過 |
 
 ---
 
@@ -365,15 +386,16 @@ SNP `v0.2.0` の `errors.json` 全 55 件に **`NP_`** を機械付与して透�
 | 名前空間 | 件数 |
 | --- | ---: |
 | `NP` | 55 |
-| `SV` | 57 |
+| `SV` | 58 |
 | `MC` | 8 |
 | `CO` | 14 |
 | `AP` | 5 |
 | `BO` | 6 |
-| **合計** | **145** |
+| **合計** | **146** |
 
-- `SV` の内訳: REQ 8・OAU 19（`116` 欠番、`118`/`119`/`120` 追加）・AUT 4（`SV_AUT104` 追加）・APR 4・GRD 3・FIL 10・SHR 4・DAV 2・SYS 3（計 57）。
+- `SV` の内訳: REQ 9（`SV_REQ402` 追加）・OAU 19・AUT 4・APR 4・GRD 3・FIL 10・SHR 4・DAV 2・SYS 3（計 58）。
 - `NP` の内訳: SNP `v0.2.0` `errors.json` 55 件（`scope`: http 17・both 17・result 21）。全件 `layer` 確定済み。
-- `MC` の内訳: `MC_PRO101`〜`MC_PRO104` / `MC_TOL101`〜`MC_TOL104`（計 8、`MC_PRO103` / `MC_PRO104` 追加）。
-- `CO` の内訳: `CO_AUT101`〜`CO_AUT109` / `CO_CFG101` / `CO_RES101`〜`CO_RES103` / `CO_SSE101`（計 14）。
-- 前版（142 件）からの差分: `MC_PRO103` / `MC_PRO104` の 2 件追加、`SV_AUT104` の 1 件追加（計 +3 → 145 件）。`SV_OAU116` は引き続き欠番。
+- `MC` の内訳: `MC_PRO101`〜`MC_PRO103`・`MC_PRO301`（4） / `MC_TOL101`・`MC_TOL301`・`MC_TOL401`・`MC_TOL901`（4）（計 8）。
+- `CO` の内訳: `CO_AUT201`〜`CO_AUT208`・`CO_AUT501` / `CO_CFG101` / `CO_RES301`・`CO_RES401`・`CO_RES402` / `CO_SSE201`（計 14）。
+- 前版（145 件・百の位ルール適用前）からの差分: コード総数 +1（`SV_REQ402` 追加 → 146 件）。既存 90 件（SV/MC/CO/AP/BO）は案 A 百の位ルールで振り直し（旧番号対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md`）。
+- 件数内訳の合計: 55 + 58 + 8 + 14 + 5 + 6 = **146**（重複 0）。

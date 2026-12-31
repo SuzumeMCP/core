@@ -5,7 +5,7 @@
 正本群（すべて `server/docs/` に配置）:
 - `suzumemcp-spec-oauth-and-files.md`（OAuth・完全パスワードレス Console 認証・仮想 POSIX ファイル系）
 - `suzumemcp-spec-v0.1.md`（機能一覧・エンドポイント・MCP ツール・`std.*` 22 操作写像）
-- `suzumemcp-errors-draft.md`（エラーコード体系・全 145 件）
+- `suzumemcp-errors-draft.md`（エラーコード体系・全 146 件・百の位ルール）
 - `suzumemcp-profile-schema-draft.json`（`/.well-known/suzume-mcp` 索引・4 Profile `profile.json` サンプル）
 - `snp-fps-roadmap-note.md`（リモート FPS 公的方針: 当面 10 fps・将来 minor で 20 fps）
 
@@ -33,20 +33,20 @@
 - **MCP ツール露出方針**: `guides_*` は**標準**、`ai_*`（`ai_models_list`, `ai_task`, `ai_tasks_list`, `ai_result`）は**オプション**（`mcp.ai_tools_enabled`、既定 `false`）。
 - **発見導線**: `GET /.well-known/suzume-mcp` は索引のみ（正本は `/profiles/{id}/profile.json` と `/profiles/{id}/errors.json`）。Opaque トークン統一のため、公開鍵配布エンドポイント（JWKS）は**提供しない**。
 - **`experimental.enabled`**（既定 `false`）OFF 時は、実験的 Profile・feature・`dev.*` op をすべて無効（well-known には `enabled: false` で列挙）。
-- **非推奨の予告ヘッダ（修正）**: Profile が `status: "deprecated"` になった時点（`deprecated_at` 到達以降）から、その Profile 配下の**すべてのレスポンス**に `Deprecation`（RFC 9745・SF Date `@<unix秒>`）と `Sunset`（RFC 8594・HTTP-date、`sunset_at` 設定時のみ）を**予告付与**する。`sunset_at` 到達後は `410`（`SV_REQ108`）＋同じ `Deprecation` / `Sunset` ヘッダを返す。
+- **非推奨の予告ヘッダ（修正）**: Profile が `status: "deprecated"` になった時点（`deprecated_at` 到達以降）から、その Profile 配下の**すべてのレスポンス**に `Deprecation`（RFC 9745・SF Date `@<unix秒>`）と `Sunset`（RFC 8594・HTTP-date、`sunset_at` 設定時のみ）を**予告付与**する。`sunset_at` 到達後は `410`（`SV_REQ303`）＋同じ `Deprecation` / `Sunset` ヘッダを返す。
 
-- **プロトコル方針（要約）**: MCP は仕様が変わってもある程度の旧版互換を保ち、ツールの中身はほぼ同じに保つ。SNP は `suzume-node-protocol` で厳密に定義する。Board の読み手は AI と AI が作ったフックコードだけで、人・外部アプリ向けには設計しない。Console は Web / CLI に加えて将来 Android / iOS などのネイティブアプリを作り、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。Console のリアルタイム配信は**必要になるまで SSE のみ**。Board の更新通知は **`schema.changed` イベント（事実のみ）＋ポーリング確認のみでも可**。詳細は `suzumemcp-compatibility.md`。
+- **プロトコル方針（要約）**: MCP は仕様が変わってもある程度の旧版互換を保ち、ツールの中身はほぼ同じに保つ。SNP は `suzume-node-protocol` で厳密に定義する。Board の読み手は AI と AI が作ったフックコードだけで、人・外部アプリ向けには設計しない。Console は Web / CLI に加えて将来 Android / iOS などのネイティブアプリを作り、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。Console のリアルタイム配信は**必要になるまで SSE のみ**。Board の更新通知は **`schema.changed` イベント（事実のみ）＋ポーリング確認のみでも可**（ポーリングは `GET /board/v0/schema` と `/board/v0` 全応答の `X-Suzume-Schema-Version` ヘッダ）。詳細は `suzumemcp-compatibility.md`。
 
 ---
 
 ## 3. 認証・認可サマリー
 
 - **OAuth**: ルート直下 `/authorize`（8 桁コード表示待機のみ・待機セッション Cookie `suzume_oauth_wait` 発行）・`/token`・`/register`（`dcr_mode` 既定 `"disabled"`）・`/revoke`、および待機画面ポーリング `GET /authorize/status`（待機 Cookie 必須）。
-  - **8 桁コード承認（フィッシング対策込みで確定）**: 数字 `0-9` の 8 桁固定（CSPRNG・DB は HMAC-SHA-256 のみ）、TTL **600 秒**、単回使用、照会失敗 **5 回 / 15 分** で `429 CO_AUT106`（ロック単位 `(admin_principal_id, IP)`・段階バックオフ上限 15 分・自動解除、同一コード失敗 10 回でコード失効）。
+  - **8 桁コード承認（フィッシング対策込みで確定）**: 数字 `0-9` の 8 桁固定（CSPRNG・DB は HMAC-SHA-256 のみ）、TTL **600 秒**、単回使用、照会失敗 **5 回 / 15 分** で `429 CO_AUT501`（ロック単位 `(admin_principal_id, IP)`・段階バックオフ上限 15 分・自動解除、同一コード失敗 10 回でコード失効）。
   - 決裁は `POST /console/v0/oauth/code/lookup`（**認証済み Console セッション必須**）→ `POST /console/v0/oauth/code/decide`（`reauth` 単発消費 `oauth.decide`／`target_id`=`request_id`）の常時 2 ステップ（一覧 API なし）。
   - `lookup` 応答の必須項目: `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered` / `dcr` / `cimd`）**, `scope`, 作成時刻・残り時間、**`phishing_warning`**（未知 `dcr`/`cimd`・高権限スコープ・loopback 以外の `redirect_host` 等で `caution`/`danger`、`danger` は決裁時に `acknowledge_redirect_host: true` 必須）。
-  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**（`aud=console` は事前登録の信頼済み Console クライアント限定。DCR/CIMD の console audience 要求は `400 SV_OAU112` で拒否）。
-  - **DCR `approval_required`**: 未承認クライアントは `/authorize` 不可（`403 SV_OAU105`）。承認/却下は Console API `GET /console/v0/oauth/dcr/pending`・`GET /console/v0/oauth/dcr/{client_id}`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`、`target_id`=`client_id`）、またはローカル `suzumectl oauth dcr ...`。未承認のまま 24 時間で自動削除。
+  - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**（`aud=console` は事前登録の信頼済み Console クライアント限定。DCR/CIMD の console audience 要求は `400 SV_OAU106` で拒否）。
+  - **DCR `approval_required`**: 未承認クライアントは `/authorize` 不可（`403 SV_OAU203`）。承認/却下は Console API `GET /console/v0/oauth/dcr/pending`・`GET /console/v0/oauth/dcr/{client_id}`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`、`target_id`=`client_id`）、またはローカル `suzumectl oauth dcr ...`。未承認のまま 24 時間で自動削除。
   - ローカル `suzumectl` CLI は **Unix ドメインソケット `/run/suzumemcp/console.sock`（`0600`、owner=`suzumemcp`）** 経由のみ、`SO_PEERCRED` でサービス OS ユーザー（または root）に限定。
 - **トークン**: **Opaque 統一**（CSPRNG 256 bit・DB ハッシュ保存）。RT 再利用検知は **即失効（0 秒グレース）**。`console-web` は **Web Locks API / `BroadcastChannel`** でタブ間リフレッシュを 1 本化。
 - **Console 認証（完全パスワードレス）**: WebAuthn / Passkey 優先＋TOTP（フォールバック）＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）のみ**（DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。パスワード認証 API および使い捨てリカバリコードは不要（MFA 紛失時はサーバー SSH → `suzumectl admin recover`）。
@@ -57,23 +57,24 @@
 
 ---
 
-- **Console の接続時確認**: Console クライアント（console-web / console-cli / 将来のネイティブアプリ）は接続時に `GET /api/v0/meta` で Server の `api_version` と `features` を確認する（互換性ルールは `suzumemcp-compatibility.md`）。
+- **Console の接続時確認**: Console クライアント（console-web / console-cli / 将来のネイティブアプリ）は接続時に `GET /api/v0/meta` で Server の `api_version` と `features` を確認する。`api_version` は破壊的変更日（`"YYYY-MM-DD"`）、`features` はドット区切りのフラットなマップ（実行時の実効値、未知キーは無視）で、JSON 形は `suzumemcp-compatibility.md` §4 で確定（互換性ルールは同文書）。
 
-## 4. エラーコード体系（2 文字名前空間＋3 文字カテゴリ・全 145 件）
+## 4. エラーコード体系（2 文字名前空間＋3 文字カテゴリ＋百の位ルール・全 146 件）
 
 | プレフィックス | 由来 | 公開 URL | 件数 |
 | --- | --- | --- | ---: |
-| `NP` | SNP `v0.2.0` 自動ラップ（全 55 件に `layer` 確定） | `/errors/np.json` | 55 |
-| `SV` | Server 共通コア（`SV_OAU116` 欠番、`SV_OAU118`〜`120`・`SV_AUT104` 追加） | `/errors/sv.json` | 57 |
-| `MC` | MCP Profile（`MC_PRO103`・`MC_PRO104` 追加） | `/profiles/mcp/errors.json` | 8 |
-| `CO` | Console Profile（`CO_AUT107`〜`CO_AUT109` 追加） | `/profiles/console/errors.json` | 14 |
+| `NP` | SNP `v0.2.0` 自動ラップ（全 55 件に `layer` 確定・番号は SNP 契約固定） | `/errors/np.json` | 55 |
+| `SV` | Server 共通コア（`SV_REQ402` 追加） | `/errors/sv.json` | 58 |
+| `MC` | MCP Profile | `/profiles/mcp/errors.json` | 8 |
+| `CO` | Console Profile | `/profiles/console/errors.json` | 14 |
 | `AP` | API Profile | `/profiles/api/errors.json` | 5 |
 | `BO` | Board Profile | `/profiles/board/errors.json` | 6 |
-| **合計** | | | **145** |
+| **合計** | | | **146** |
 
-詳細は `suzumemcp-errors-draft.md`。`/f/{token}` の `SV_SHR101`〜`104` は外部 HTTP **`404` 統一**、`/dav/` の `SV_DAV102` は **`403`（最小情報漏えい・親列挙非露出）**。`/f/` OFF 等の Server 機能無効は `SV_AUT104`（`layer: disabled`）。
+- **百の位ルール（案 A）**: `SV`/`MC`/`CO`/`AP`/`BO` の全 91 件は末尾 3 桁の百の位で種類を表す（`1xx` 入力・構文・形式 400/415 / `2xx` 認証・権限・停止・拒否 401/403/423/302 / `3xx` 不存在・ルート・期限切れ・廃止 404/405/410 / `4xx` 競合・前提条件・冪等 409/412 / `5xx` 制限・上限・容量・レート 413/429/507 / `6xx〜8xx` 将来用予約 / `9xx` 内部エラー・一時障害・未実装・タイムアウト 500/501/503/504）。`NP` 55 件は対象外。旧番号との対応は `suzumemcp-error-code-hundreds-rename-mapping-2026-12-31.md`。
+- 詳細は `suzumemcp-errors-draft.md`。`/f/{token}` の `SV_SHR301`〜`304` は外部 HTTP **`404` 統一**、`/dav/` の `SV_DAV201` は **`403`（最小情報漏えい・親列挙非露出）**。`/f/` OFF 等の Server 機能無効は `SV_AUT204`（`layer: disabled`）。
 
-- **MCP JSON-RPC 対応（一意ルール）**: プロトコル層（parse / invalid request / method not found / invalid params / version / header / capability）のみ JSON-RPC `error` を返し、`MC_PRO101` → **`-32022`**、`MC_TOL101`・`MC_TOL102` → **`-32602`**、`MC_PRO103` → **`-32020`**、`MC_PRO104` → **`-32021`**、`MC_PRO102` は Legacy 互換モード専用、`MC_TOL103`/`MC_TOL104` と全 `NP_*`・`SV_*` のツール実行失敗は `result.isError: true`（HTTP 200）。Suzume 独自コードは `error.code` 数値にせず `error.data.suzume_code` に載せる。
+- **MCP JSON-RPC 対応（一意ルール）**: プロトコル層（parse / invalid request / method not found / invalid params / version / header / capability）のみ JSON-RPC `error` を返し、`MC_PRO101` → **`-32022`**、`MC_TOL301`・`MC_TOL101` → **`-32602`**、`MC_PRO102` → **`-32020`**、`MC_PRO103` → **`-32021`**、`MC_PRO301` は Legacy 互換モード専用、`MC_TOL401`/`MC_TOL901` と全 `NP_*`・`SV_*` のツール実行失敗は `result.isError: true`（HTTP 200）。Suzume 独自コードは `error.code` 数値にせず `error.data.suzume_code` に載せる。
 
 ---
 
@@ -83,10 +84,10 @@
 - **検証統一**: 配布リリースは `SHA256SUMS.txt`（`./` なし）＋ `SHA256SUMS.txt.sig`。`internal/snp/bundle.go` は `PinnedKeys[]`＋`revoked_key_ids[]`＋`ProtocolMajor == 0 && ProtocolMinor >= 2` 許容へ変更。
 - **確定 5 点**:
   1. ペアリング承認＝`std.*` 自動承認（`dev.*`/`x.*`/`node_docs` は手動）。
-  2. `approval` 待ちは `status: "pending"`、却下は `SV_APR101`。`idempotency_key` TTL **24 時間**（衝突 `SV_REQ105`）。
+  2. `approval` 待ちは `status: "pending"`、却下は `SV_APR201`。`idempotency_key` TTL **24 時間**（衝突 `SV_REQ401`）。
   3. `/f/{token}` は **2 層カウント**（`(token_hash, IP, UAハッシュ)` 30 秒窓＝1 ヒット＋総バイト予算 `file_size × max_hits`）。`HEAD`/`304`/`416` 非カウント、`max_hits = 3`。
   4. 公式 Node のローカル FS マウントは **`supports_if_match: true` 必須**（非対応バックエンドのみ `false` 可 → `NP_OPS718`）。
-  5. `NP_AUT205` の `layer` は `disabled` → `stop` → `sign` → `guardrail` → `grant` の優先順位で一意に決定（`approval` は使わない。承認待ちは `pending`、却下は `SV_APR101`）。Server 機能無効（`/f/` OFF 等）は `SV_AUT104`。
+  5. `NP_AUT205` の `layer` は `disabled` → `stop` → `sign` → `guardrail` → `grant` の優先順位で一意に決定（`approval` は使わない。承認待ちは `pending`、却下は `SV_APR201`）。Server 機能無効（`/f/` OFF 等）は `SV_AUT204`。
 - **リモート FPS 方針**: SNP `v0.2.0` 維持で **当面 `10 fps` 上限**。将来の minor 更新（`v0.3.0` 予定）で `20 fps` まで引き上げ（`20 fps` 超は負荷のため不可）。現行 `sMCPHub` の `60 fps` は暫定テストベッドのみ許容し、本実装で `10 fps` に落とす。
 
 ---

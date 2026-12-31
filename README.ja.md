@@ -26,7 +26,7 @@
 - 🪪 **OAuth 2.0＆Opaque トークン** — Access / Refresh Token はすべて Opaque（CSPRNG 256 bit・DB にはハッシュのみ保存）。RFC 8707 `resource` による Audience 分離を強制し、Refresh Token の再利用検知時はトークンファミリー全体を即時失効します。
 - 🔐 **完全パスワードレスの管理者認証** — WebAuthn / Passkey 優先、TOTP フォールバック、端末鍵 ECDSA P-256（DPoP `ES256` ／ RFC 9421 `tag: "suzume-console"`）。重要操作には `target_id` に紐づく単発消費の `reauth` が必須です。
 - 🧩 **4 つの標準 Profile** — MCP・Console・API・Board。それぞれ `/.well-known/suzume-mcp` と `/profiles/{id}/` 配下にマニフェストとエラーカタログを持ちます。
-- ⚠️ **統一エラーカタログ** — 6 名前空間・全 145 件（`NP` 55・`SV` 57・`MC` 8・`CO` 14・`AP` 5・`BO` 6）を `XX_XXX000` 形式で体系化しています。
+- ⚠️ **統一エラーカタログ** — 6 名前空間・全 146 件（`NP` 55・`SV` 58・`MC` 8・`CO` 14・`AP` 5・`BO` 6）を `XX_XXX000` 形式で体系化しています。
 - 🛟 **多層ガードレール** — 評価順は `disabled` / `stops` / `signs` ＞ `guardrails` ＞ `grants` ＞ 既定拒否。緊急停止とキルスイッチは即時に適用されます。
 
 ## 🧭 Profile 一覧
@@ -45,7 +45,7 @@
 | [`docs/suzumemcp-architecture-master.md`](docs/suzumemcp-architecture-master.md) | 親文書：Profile・認証・エラー名前空間・署名運用・確定事項 |
 | [`docs/suzumemcp-spec-oauth-and-files.md`](docs/suzumemcp-spec-oauth-and-files.md) | OAuth・完全パスワードレス Console 認証・`reauth`・POSIX ファイルシステム |
 | [`docs/suzumemcp-spec-v0.1.md`](docs/suzumemcp-spec-v0.1.md) | 機能一覧・エンドポイント一覧・MCP ツール・`std.*` 22 操作写像 |
-| [`docs/suzumemcp-errors-draft.md`](docs/suzumemcp-errors-draft.md) | エラーコード体系：全 145 件の name・layer・HTTP ステータス・再試行可否 |
+| [`docs/suzumemcp-errors-draft.md`](docs/suzumemcp-errors-draft.md) | エラーコード体系：全 146 件の name・layer・HTTP ステータス・再試行可否 |
 | [`docs/suzumemcp-profile-schema-draft.json`](docs/suzumemcp-profile-schema-draft.json) | `/.well-known/suzume-mcp` 索引と 4 Profile の `profile.json` サンプル |
 | [`docs/snp-fps-roadmap-note.md`](docs/snp-fps-roadmap-note.md) | Suzume Node Protocol のリモート FPS 方針メモ（現行上限 10 fps・minor `v0.3.0` で 20 fps） |
 | [`docs/suzumemcp-compatibility.md`](docs/suzumemcp-compatibility.md) | 互換性ルール・プロトコル別方針（MCP / SNP / Board / Console）・`GET /api/v0/meta` の確認・イベントとフック |

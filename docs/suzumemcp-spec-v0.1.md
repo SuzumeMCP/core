@@ -1,7 +1,7 @@
 # SuzumeMCP 完全版 機能一覧・エンドポイント一覧（確定版 v0.1）
 
 更新日: 2026-12-31  
-改訂内容: 第三者レビュー指摘・ユーザー確定決定（完全パスワードレス、Opaque トークン統一、ECDSA P-256、エラー 145 件、`reauth` 分離、`/f/` 2 層＆404 統一、`/dav/` 403＆非露出、MCP `2026-07-28`＋legacy 3 版、`guides_*` 標準 / `ai_*` オプション、当面 10 fps・将来 minor 20 fps）に加え、**Claude たん追加レビュー 6 領域**（MCP JSON-RPC コード修正・8 桁コードのフィッシング対策・NP `layer` 確定・`Deprecation` 予告付与・DCR `approval_required` 承認 API・`SV_OAU102` の `resource_metadata`）を全反映済み。  
+改訂内容: 第三者レビュー指摘・ユーザー確定決定（完全パスワードレス、Opaque トークン統一、ECDSA P-256、エラー 146 件（百の位ルール・`SV_REQ402` 含む）、`reauth` 分離、`/f/` 2 層＆404 統一、`/dav/` 403＆非露出、MCP `2026-07-28`＋legacy 3 版、`guides_*` 標準 / `ai_*` オプション、当面 10 fps・将来 minor 20 fps）に加え、**Claude たん追加レビュー 6 領域**（MCP JSON-RPC コード修正・8 桁コードのフィッシング対策・NP `layer` 確定・`Deprecation` 予告付与・DCR `approval_required` 承認 API・`SV_OAU202` の `resource_metadata`）を全反映済み。  
 前提: 既存 MCPHub との後方互換性は考慮しない完全新規設計。Node 側プロトコルは **Suzume Node Protocol (SNP) `v0.2.0`**（`/node/v0`、当面 `live_options.fps` 上限 10）に準拠し、将来の minor 更新（`v0.3.0` 予定）で上限 20 fps へ引き上げる方針（`snp-fps-roadmap-note.md`）。
 
 ---
@@ -24,27 +24,27 @@
   - AI / クライアント登録: OAuth 2.0（事前登録 `client_id`+`secret`、および DCR/CIMD＋PKCE `S256` 必須・`plain` 拒否）。RFC 8707 `resource` による Audience 分離を強制し、`/mcp`・`/api/v0`・`/dav/` 間のトークン流用を禁止する。
   - 管理者（Console: WebUI / CLI / 将来のネイティブアプリ）: **完全パスワードレス**な Console 認証（WebAuthn/Passkey 優先＋TOTP フォールバック＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）**。DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。重要操作は `POST /console/v0/auth/reauth`（`X-Suzume-Reauth`）必須。リカバリコードは不要（サーバー SSH → `suzumectl admin recover`）。
   - トークン形式: 全 Access / Refresh Token を **Opaque トークン**（CSPRNG 256 bit・DB ハッシュ保存）に統一。JWT は使わず、公開鍵配布エンドポイント（JWKS）も提供しない。
-  - **OAuth 承認・DCR**: 8 桁コードは数字 `0-9` の 8 桁固定（CSPRNG・HMAC-SHA-256 保存）・TTL 600 秒・単回使用・照会失敗 5 回 / 15 分で `429 CO_AUT106`（単位 `(admin_principal_id, IP)`・上限 15 分で自動解除）。`lookup` は認証済み Console セッション必須で、`client_name` / `redirect_uri` / `redirect_host` / `resource`（`aud`）/ `registration_method`（`pre_registered` / `dcr` / `cimd`）/ `scope` / 作成時刻・残り時間 / `phishing_warning` を必ず返す。**DCR / CIMD クライアントには `aud=console` を絶対に発行しない**。DCR `approval_required` は Console API（`GET /console/v0/oauth/dcr/pending`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`、`reauth` 単発消費 `oauth.decide`）で承認し、承認前の `/authorize` は `403 SV_OAU105`。待機画面は `HttpOnly; Secure; SameSite=Lax` Cookie `suzume_oauth_wait` と `GET /authorize/status` で承認結果と紐付け、ローカル `suzumectl` CLI は `/run/suzumemcp/console.sock`（`0600`・owner `suzumemcp`・`SO_PEERCRED`）で OS ユーザーを限定する。詳細は `suzumemcp-spec-oauth-and-files.md` §1。
+  - **OAuth 承認・DCR**: 8 桁コードは数字 `0-9` の 8 桁固定（CSPRNG・HMAC-SHA-256 保存）・TTL 600 秒・単回使用・照会失敗 5 回 / 15 分で `429 CO_AUT501`（単位 `(admin_principal_id, IP)`・上限 15 分で自動解除）。`lookup` は認証済み Console セッション必須で、`client_name` / `redirect_uri` / `redirect_host` / `resource`（`aud`）/ `registration_method`（`pre_registered` / `dcr` / `cimd`）/ `scope` / 作成時刻・残り時間 / `phishing_warning` を必ず返す。**DCR / CIMD クライアントには `aud=console` を絶対に発行しない**。DCR `approval_required` は Console API（`GET /console/v0/oauth/dcr/pending`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`、`reauth` 単発消費 `oauth.decide`）で承認し、承認前の `/authorize` は `403 SV_OAU203`。待機画面は `HttpOnly; Secure; SameSite=Lax` Cookie `suzume_oauth_wait` と `GET /authorize/status` で承認結果と紐付け、ローカル `suzumectl` CLI は `/run/suzumemcp/console.sock`（`0600`・owner `suzumemcp`・`SO_PEERCRED`）で OS ユーザーを限定する。詳細は `suzumemcp-spec-oauth-and-files.md` §1。
   - RO WebDAV: スコープ限定アプリパスワード（Basic Auth + HTTPS 必須 + ブルートフォース防御）。
 
-### 1.1 統一エラー構造と `errors.json` 対応（全 145 件）
-正本は `suzumemcp-errors-draft.md`。SNP `v0.2.0` の `error_object` 必須 3 項目（**`code`・`name`・`retryable`**）を維持し、Server 拡張として **`layer`・`http_status`** を追加する（Server 返却時の SNP コードには **`NP_`** を前置。`/node/v0` のみ SNP 原文）。
+### 1.1 統一エラー構造と `errors.json` 対応（全 146 件）
+正本は `suzumemcp-errors-draft.md`。`SV`/`MC`/`CO`/`AP`/`BO` は番号の百の位で種類を表す（`1xx` 入力・形式 / `2xx` 認証・権限・拒否 / `3xx` 不存在・期限切れ / `4xx` 競合・前提条件 / `5xx` 制限・上限 / `6xx〜8xx` 将来用予約 / `9xx` 内部・一時障害）。`NP` 55 件は SNP 契約固定で対象外。SNP `v0.2.0` の `error_object` 必須 3 項目（**`code`・`name`・`retryable`**）を維持し、Server 拡張として **`layer`・`http_status`** を追加する（Server 返却時の SNP コードには **`NP_`** を前置。`/node/v0` のみ SNP 原文）。
 
 | `layer` | 該当コード（例） | 用途 |
 | :--- | :--- | :--- |
-| `disabled` | `NP_AUT205`（`disabled[]` 時）/ `SV_AUT103` / `SV_AUT104` | `disabled[]`・Server 機能フラグによる既定拒否（`/f/` OFF は `SV_AUT104`） |
-| `stop` | `NP_AUT207` / `NP_AUT205`（stop 時）/ `SV_GRD103` | 緊急停止ルールによる拒否 |
-| `grant` | `NP_AUT205`（grant 時）/ `SV_AUT101` / `SV_AUT102` / `SV_DAV102` / `CO_AUT101` / `BO_AUT101` | 権限不足・Audience 不一致・既定拒否 |
-| `guardrail` | `NP_AUT205`（guardrail 時）/ `NP_OPS701` / `NP_OPS702` / `NP_OPS711` / `NP_OPS715` / `SV_GRD101` / `SV_GRD102` | `deny_paths`・symlink 脱出・`command_rules` 拒否 |
+| `disabled` | `NP_AUT205`（`disabled[]` 時）/ `SV_AUT203` / `SV_AUT204` | `disabled[]`・Server 機能フラグによる既定拒否（`/f/` OFF は `SV_AUT204`） |
+| `stop` | `NP_AUT207` / `NP_AUT205`（stop 時）/ `SV_GRD203` | 緊急停止ルールによる拒否 |
+| `grant` | `NP_AUT205`（grant 時）/ `SV_AUT201` / `SV_AUT202` / `SV_DAV201` / `CO_AUT201` / `BO_AUT201` | 権限不足・Audience 不一致・既定拒否 |
+| `guardrail` | `NP_AUT205`（guardrail 時）/ `NP_OPS701` / `NP_OPS702` / `NP_OPS711` / `NP_OPS715` / `SV_GRD201` / `SV_GRD202` | `deny_paths`・symlink 脱出・`command_rules` 拒否 |
 | `sign` | `NP_JOB503` (`RESOURCE_BUSY`) / `NP_AUT205`（表札 `forbidden` 時） | 表札（`in_use` / `forbidden`）および排他ロック競合 |
-| `approval` | `NP_JOB502` / `SV_APR101`〜`104`（承認待ちは非エラー `status: "pending"`） | 人の明示承認が必要な操作・承認却下・未承認操作定義 |
-| `rate_limit` | `NP_SYS801` / `SV_SYS101` / `BO_SYS101` (`retryable: true`) | レート上限超過 |
+| `approval` | `NP_JOB502` / `SV_APR201`・`SV_APR301`/`302`・`SV_APR401`（承認待ちは非エラー `status: "pending"`） | 人の明示承認が必要な操作・承認却下・未承認操作定義 |
+| `rate_limit` | `NP_SYS801` / `SV_SYS501` / `BO_SYS501` (`retryable: true`) | レート上限超過 |
 | `quota_node` | `NP_SYS802` (`QUOTA_EXCEEDED`, HTTP 429, `retryable: false`) | Node 固有クォータ・予算超過（`std.model.generate` 等） |
-| `quota_server` | `SV_FIL106` / `NP_DAT605` (`INSUFFICIENT_STORAGE`, HTTP 507, `retryable: false`) | Server CAS 保存容量上限（`limits.storage_max_bytes`） |
-| `protocol` | `TRN*` / `CRP*` / `ENC*` / `DAT*` / `OPS*`（上記以外）/ `AUT201`〜`204`・`AUT206`・`JOB501`/`504`〜`506`・`SYS803`/`804` 等 | SNP プロトコル・署名・E2EE・文字コード・パラメータエラー（例: `supports_if_match: false` 時の `NP_OPS718`、`if_match` 不一致の `412 SV_FIL103` / `NP_DAT603`） |
+| `quota_server` | `SV_FIL501` / `NP_DAT605` (`INSUFFICIENT_STORAGE`, HTTP 507, `retryable: false`) | Server CAS 保存容量上限（`limits.storage_max_bytes`） |
+| `protocol` | `TRN*` / `CRP*` / `ENC*` / `DAT*` / `OPS*`（上記以外）/ `AUT201`〜`204`・`AUT206`・`JOB501`/`504`〜`506`・`SYS803`/`804` 等 | SNP プロトコル・署名・E2EE・文字コード・パラメータエラー（例: `supports_if_match: false` 時の `NP_OPS718`、`if_match` 不一致の `412 SV_FIL402` / `NP_DAT603`） |
 
 - **`NP_AUT205` の `layer` は一意に判定**: `disabled` → `stop` → `sign` → `guardrail` → `grant` の優先順位で最初に該当した原因を採用（`approval` は使わない）。
-- **MCP JSON-RPC**: `MC_PRO101` → `-32022`、`MC_TOL101` / `MC_TOL102` → `-32602`、`MC_PRO103` → `-32020`、`MC_PRO104` → `-32021`。`MC_PRO102` は Legacy 互換モード専用。ツール実行失敗（`MC_TOL103`/`MC_TOL104`・全 `NP_*`・`SV_*`）は `result.isError: true`（HTTP 200）。
+- **MCP JSON-RPC**: `MC_PRO101` → `-32022`、`MC_TOL301` / `MC_TOL101` → `-32602`、`MC_PRO102` → `-32020`、`MC_PRO103` → `-32021`。`MC_PRO301` は Legacy 互換モード専用。ツール実行失敗（`MC_TOL401`/`MC_TOL901`・全 `NP_*`・`SV_*`）は `result.isError: true`（HTTP 200）。
 
 ---
 
@@ -61,15 +61,15 @@
 | GET | `/.well-known/suzume-mcp` | public | 4 Profile 索引（正本は `/profiles/{id}/profile.json`） |
 | GET | `/profiles/{id}/profile.json` | public | 各 Profile マニフェスト（`mcp`/`console`/`api`/`board`） |
 | GET | `/profiles/{id}/errors.json` | public | 各 Profile エラーカタログ |
-| GET | `/errors/sv.json` | public | Server 共通エラーカタログ（57 件） |
+| GET | `/errors/sv.json` | public | Server 共通エラーカタログ（58 件） |
 | GET | `/errors/np.json` | public | SNP ラップエラーカタログ（55 件） |
 | GET | `/.well-known/oauth-protected-resource/api` | public | `/api/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/oauth-protected-resource/board` | public | `/board/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/oauth-authorization-server` | public | OAuth 認可サーバーメタデータ（RFC 9207 `iss` 含む） |
-| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU105`・`/token` は `401 SV_OAU109`。未承認 24 時間で自動削除**。**DCR で console audience（`resource` / `scope`）を要求する登録は `400 SV_OAU112` で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化 |
-| GET | `/authorize` | public | OAuth 認可リクエスト受付。**8 桁コード（数字 `0-9`・CSPRNG・TTL 600 秒・単回）のみを表示して待機**（承認前は認可コード・トークンを発行しない。PKCE `S256` 必須・`plain` 拒否、`redirect_uri` 完全一致、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。待機セッション Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB はハッシュ保存）を発行し、待機画面と承認結果を紐付ける。**DCR / CIMD クライアントの `resource=console` 要求は `400 SV_OAU112` で拒否** |
-| GET | `/authorize/status` | public（待機セッション Cookie 必須） | 待機画面のポーリング。`?request_id=<opaque_id>`＋一致した `suzume_oauth_wait` Cookie のときだけ `pending` / `approved` / `denied` / `expired` を返す（不一致・欠落は `404 SV_OAU107`）。結果配信は 1 回限りで Cookie 失効 |
-| POST | `/token` | クライアント認証 / PKCE / DPoP | Opaque トークン発行・リフレッシュトークンローテーション（**再利用検知時は 0 秒グレースでファミリー全体を即失効**、`SV_OAU103`） |
+| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU203`・`/token` は `401 SV_OAU205`。未承認 24 時間で自動削除**。**DCR で console audience（`resource` / `scope`）を要求する登録は `400 SV_OAU106` で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化 |
+| GET | `/authorize` | public | OAuth 認可リクエスト受付。**8 桁コード（数字 `0-9`・CSPRNG・TTL 600 秒・単回）のみを表示して待機**（承認前は認可コード・トークンを発行しない。PKCE `S256` 必須・`plain` 拒否、`redirect_uri` 完全一致、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。待機セッション Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB はハッシュ保存）を発行し、待機画面と承認結果を紐付ける。**DCR / CIMD クライアントの `resource=console` 要求は `400 SV_OAU106` で拒否** |
+| GET | `/authorize/status` | public（待機セッション Cookie 必須） | 待機画面のポーリング。`?request_id=<opaque_id>`＋一致した `suzume_oauth_wait` Cookie のときだけ `pending` / `approved` / `denied` / `expired` を返す（不一致・欠落は `404 SV_OAU301`）。結果配信は 1 回限りで Cookie 失効 |
+| POST | `/token` | クライアント認証 / PKCE / DPoP | Opaque トークン発行・リフレッシュトークンローテーション（**再利用検知時は 0 秒グレースでファミリー全体を即失効**、`SV_OAU101`） |
 | POST | `/revoke` | クライアント認証 | トークン失効（RFC 7009） |
 
 - **CIMD SSRF 防御**: `client_id` URL 取得時は HTTPS 必須、内部 IP 遮断（接続直前検証）、リダイレクト拒否、サイズ・タイムアウト上限、`Content-Type` 検証を必須とする。
@@ -147,11 +147,11 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | 主体管理 | GET | `/console/v0/tokens` | 全トークン一覧 |
 | 主体管理 | GET | `/console/v0/sessions` | セッション一覧 |
 | 主体管理 | DELETE | `/console/v0/sessions/{id}` | セッション強制終了 |
-| OAuth 管理 | POST | `/console/v0/oauth/code/lookup` | 8 桁承認コードの照会（**認証済み Console セッション必須**。一覧 API 廃止。応答必須項目: `request_id`, `client_id`, `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered`/`dcr`/`cimd`）**, `scope`, `created_at`, `expires_at`, `remaining_sec`, **`phishing_warning`**。失敗 5 回 / 15 分・単位 `(admin_principal_id, IP)` で `429 CO_AUT106`） |
+| OAuth 管理 | POST | `/console/v0/oauth/code/lookup` | 8 桁承認コードの照会（**認証済み Console セッション必須**。一覧 API 廃止。応答必須項目: `request_id`, `client_id`, `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered`/`dcr`/`cimd`）**, `scope`, `created_at`, `expires_at`, `remaining_sec`, **`phishing_warning`**。失敗 5 回 / 15 分・単位 `(admin_principal_id, IP)` で `429 CO_AUT501`） |
 | OAuth 管理 | POST | `/console/v0/oauth/code/decide` | 8 桁承認コードの決裁（`approve` / `deny`、`reauth` 単発消費必須・`target_id`=`request_id`。`phishing_warning.level == "danger"` のときは `acknowledge_redirect_host: true` 必須） |
 | OAuth 管理 | GET | `/console/v0/oauth/dcr/pending` | 未承認 DCR クライアント一覧（`dcr_mode: "approval_required"`、認証済み Console セッション必須。`client_id` / `client_name` / `redirect_uris` / `redirect_hosts` / `scope` / `registration_method` / `created_at` / `expires_at` / `remaining_sec` / `phishing_warning`） |
 | OAuth 管理 | GET | `/console/v0/oauth/dcr/{client_id}` | 未承認 DCR クライアント詳細（登録メタデータ＋警告） |
-| OAuth 管理 | POST | `/console/v0/oauth/dcr/{client_id}/approve` | DCR クライアント承認（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`・`target_id`=`client_id`。承認前は `/authorize` が `403 SV_OAU105`） |
+| OAuth 管理 | POST | `/console/v0/oauth/dcr/{client_id}/approve` | DCR クライアント承認（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`・`target_id`=`client_id`。承認前は `/authorize` が `403 SV_OAU203`） |
 | OAuth 管理 | POST | `/console/v0/oauth/dcr/{client_id}/deny` | DCR クライアント却下（同上の認証＋`reauth`。登録は即時削除） |
 | OAuth 管理 | GET | `/console/v0/oauth/clients` | OAuth クライアント一覧 |
 | OAuth 管理 | GET | `/console/v0/oauth/clients/{id}` | OAuth クライアント詳細 |
@@ -237,7 +237,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 `/api/v0` は `meta`・`events`（フックが読む `/api/v0/events` を含む）・分割アップロードのために残す。
 | Method | Path | 認証 | 役割・要件 |
 | :--- | :--- | :--- | :--- |
-| GET | `/api/v0/meta` | public | Server バージョン・`api_version`・`features`（機能フラグ概要）。Console は接続時にここで API 版と機能を確認する（詳細は `suzumemcp-compatibility.md`） |
+| GET | `/api/v0/meta` | public | Server バージョン・`api_version`（破壊的変更日 `"YYYY-MM-DD"`）・`profiles`・`features`（ドット区切りフラットマップの実効値）・`limits`・`time`。`Cache-Control: no-store`・認証不要。Console は接続時にここで API 版と機能を確認する（確定 JSON 形は `suzumemcp-compatibility.md` §4） |
 | GET | `/api/v0/events` | 主体トークン / OAuth Bearer（`aud=api`） | **`wake_policy: "poll"` 用**および AI 側フック用の差分イベント取得（`briefing(after=<seq>)` と完全同一スキーマ・カーソル、`stream_epoch` / `limit` / `has_more` / `next_seq` / `resync_required`）。ロングポーリング最大待機は Cloudflare Tunnel 100 秒未満（例: 30〜60 秒） |
 | POST | `/api/v0/uploads` | OAuth Bearer（`aud=api`） / 主体トークン | 分割アップロード開始（Cloudflare Tunnel 100 MB 上限回避） |
 | PUT | `/api/v0/uploads/{id}/parts/{n}` | OAuth Bearer（`aud=api`） / 主体トークン | チャンク送信（100 MB 未満） |
@@ -246,8 +246,13 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 
 ### 2.6 掲示板・AI メール（`/board/v0` — Board Profile・標準 `mandatory: true`）
 Board の読み手は **AI と AI が作ったフックコード**だけで、人・外部アプリ向けには設計しない。Board の更新通知は **`schema.changed` イベント**（形式が変わった事実のみを伝え、AI への命令は書かない）＋**ポーリング確認のみでも可**。既存の `board.updated`（投稿・スレッドなど内容の差分イベント）とは役割を分ける。
+
+- **`schema.changed` の確定形**（2026-12-31 ユーザー承認・詳細は `suzumemcp-compatibility.md` §5）: 共通エンベロープ `{seq, stream_epoch, type, created_at, data}`、`data` は `{profile, schema, schema_version, previous_schema_version, compat, changes[], announced_at}`。`compat` は `"additive"` / `"breaking"`、`changes[].kind` は閉じた列挙（`field_added` / `field_removed` / `field_renamed` / `field_type_changed` / `enum_added` / `enum_removed` / `endpoint_added` / `endpoint_removed` / `constraint_changed`）。
+- **ポーリング検知**: `GET /board/v0/schema` が `{schema, schema_version, previous_schema_version, changes[], compat, updated_at, history[]}` を返し、`/board/v0` の全応答に `X-Suzume-Schema-Version` ヘッダを付ける。
+
 | Method | Path | 認証 | 役割 |
 | :--- | :--- | :--- | :--- |
+| GET | `/board/v0/schema` | Opaque 主体トークン / OAuth Bearer / DPoP（`aud=board`） | 現在の Board スキーマ（`schema` / `schema_version` / `previous_schema_version` / `changes[]` / `compat` / `updated_at` / `history[]`）。ポーリング確認用 |
 | GET / POST | `/board/v0/threads` | Opaque 主体トークン / OAuth Bearer / DPoP（`aud=board`） | スレッド一覧・作成 |
 | GET / PATCH / DELETE | `/board/v0/threads/{id}` | 同上 | スレッド詳細・編集・削除 |
 | POST | `/board/v0/threads/{id}/posts` | 同上 | スレッド返信 |
@@ -260,8 +265,8 @@ Board の読み手は **AI と AI が作ったフックコード**だけで、�
 ### 2.7 共有 URL（`/f/{token}`）および RO WebDAV（`/dav/`）
 | Method | Path | 認証 | 役割・セキュリティ要件 |
 | :--- | :--- | :--- | :--- |
-| GET / HEAD | `/f/{token}` | token 自体（public） | CAS 内ファイルのみ配信。トークンは 128–256 bit CSPRNG（DB にはハッシュのみ保存・ログではマスク）・既定 TTL 付き・`/f/` OFF 時は **`SV_AUT104`（`FEATURE_DISABLED`, `layer: disabled`, 403）**。既定 `max_hits = 3`。**2 層カウント**（`(token_hash, IP, UAハッシュ)` 30 秒窓＝1 ヒット＋総バイト予算 `file_size × max_hits`、`HEAD`/`304`/`416` 非カウント、`X-Forwarded-For` は信頼済みプロキシ CIDR 時のみ採用）。**外部未認証応答は `SV_SHR101`〜`104` すべて同一本文 `404` に統一**（管理 API・監査ログでのみ区別）。必須ヘッダー: **`Cache-Control: no-store`**・**`X-Content-Type-Options: nosniff`**・**`Content-Security-Policy: sandbox`**・**`Referrer-Policy: no-referrer`**・**`X-Frame-Options: DENY`**・**`Cross-Origin-Resource-Policy: same-origin`**。画像・動画・音声・厳格許可のプレーンテキストのみ `inline`（`Accept-Ranges: bytes`）、`.html`/`.xhtml`/`.svg`/`.xml`/`.js`/`.css`/バイナリは `attachment` 強制（ファイル名 CRLF 除去）。`?dl=1` で常に `attachment`。大容量動画・恒常配信は Cloudflare Tunnel 規約・タイムアウトに注意し必要なら S3/R2 Node へ逃がす |
-| PROPFIND / GET / HEAD / OPTIONS | `/dav/...` | スコープ限定アプリパスワード（Basic Auth + HTTPS 必須） | 読み取り専用 WebDAV（ブルートフォース防御付き）。`server_file.*` / `node_file.*` 権限で自動フィルタ（権限なし Node・`deny_paths` は列挙に出さない）。`PROPFIND Depth: infinity` は `403` 拒否、`PROPFIND` ボディ上限 64 KiB・XXE 無効化。`OPTIONS` は `DAV: 1`。`PROPPATCH`/`LOCK`/`UNLOCK`/書込系は `405`（`SV_DAV101`）+ `Allow` 応答。権限外直アクセスは **`403`（`SV_DAV102`、`detail` に実パス・`deny_paths`・内部 `node_id` 非露出、親列挙非露出）**。**メール添付の例外閲覧ファイルは非露出**。オフライン・高遅延 Node は短期タイムアウト＋一覧キャッシュで全体ブロックを防止。`desktop.ini` / `._*` 配慮、HTML/SVG 直開き時は `nosniff` + `CSP: sandbox` + `attachment` |
+| GET / HEAD | `/f/{token}` | token 自体（public） | CAS 内ファイルのみ配信。トークンは 128–256 bit CSPRNG（DB にはハッシュのみ保存・ログではマスク）・既定 TTL 付き・`/f/` OFF 時は **`SV_AUT204`（`FEATURE_DISABLED`, `layer: disabled`, 403）**。既定 `max_hits = 3`。**2 層カウント**（`(token_hash, IP, UAハッシュ)` 30 秒窓＝1 ヒット＋総バイト予算 `file_size × max_hits`、`HEAD`/`304`/`416` 非カウント、`X-Forwarded-For` は信頼済みプロキシ CIDR 時のみ採用）。**外部未認証応答は `SV_SHR301`〜`304` すべて同一本文 `404` に統一**（管理 API・監査ログでのみ区別）。必須ヘッダー: **`Cache-Control: no-store`**・**`X-Content-Type-Options: nosniff`**・**`Content-Security-Policy: sandbox`**・**`Referrer-Policy: no-referrer`**・**`X-Frame-Options: DENY`**・**`Cross-Origin-Resource-Policy: same-origin`**。画像・動画・音声・厳格許可のプレーンテキストのみ `inline`（`Accept-Ranges: bytes`）、`.html`/`.xhtml`/`.svg`/`.xml`/`.js`/`.css`/バイナリは `attachment` 強制（ファイル名 CRLF 除去）。`?dl=1` で常に `attachment`。大容量動画・恒常配信は Cloudflare Tunnel 規約・タイムアウトに注意し必要なら S3/R2 Node へ逃がす |
+| PROPFIND / GET / HEAD / OPTIONS | `/dav/...` | スコープ限定アプリパスワード（Basic Auth + HTTPS 必須） | 読み取り専用 WebDAV（ブルートフォース防御付き）。`server_file.*` / `node_file.*` 権限で自動フィルタ（権限なし Node・`deny_paths` は列挙に出さない）。`PROPFIND Depth: infinity` は `403` 拒否、`PROPFIND` ボディ上限 64 KiB・XXE 無効化。`OPTIONS` は `DAV: 1`。`PROPPATCH`/`LOCK`/`UNLOCK`/書込系は `405`（`SV_DAV301`）+ `Allow` 応答。権限外直アクセスは **`403`（`SV_DAV201`、`detail` に実パス・`deny_paths`・内部 `node_id` 非露出、親列挙非露出）**。**メール添付の例外閲覧ファイルは非露出**。オフライン・高遅延 Node は短期タイムアウト＋一覧キャッシュで全体ブロックを防止。`desktop.ini` / `._*` 配慮、HTML/SVG 直開き時は `nosniff` + `CSP: sandbox` + `attachment` |
 
 ---
 
@@ -339,13 +344,13 @@ Board の読み手は **AI と AI が作ったフックコード**だけで、�
 | Server 処理 | `file_search` | 名前・本文検索（禁止設定がない限り `/nodes/` も対象。走査数・総転送量上限・タイムアウト・非同期ジョブ化・キャンセル） |
 | Server 処理 | `file_archive` | アーカイブ作成（上限・タイムアウト・非同期ジョブ化・キャンセル） |
 | Server 処理 | `file_extract` | アーカイブ展開（zip slip 防御、**zip bomb［総量・圧縮比・件数・ネスト］防御、symlink/ハードリンク/特殊ファイル禁止**、上書きポリシー） |
-| Server 処理 | `file_probe` | 軽量メタ解析（ホスト任意利用の `ffprobe` 未導入または非対応形式時は `501 SV_FIL109`） |
+| Server 処理 | `file_probe` | 軽量メタ解析（ホスト任意利用の `ffprobe` 未導入または非対応形式時は `501 SV_FIL901`） |
 | CAS 専用 | `file_versions` | 世代一覧（`/server/` 専用。SNP `v0.2.0` に世代操作なし） |
 | CAS 専用 | `file_restore` | 旧世代へ復元（新しい版として戻す） |
-| CAS 専用 | `file_share_create` | `/f/{token}` 発行（引数: `path`, 任意 `ttl_sec`, `max_hits`［既定 3・上限設定あり］。CAS 内限定、OFF 時 `SV_AUT104`） |
+| CAS 専用 | `file_share_create` | `/f/{token}` 発行（引数: `path`, 任意 `ttl_sec`, `max_hits`［既定 3・上限設定あり］。CAS 内限定、OFF 時 `SV_AUT204`） |
 | CAS 専用 | `file_share_list` | 自分が発行した有効な共有リンク一覧 |
 | CAS 専用 | `file_share_revoke` | 共有リンク失効（`share_id`） |
-| CAS 専用 | `file_stats` | 容量・重複排除クォータ（超過時は HTTP `507` / `SV_FIL106`（Node 透過時は **`NP_DAT605`**）、最新版保護） |
+| CAS 専用 | `file_stats` | 容量・重複排除クォータ（超過時は HTTP `507` / `SV_FIL501`（Node 透過時は **`NP_DAT605`**）、最新版保護） |
 
 ### 3.6 SNP `std.*` 全 22 操作写像（`operations.json` 完全照合済み）
 `std.fs.*`（7 本）は `file_*` に吸収、`std.node.ping` / `info`（2 本）は `briefing` に集約。残る 13 本を以下の通り写像する。

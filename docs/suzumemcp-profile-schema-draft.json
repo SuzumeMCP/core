@@ -20,7 +20,7 @@
         "sunset_header": "Sunset",
         "sunset_rfc": "RFC 8594",
         "sunset_http_status": 410,
-        "sunset_error_code": "SV_REQ108",
+        "sunset_error_code": "SV_REQ303",
         "deprecation_notice_from": "deprecated_at (status == \"deprecated\")",
         "deprecation_header_format": "@<unix-seconds> (RFC 9745 Structured Field Date)",
         "sunset_header_format": "HTTP-date (IMF-fixdate)",
@@ -28,7 +28,7 @@
           "Deprecation",
           "Sunset"
         ],
-        "sunset_at_reached": "all requests -> HTTP 410 + SV_REQ108 with the same Deprecation/Sunset headers",
+        "sunset_at_reached": "all requests -> HTTP 410 + SV_REQ303 with the same Deprecation/Sunset headers",
         "native_app_support": "Console native apps (Android/iOS etc.): supported for at least 6 months after deprecation notice (Deprecation/Sunset headers, status deprecated)",
         "note": "Deprecation(RFC 9745) と Sunset(RFC 8594) は sunset_at 到達後ではなく、status が deprecated（deprecated_at 到達）になった時点から全レスポンスに予告付与する。sunset_at 未設定なら Sunset は省略。"
       },
@@ -40,8 +40,23 @@
         "common": {
           "prefix": "SV_",
           "code_format": "^SV_[A-Z]{3}[0-9]{3}$",
-          "count": 57,
-          "url": "/errors/sv.json"
+          "count": 58,
+          "url": "/errors/sv.json",
+          "numbering_rule": {
+            "scheme": "hundreds_digit",
+            "applies_to": "SV / MC / CO / AP / BO (91 codes; NP_* (55) is fixed by the SNP v0.2.0 contract)",
+            "bands": {
+              "1xx": "input / syntax / format (HTTP 400, 415)",
+              "2xx": "auth / permission / stop / denial (HTTP 401, 403, 423, 302 redirect denial)",
+              "3xx": "not found / route / expired / sunset (HTTP 404, 405, 410)",
+              "4xx": "conflict / precondition / idempotency (HTTP 409, 412)",
+              "5xx": "limit / quota / capacity / rate (HTTP 413, 429, 507)",
+              "6xx": "reserved for future use: data / crypto / file integrity",
+              "7xx": "reserved for future use: external service / upstream failure (502 family)",
+              "8xx": "reserved for future use: experimental / unsupported extension",
+              "9xx": "internal error / transient failure / unimplemented / timeout (HTTP 500, 501, 503, 504)"
+            }
+          }
         },
         "node_protocol": {
           "prefix": "NP_",
@@ -117,10 +132,10 @@
         ],
         "legacy_session_delete_endpoint": "DELETE /mcp (2025-11-25以前のステートフル互換向け)",
         "jsonrpc_error_codes": {
-          "-32020": "MC_PRO103 (HeaderMismatch, HTTP 400)",
-          "-32021": "MC_PRO104 (MissingRequiredClientCapability, HTTP 400, data.requiredCapabilities)",
+          "-32020": "MC_PRO102 (HeaderMismatch, HTTP 400)",
+          "-32021": "MC_PRO103 (MissingRequiredClientCapability, HTTP 400, data.requiredCapabilities)",
           "-32022": "MC_PRO101 (UnsupportedProtocolVersion, HTTP 400, data.supported/requested)",
-          "-32602": "MC_TOL101 (unknown tool/resource/prompt) and MC_TOL102 (invalid arguments)",
+          "-32602": "MC_TOL301 (unknown tool/resource/prompt) and MC_TOL101 (invalid arguments)",
           "-32601": "method not found only; no Suzume code is assigned to unknown tools/targets (use -32602)",
           "-32002": "legacy 2025-11-25 and earlier only; not emitted (use -32602)",
           "-32042": "legacy 2025-11-25 only; not emitted (input_required resultType is used)"
@@ -197,7 +212,7 @@
         {
           "id": "oauth_builtin_8digit_approval",
           "kind": "extension",
-          "summary": "認可同意は Server 内蔵の 8 桁コード 2 ステップ承認（POST /console/v0/oauth/code/lookup → POST /console/v0/oauth/code/decide、一覧 API なし）のみ。lookup は認証済み Console セッション必須で redirect_host / resource(aud) / registration_method(preregistered|dcr|cimd) / phishing_warning を返す。コードは数字 0-9 の 8 桁・TTL 600 秒・単回・照会失敗 5 回/15 分で CO_AUT106（(admin_principal_id, IP) 単位）。待機画面は HttpOnly; Secure; SameSite=Lax Cookie suzume_oauth_wait と GET /authorize/status で紐付け。DCR/CIMD には aud=console を絶対に発行しない。承認は認証済み Console セッション（reauth 単発消費 oauth.decide）またはサーバー端末のローカル suzumectl CLI（Unix socket 0600 / SO_PEERCRED）。",
+          "summary": "認可同意は Server 内蔵の 8 桁コード 2 ステップ承認（POST /console/v0/oauth/code/lookup → POST /console/v0/oauth/code/decide、一覧 API なし）のみ。lookup は認証済み Console セッション必須で redirect_host / resource(aud) / registration_method(preregistered|dcr|cimd) / phishing_warning を返す。コードは数字 0-9 の 8 桁・TTL 600 秒・単回・照会失敗 5 回/15 分で CO_AUT501（(admin_principal_id, IP) 単位）。待機画面は HttpOnly; Secure; SameSite=Lax Cookie suzume_oauth_wait と GET /authorize/status で紐付け。DCR/CIMD には aud=console を絶対に発行しない。承認は認証済み Console セッション（reauth 単発消費 oauth.decide）またはサーバー端末のローカル suzumectl CLI（Unix socket 0600 / SO_PEERCRED）。",
           "reason": "外部 WebUI を持たず URL 流出・フィッシングによるトークン窃取と管理者昇格を防ぐため（コードは照合専用の短命コード、決裁は別途認証必須、常時利用可能）。"
         },
         {
@@ -232,7 +247,7 @@
             "reauth_action_scope": "oauth.decide",
             "requires_authenticated_console_session": true,
             "pending_ttl_sec": 86400,
-            "unapproved_authorize_error": "SV_OAU105",
+            "unapproved_authorize_error": "SV_OAU203",
             "console_audience_forbidden": true
           }
         },
@@ -263,19 +278,19 @@
           "parse_error": "-32700",
           "invalid_request": "-32600",
           "method_not_found": "-32601",
-          "invalid_params": "-32602 (MC_TOL101, MC_TOL102)",
+          "invalid_params": "-32602 (MC_TOL301, MC_TOL101)",
           "internal_error": "-32603",
-          "header_mismatch": "-32020 (MC_PRO103)",
-          "missing_required_client_capability": "-32021 (MC_PRO104)",
+          "header_mismatch": "-32020 (MC_PRO102)",
+          "missing_required_client_capability": "-32021 (MC_PRO103)",
           "unsupported_protocol_version": "-32022 (MC_PRO101)"
         },
         "tool_execution_errors": {
           "carrier": "result.isError == true (HTTP 200)",
-          "codes": "MC_TOL103, MC_TOL104, all NP_* (55), all SV_* raised during tool execution",
+          "codes": "MC_TOL401, MC_TOL901, all NP_* (55), all SV_* raised during tool execution",
           "np_scope_normalization": "SNP scope http/both/result only describes /node/v0; at /mcp every NP_* is normalized to result.isError:true"
         },
         "legacy_only": {
-          "MC_PRO102": "MCP_SESSION_NOT_FOUND (legacy stateful modes only; never emitted on 2026-07-28)"
+          "MC_PRO301": "MCP_SESSION_NOT_FOUND (legacy stateful modes only; never emitted on 2026-07-28)"
         }
       },
       "oauth_authorization_approval": {
@@ -292,7 +307,7 @@
         "lookup": {
           "endpoint": "POST /console/v0/oauth/code/lookup",
           "requires_authenticated_console_session": true,
-          "auth": "Console session cookie + CSRF/Origin, or console device-key DPoP/RFC 9421; AI tokens forbidden (403 CO_AUT101)",
+          "auth": "Console session cookie + CSRF/Origin, or console device-key DPoP/RFC 9421; AI tokens forbidden (403 CO_AUT201)",
           "required_response_fields": [
             "request_id",
             "client_id",
@@ -344,10 +359,10 @@
           "lookup_failures": 5,
           "window_sec": 900,
           "lock_unit": "(admin_principal_id, IP)",
-          "lockout_error": "429 CO_AUT106 with Retry-After",
+          "lockout_error": "429 CO_AUT501 with Retry-After",
           "backoff": "60s doubling, max 15min, auto-release on time",
           "per_code_max_failures": 10,
-          "on_per_code_exceeded": "code invalidated -> 410 SV_OAU117"
+          "on_per_code_exceeded": "code invalidated -> 410 SV_OAU302"
         },
         "wait_session_cookie": {
           "name": "suzume_oauth_wait",
@@ -356,14 +371,14 @@
           "ttl_sec": 600,
           "binding": "1:1 with authorization request; DB stores hash",
           "poll_endpoint": "GET /authorize/status?request_id=...",
-          "poll_mismatch_error": "404 SV_OAU107",
+          "poll_mismatch_error": "404 SV_OAU301",
           "consumed_on": "first terminal result delivery"
         },
         "dcr_or_cimd_console_audience_forbidden": true,
         "console_audience_allowed_for": [
           "pre_registered"
         ],
-        "console_audience_violation_error": "400 SV_OAU112",
+        "console_audience_violation_error": "400 SV_OAU106",
         "local_cli": {
           "socket": "/run/suzumemcp/console.sock",
           "socket_mode": "0600",
@@ -373,8 +388,8 @@
         },
         "dcr_approval_required": {
           "registration_response": "201 with registration_status=pending_approval",
-          "before_approval_authorize_error": "403 SV_OAU105",
-          "before_approval_token_error": "401 SV_OAU109",
+          "before_approval_authorize_error": "403 SV_OAU203",
+          "before_approval_token_error": "401 SV_OAU205",
           "pending_ttl_sec": 86400,
           "console_endpoints": [
             "GET /console/v0/oauth/dcr/pending",
