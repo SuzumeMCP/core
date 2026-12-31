@@ -412,10 +412,14 @@ func (p *tomlParser) parseBasicString() (string, *tomlError) {
 					hex.WriteByte(p.advance())
 				}
 				v, err := strconv.ParseUint(hex.String(), 16, 32)
-				if err != nil || !utf8.ValidRune(rune(v)) {
+				if err != nil || v > utf8.MaxRune {
 					return "", &tomlError{line: line, col: col, reason: "invalid escape sequence"}
 				}
-				b.WriteRune(rune(v))
+				r := rune(v)
+				if !utf8.ValidRune(r) {
+					return "", &tomlError{line: line, col: col, reason: "invalid escape sequence"}
+				}
+				b.WriteRune(r)
 			default:
 				return "", &tomlError{line: line, col: col, reason: "invalid escape sequence"}
 			}

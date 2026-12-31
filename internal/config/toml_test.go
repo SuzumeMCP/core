@@ -24,6 +24,8 @@ func TestParseTOMLValues(t *testing.T) {
 		`empty = []`,
 		`"quoted key" = "qv"`,
 		`dotted.key.part = 9`,
+		`maxrune = "\U0010FFFF"`,
+		`astral = "\U0001F600"`,
 	}, "\r\n")
 
 	root, terr := parseTOML([]byte(src))
@@ -50,6 +52,12 @@ func TestParseTOMLValues(t *testing.T) {
 	}
 	if root["quoted key"] != "qv" {
 		t.Errorf("quoted key = %v", root["quoted key"])
+	}
+	if got, want := root["maxrune"], "\U0010FFFF"; got != want {
+		t.Errorf("maxrune = %q, want %q", got, want)
+	}
+	if got, want := root["astral"], "\U0001F600"; got != want {
+		t.Errorf("astral = %q, want %q", got, want)
 	}
 	dotted, ok := root["dotted"].(map[string]any)
 	if !ok {
@@ -89,6 +97,10 @@ func TestParseTOMLErrors(t *testing.T) {
 		{"newline in string", "key = \"a\nb\"", "unterminated string"},
 		{"invalid escape", `key = "` + secret + `\q"`, "invalid escape sequence"},
 		{"short unicode escape", `key = "\u12"`, "invalid escape sequence"},
+		{"unicode escape above max rune", `key = "\U00110000"`, "invalid escape sequence"},
+		{"unicode escape uint32 max", `key = "\UFFFFFFFF"`, "invalid escape sequence"},
+		{"unicode surrogate escape", `key = "\uD800"`, "invalid escape sequence"},
+		{"unicode surrogate escape upper bound", `key = "\uDFFF"`, "invalid escape sequence"},
 		{"float rejected", `key = 1.5`, "unsupported value syntax"},
 		{"exponent rejected", `key = 1e3`, "unsupported value syntax"},
 		{"date rejected", `key = 2026-01-01`, "unsupported value syntax"},
