@@ -130,12 +130,13 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 0 || res.CurrentVersion != 2 {
-		t.Errorf("versions = %d -> %d, want 0 -> 2", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 0 || res.CurrentVersion != 3 {
+		t.Errorf("versions = %d -> %d, want 0 -> 3", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 2 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
-		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" {
-		t.Errorf("applied = %+v, want [{1 init} {2 oauth}]", res.Applied)
+	if len(res.Applied) != 3 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
+		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" ||
+		res.Applied[2].Version != 3 || res.Applied[2].Name != "console_auth" {
+		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth}]", res.Applied)
 	}
 	if res.BackupPath != "" {
 		t.Errorf("fresh database should not be backed up, got %q", res.BackupPath)
@@ -166,6 +167,8 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 		"server_secrets", "audit_logs", "config_docs", "principals",
 		"oauth_clients", "oauth_authorize_requests", "oauth_auth_codes", "token_families",
 		"tokens", "nonces", "dpop_nonces", "auth_failures", "cimd_cache",
+		"webauthn_credentials", "totp_credentials", "device_keys",
+		"console_sessions", "console_challenges", "reauth_tokens",
 	} {
 		if !tableExists(t, st, table) {
 			t.Errorf("table %q was not created", table)
@@ -183,8 +186,8 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 2 || again.CurrentVersion != 2 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 2", again)
+	if again.PreviousVersion != 3 || again.CurrentVersion != 3 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 3", again)
 	}
 }
 

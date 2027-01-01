@@ -43,8 +43,8 @@ func TestOAuthMigration0002Schema(t *testing.T) {
 }
 
 // TestOAuthMigrationUpgradeFromV1 covers the previous-version fixture: a v1
-// database upgrades in place to v2 via the embedded migrations, keeps its
-// data, creates every OAuth table, and a second run is a no-op.
+// database upgrades in place to the latest embedded schema, keeps its data,
+// creates every OAuth table, and a second run is a no-op.
 func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -74,11 +74,12 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 1 || res.CurrentVersion != 2 {
-		t.Errorf("versions = %d -> %d, want 1 -> 2", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 1 || res.CurrentVersion != 3 {
+		t.Errorf("versions = %d -> %d, want 1 -> 3", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 1 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" {
-		t.Errorf("applied = %+v, want only v2 oauth", res.Applied)
+	if len(res.Applied) != 2 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
+		res.Applied[1].Version != 3 || res.Applied[1].Name != "console_auth" {
+		t.Errorf("applied = %+v, want v2 oauth and v3 console_auth", res.Applied)
 	}
 	if res.BackupPath == "" {
 		t.Errorf("upgrade of an existing database must write a pre-migration backup")
@@ -101,8 +102,8 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 2 || again.CurrentVersion != 2 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 2", again)
+	if again.PreviousVersion != 3 || again.CurrentVersion != 3 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 3", again)
 	}
 }
 

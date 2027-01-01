@@ -41,6 +41,10 @@ const (
 	PrefixConsoleSession Prefix = "cs_"
 	PrefixChallenge      Prefix = "chl_"
 	PrefixStreamEpoch    Prefix = "ep_"
+	PrefixWebAuthn       Prefix = "wac_"
+	PrefixTOTP           Prefix = "totp_"
+	PrefixDeviceKey      Prefix = "dk_"
+	PrefixReauthToken    Prefix = "rea_"
 )
 
 // AllPrefixes lists every registered identifier prefix.
@@ -49,6 +53,7 @@ var AllPrefixes = []Prefix{
 	PrefixUpload, PrefixPairing, PrefixNodeRequest, PrefixApproval, PrefixThread,
 	PrefixPost, PrefixMail, PrefixAttachment, PrefixGrant, PrefixStop, PrefixGuide,
 	PrefixTokenFamily, PrefixToken, PrefixOAuthClient, PrefixAuthRequest, PrefixConsoleSession, PrefixChallenge, PrefixStreamEpoch,
+	PrefixWebAuthn, PrefixTOTP, PrefixDeviceKey, PrefixReauthToken,
 }
 
 var prefixSet = func() map[Prefix]struct{} {
