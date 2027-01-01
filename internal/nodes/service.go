@@ -6,13 +6,9 @@
 package nodes
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
 	stderrors "errors"
 	"fmt"
 	"strconv"
@@ -28,10 +24,6 @@ import (
 )
 
 const (
-	// purposeSNPServerP256 is the AAD purpose bound to wrapped server SNP
-	// signing keys in snp_server_keys.
-	purposeSNPServerP256 = "snp_server_p256"
-
 	// PairingTTLSeconds is the fixed 600 s pairing deadline.
 	PairingTTLSeconds int64 = 600
 	// DefaultPendingPairingMax is the pending pairing queue cap.
@@ -63,7 +55,8 @@ type serverSigner struct {
 type Options struct {
 	Store *store.Store
 	Clock platform.Clock
-	// KEK unwraps/wraps the Server SNP signing key (snp_server_keys).
+	// KEK unwraps the active snp_server_p256 row in server_keys. Required and
+	// never used to generate a key.
 	KEK *svcrypto.KEK
 	// ServerKeys supplies the Server E2EE P-256 key (e2ee_p256). Required.
 	ServerKeys *store.ActiveKeys
@@ -96,7 +89,6 @@ type Service struct {
 	kek          *svcrypto.KEK
 	gen          *platform.Generator
 	signer       *serverSigner
-	next         *serverSigner
 	e2eePriv     *ecdh.PrivateKey
 	e2eeKid      string
 	e2eeJWK      svcrypto.JWK
@@ -137,6 +129,9 @@ func NewService(opts Options) (*Service, error) {
 	}
 	if opts.ServerKeys == nil || opts.ServerKeys.E2EEP256.ECDSA == nil {
 		return nil, fmt.Errorf("nodes: the active e2ee_p256 server key is required")
+	}
+	if opts.ServerKeys.SNPServerP256.ECDSA == nil {
+		return nil, fmt.Errorf("nodes: the active snp_server_p256 server key is required (run suzumemcp init)")
 	}
 	policy := strings.ToLower(strings.TrimSpace(opts.E2EEPolicy))
 	if policy == "" {
@@ -193,21 +188,15 @@ func NewService(opts Options) (*Service, error) {
 
 	ctx := context.Background()
 
-	// Server SNP signing key: load+decrypt or create once.
-	signer, err := s.loadOrCreateSigner(ctx)
+	// Server SNP signing key: read-only load of the active snp_server_p256
+	// row in server_keys. A missing row or one that cannot be decrypted or
+	// verified is fail-closed: NewService returns an error and never generates
+	// or repairs a key (only `suzumemcp init` creates it, once).
+	signer, err := s.openSigner(ctx)
 	if err != nil {
 		return nil, err
 	}
 	s.signer = signer
-	if next, nerr := s.st.SNPServerKeyGet(ctx, store.KeyStatusNext); nerr == nil {
-		opened, oerr := s.openSigner(next)
-		if oerr != nil {
-			return nil, oerr
-		}
-		s.next = opened
-	} else if !store.IsKind(nerr, store.KindNotFound) {
-		return nil, nerr
-	}
 
 	// Embedded bundle verification (fail-closed) + state sync.
 	if err := s.verifyAndApplyBundle(ctx, nil, true); err != nil {
@@ -216,93 +205,28 @@ func NewService(opts Options) (*Service, error) {
 	return s, nil
 }
 
-// loadOrCreateSigner loads the active snp_server_keys row (reusing the
-// verified AK... no: it decrypts with KEK and verifies key material). A
-// missing row is created once; an existing row that cannot be decrypted or
-// verified is an error (never regenerated).
-func (s *Service) loadOrCreateSigner(ctx context.Context) (*serverSigner, error) {
-	rec, err := s.st.SNPServerKeyGet(ctx, store.KeyStatusActive)
-	if err == nil {
-		return s.openSigner(rec)
-	}
-	if !store.IsKind(err, store.KindNotFound) {
-		return nil, err
-	}
-	priv, gerr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if gerr != nil {
-		return nil, fmt.Errorf("nodes: generate SNP server signing key")
-	}
-	spki, err := svcrypto.MarshalP256SPKI(&priv.PublicKey)
+// openSigner loads the active snp_server_p256 row from server_keys and builds
+// the SNP v0.2.0 signing key from it. It is strictly read-only: a missing,
+// undecryptable or mismatching row returns an error (fail-closed) and nothing
+// is generated, rotated or repaired. The wire keyid is the RFC 7638 JWK
+// thumbprint of the stored P-256 public key.
+func (s *Service) openSigner(ctx context.Context) (*serverSigner, error) {
+	rec, err := s.st.ActiveServerKey(ctx, s.kek, svcrypto.PurposeSNPServerP256)
 	if err != nil {
-		return nil, fmt.Errorf("nodes: encode SNP server signing key")
+		return nil, fmt.Errorf("nodes: the active snp_server_p256 server key is unavailable: %w", err)
 	}
-	jwk, err := svcrypto.JWKFromP256(&priv.PublicKey)
-	if err != nil {
-		return nil, fmt.Errorf("nodes: encode SNP server signing JWK")
+	if rec.Alg != svcrypto.AlgECDSAP256 || rec.ECDSA == nil {
+		return nil, fmt.Errorf("nodes: SNP server signing key in server_keys is not ECDSA P-256")
 	}
-	keyID, err := jwk.Thumbprint()
-	if err != nil {
-		return nil, fmt.Errorf("nodes: compute SNP server signing key id")
-	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		return nil, fmt.Errorf("nodes: marshal SNP server signing key")
-	}
-	enc, err := svcrypto.WrapServerKey(s.kek, purposeSNPServerP256, keyID, store.DefaultKEKVersion, pkcs8)
-	clear(pkcs8)
-	if err != nil {
-		return nil, fmt.Errorf("nodes: wrap SNP server signing key")
-	}
-	rec = store.SNPServerKey{
-		KeyID: keyID, PublicKey: spki, PrivateKeyEnc: enc, KEKVersion: store.DefaultKEKVersion,
-		Status: store.KeyStatusActive, CreatedAt: s.clock.Now().Unix(),
-	}
-	if ierr := s.st.SNPServerKeyInsert(ctx, rec); ierr != nil {
-		if store.IsKind(ierr, store.KindConstraint) {
-			// Another start created it concurrently: load and verify.
-			existing, gerr := s.st.SNPServerKeyGet(ctx, store.KeyStatusActive)
-			if gerr != nil {
-				return nil, ierr
-			}
-			return s.openSigner(existing)
-		}
-		return nil, ierr
-	}
-	return &serverSigner{keyID: keyID, jwk: jwk, priv: priv}, nil
-}
-
-// openSigner unwraps and verifies a stored SNP server signing key. Any
-// failure (wrong KEK, tampered ciphertext, mismatch) is fail-closed.
-func (s *Service) openSigner(rec store.SNPServerKey) (*serverSigner, error) {
-	if rec.Alg != "ecdsa-p256-sha256" {
-		return nil, fmt.Errorf("nodes: unsupported SNP server key alg")
-	}
-	pkcs8, err := svcrypto.UnwrapServerKey(s.kek, purposeSNPServerP256, rec.KeyID, rec.KEKVersion, rec.PrivateKeyEnc)
-	if err != nil {
-		return nil, fmt.Errorf("nodes: SNP server signing key cannot be decrypted with the configured KEK")
-	}
-	parsed, perr := x509.ParsePKCS8PrivateKey(pkcs8)
-	clear(pkcs8)
-	if perr != nil {
-		return nil, fmt.Errorf("nodes: SNP server signing key cannot be parsed")
-	}
-	priv, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || priv == nil || priv.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("nodes: SNP server signing key is not ECDSA P-256")
-	}
-	spki, err := svcrypto.MarshalP256SPKI(&priv.PublicKey)
-	if err != nil || !bytes.Equal(spki, rec.PublicKey) {
-		return nil, fmt.Errorf("nodes: SNP server signing key does not match its stored public key")
-	}
-	jwk, err := svcrypto.JWKFromP256(&priv.PublicKey)
+	jwk, err := svcrypto.JWKFromP256(&rec.ECDSA.PublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("nodes: SNP server signing key JWK failed")
 	}
 	keyID, err := jwk.Thumbprint()
-	if err != nil || keyID != rec.KeyID {
+	if err != nil {
 		return nil, fmt.Errorf("nodes: SNP server signing key id does not match its thumbprint")
 	}
-	return &serverSigner{keyID: keyID, jwk: jwk, priv: priv}, nil
+	return &serverSigner{keyID: keyID, jwk: jwk, priv: rec.ECDSA}, nil
 }
 
 // ---------------------------------------------------------------- accessors
@@ -318,13 +242,11 @@ func (s *Service) ServerKeyJWK() svcrypto.JWK { return s.signer.jwk }
 // ServerKeyID returns the active server_key key id (thumbprint).
 func (s *Service) ServerKeyID() string { return s.signer.keyID }
 
-// NextServerKey returns the next_server_key JWK when one is staged.
+// NextServerKey returns the next_server_key JWK when one is staged. Server key
+// rotation is not implemented yet and snp_server_keys has been abolished, so
+// no staged next key exists and this is always nil.
 func (s *Service) NextServerKey() *svcrypto.JWK {
-	if s.next == nil {
-		return nil
-	}
-	j := s.next.jwk
-	return &j
+	return nil
 }
 
 // ServerE2EEKey returns the server e2ee kid, private key, JWK and point.

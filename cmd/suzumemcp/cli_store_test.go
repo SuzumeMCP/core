@@ -165,7 +165,7 @@ func TestCLIMigrateFreshAndUpToDate(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("migrate exit = %d, stderr=%q", code, stderr)
 	}
-	for _, want := range []string{"applied 0001_init", "applied 0002_oauth", "applied 0003_console_auth", "applied 0004_console_oauth_admin", "applied 0005_snp_nodes", "applied 0006_authz_manifest", "applied 0007_jobs", "applied 0008_files", "applied 0009_board_events", "applied 0010_dav_app_passwords", "applied 0011_mcp_idempotency", "migrated: version 0 -> 11 (11 applied)"} {
+	for _, want := range []string{"applied 0001_init", "applied 0002_oauth", "applied 0003_console_auth", "applied 0004_console_oauth_admin", "applied 0005_snp_nodes", "applied 0006_authz_manifest", "applied 0007_jobs", "applied 0008_files", "applied 0009_board_events", "applied 0010_dav_app_passwords", "applied 0011_mcp_idempotency", "applied 0012_snp_server_p256_key", "migrated: version 0 -> 12 (12 applied)"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("migrate stdout = %q, want %q", stdout, want)
 		}
@@ -185,14 +185,15 @@ func TestCLIMigrateFreshAndUpToDate(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("second migrate exit = %d, stderr=%q", code, stderr)
 	}
-	if !strings.Contains(stdout, "schema up to date (version 11)") {
+	if !strings.Contains(stdout, "schema up to date (version 12)") {
 		t.Errorf("second migrate stdout = %q, want up-to-date message", stdout)
 	}
 }
 
 // TestCLIInitCreatesKeysOnceAndRerunRefuses covers acceptance 3: one init
-// creates snp_server_ed25519, e2ee_p256 and the four server_secrets exactly
-// once; a second init exits non-zero and leaves every existing row unchanged.
+// creates snp_server_ed25519, snp_server_p256, e2ee_p256 and the four
+// server_secrets exactly once; a second init exits non-zero and leaves every
+// existing row unchanged.
 func TestCLIInitCreatesKeysOnceAndRerunRefuses(t *testing.T) {
 	env := newCLIEnv(t)
 	code, stdout, stderr := env.init(t)
@@ -202,9 +203,10 @@ func TestCLIInitCreatesKeysOnceAndRerunRefuses(t *testing.T) {
 	for _, want := range []string{
 		"master key created",
 		"created server key: snp_server_ed25519 Ed25519 sha256:",
+		"created server key: snp_server_p256 ECDSA_P256 sha256:",
 		"created server key: e2ee_p256 ECDSA_P256 sha256:",
 		"created server secrets: oauth_code_hmac, oauth_wait_hmac, ip_hash_salt, dpop_nonce_hmac",
-		"audit: recorded 2 server.key.created event(s)",
+		"audit: recorded 3 server.key.created event(s)",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("init stdout = %q, want %q", stdout, want)
@@ -239,8 +241,8 @@ func TestCLIInitCreatesKeysOnceAndRerunRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListServerKeys: %v", err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("server_keys rows = %d, want 2", len(rows))
+	if len(rows) != 3 {
+		t.Fatalf("server_keys rows = %d, want 3", len(rows))
 	}
 	keyIDs := map[string]string{}
 	for _, r := range rows {
@@ -255,7 +257,7 @@ func TestCLIInitCreatesKeysOnceAndRerunRefuses(t *testing.T) {
 			t.Errorf("key %s has no wrapped private key", r.Purpose)
 		}
 	}
-	if keyIDs[crypto.PurposeSNPServerEd25519] == "" || keyIDs[crypto.PurposeE2EEP256] == "" {
+	if keyIDs[crypto.PurposeSNPServerEd25519] == "" || keyIDs[crypto.PurposeSNPServerP256] == "" || keyIDs[crypto.PurposeE2EEP256] == "" {
 		t.Fatalf("missing key purposes: %v", keyIDs)
 	}
 
@@ -264,7 +266,7 @@ func TestCLIInitCreatesKeysOnceAndRerunRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadAndVerifyKeys: %v", err)
 	}
-	if keys.SNPServerEd25519.KeyID != keyIDs[crypto.PurposeSNPServerEd25519] || keys.E2EEP256.KeyID != keyIDs[crypto.PurposeE2EEP256] {
+	if keys.SNPServerEd25519.KeyID != keyIDs[crypto.PurposeSNPServerEd25519] || keys.SNPServerP256.KeyID != keyIDs[crypto.PurposeSNPServerP256] || keys.E2EEP256.KeyID != keyIDs[crypto.PurposeE2EEP256] {
 		t.Errorf("verified key ids differ from rows")
 	}
 	secrets, err := st.LoadAndVerifySecrets(ctx, kek)
@@ -284,8 +286,21 @@ func TestCLIInitCreatesKeysOnceAndRerunRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAuditLogs: %v", err)
 	}
-	if len(auditRows) != 2 {
-		t.Fatalf("audit rows = %d, want 2 server.key.created events", len(auditRows))
+	if len(auditRows) != 3 {
+		t.Fatalf("audit rows = %d, want 3 server.key.created events", len(auditRows))
+	}
+	auditedPurposes := map[string]bool{}
+	for _, a := range auditRows {
+		for _, purpose := range []string{crypto.PurposeSNPServerEd25519, crypto.PurposeSNPServerP256, crypto.PurposeE2EEP256} {
+			if strings.Contains(a.DetailJSON, `"purpose":"`+purpose+`"`) {
+				auditedPurposes[purpose] = true
+			}
+		}
+	}
+	for _, purpose := range []string{crypto.PurposeSNPServerEd25519, crypto.PurposeSNPServerP256, crypto.PurposeE2EEP256} {
+		if !auditedPurposes[purpose] {
+			t.Errorf("no server.key.created audit event for purpose %s", purpose)
+		}
 	}
 	for _, a := range auditRows {
 		if a.Action != "server.key.created" || a.ActorType != "cli" || a.TargetType != "server_key" || a.Outcome != "success" {
@@ -366,7 +381,7 @@ func keyIDsByID(m map[string]string) map[string]string {
 // byte in private_key_enc makes serve exit non-zero without regenerating or
 // repairing the key.
 func TestCLIServeTamperedPrivateKeyExitsNonZero(t *testing.T) {
-	for _, purpose := range []string{crypto.PurposeSNPServerEd25519, crypto.PurposeE2EEP256} {
+	for _, purpose := range []string{crypto.PurposeSNPServerEd25519, crypto.PurposeSNPServerP256, crypto.PurposeE2EEP256} {
 		t.Run(purpose, func(t *testing.T) {
 			env := newCLIEnv(t)
 			if code, _, stderr := env.init(t); code != 0 {
@@ -452,8 +467,8 @@ func TestCLIServeTamperedPrivateKeyExitsNonZero(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListAuditLogs: %v", err)
 			}
-			if len(auditRows) != 2 {
-				t.Errorf("audit rows = %d after tampered serve, want 2 (no regeneration)", len(auditRows))
+			if len(auditRows) != 3 {
+				t.Errorf("audit rows = %d after tampered serve, want 3 (no regeneration)", len(auditRows))
 			}
 
 			// Serve fails the same way again (never silently repairs).
@@ -607,7 +622,7 @@ func TestCLIServeRestartKeepsKeyIDs(t *testing.T) {
 	ctx := context.Background()
 	st := openStoreForTest(t, env.dataDir)
 	rows, err := st.ListServerKeys(ctx)
-	if err != nil || len(rows) != 2 {
+	if err != nil || len(rows) != 3 {
 		t.Fatalf("initial key rows: %d, %v", len(rows), err)
 	}
 	want := map[string]string{}
@@ -641,22 +656,22 @@ func TestCLIServeRestartKeepsKeyIDs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("restart %d ListServerKeys: %v", i, err)
 		}
-		if len(after) != 2 {
-			t.Fatalf("restart %d key rows = %d, want 2", i, len(after))
+		if len(after) != 3 {
+			t.Fatalf("restart %d key rows = %d, want 3", i, len(after))
 		}
 		for _, r := range after {
 			if r.KeyID != want[r.Purpose] {
 				t.Errorf("restart %d key id for %s = %q, want %q", i, r.Purpose, r.KeyID, want[r.Purpose])
 			}
-			if r.Purpose == crypto.PurposeSNPServerEd25519 || r.Purpose == crypto.PurposeE2EEP256 {
+			if r.Purpose == crypto.PurposeSNPServerEd25519 || r.Purpose == crypto.PurposeSNPServerP256 || r.Purpose == crypto.PurposeE2EEP256 {
 				continue
 			}
 			t.Errorf("restart %d created unexpected key purpose %q", i, r.Purpose)
 		}
 	}
 	auditRows, err := st.ListAuditLogs(ctx, 100)
-	if err != nil || len(auditRows) != 2 {
-		t.Errorf("restarts wrote audit rows: count=%d err=%v, want 2", len(auditRows), err)
+	if err != nil || len(auditRows) != 3 {
+		t.Errorf("restarts wrote audit rows: count=%d err=%v, want 3", len(auditRows), err)
 	}
 }
 

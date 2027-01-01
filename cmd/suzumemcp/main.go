@@ -292,9 +292,10 @@ func runMigrate(cfg *config.Config, stdout, stderr io.Writer) int {
 }
 
 // runInit applies migrations and, exactly once, creates the master key file
-// (when absent; 0600), the two server keys (snp_server_ed25519, e2ee_p256) and
-// the four server secrets. When server key material already exists it fails
-// without modifying a single row or the master key file.
+// (when absent; 0600), the three server keys (snp_server_ed25519,
+// snp_server_p256, e2ee_p256) and the four server secrets. When server key
+// material already exists it fails without modifying a single row or the
+// master key file.
 func runInit(cfg *config.Config, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
 	defer cancel()
@@ -425,15 +426,16 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 			clear(v)
 		}
 	}()
-	fmt.Fprintf(stdout, "serve preflight ok: snp_server_ed25519=%s e2ee_p256=%s server_secrets=%d\n",
-		keys.SNPServerEd25519.KeyID, keys.E2EEP256.KeyID, len(secrets.Values))
+	fmt.Fprintf(stdout, "serve preflight ok: snp_server_ed25519=%s snp_server_p256=%s e2ee_p256=%s server_secrets=%d\n",
+		keys.SNPServerEd25519.KeyID, keys.SNPServerP256.KeyID, keys.E2EEP256.KeyID, len(secrets.Values))
 
 	clock := platform.RealClock{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	// PR-10 startup gate (fail-closed): verify the embedded SNP v0.2.0 signed
 	// bundle (syncing snp_kill_switch / snp_bundle_state, refusing downgrades)
-	// and load or create the Server SNP signing key. An unverifiable bundle,
-	// a revoked release key or an undecryptable signing key stops serve here.
+	// and load the active snp_server_p256 key from server_keys (never
+	// generating one). An unverifiable bundle, a revoked release key, a
+	// missing signing key or an undecryptable signing key stops serve here.
 	nodeSvc, err := nodes.NewService(nodes.Options{
 		Store:      st,
 		Clock:      clock,

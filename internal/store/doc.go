@@ -53,17 +53,20 @@
 //
 // # Server keys and secrets
 //
-// InitKeysAndSecrets generates snp_server_ed25519, e2ee_p256 and the four
-// server_secrets exactly once (BEGIN IMMEDIATE); if any server_keys or
-// server_secrets row exists it fails with KindConflict and changes nothing.
+// InitKeysAndSecrets generates the three initial server keys
+// (snp_server_ed25519, snp_server_p256, e2ee_p256) and the four server_secrets
+// exactly once (BEGIN IMMEDIATE); if any server_keys or server_secrets row
+// exists it fails with KindConflict and changes nothing.
 // Private keys are wrapped as AES-256-GCM(KEK, PKCS#8) with AAD
 // "purpose|key_id|kek_version"; server secrets use AAD "server_secrets|name".
 //
 // LoadAndVerifyKeys decrypts every active key and verifies it byte for byte
-// against its stored SPKI public key and key id. LoadAndVerifySecrets does the
-// same for the four 32-byte server secrets. Neither ever generates, rotates or
-// repairs material: a tampered, truncated or missing value fails with
-// KindKeyIntegrity (or KindNotInitialized before init).
+// against its stored SPKI public key and key id; all three initial purposes
+// are required. ActiveServerKey does the same for one purpose (used by serve
+// for snp_server_p256). LoadAndVerifySecrets does the same for the four 32-byte
+// server secrets. None of them ever generates, rotates or repairs material: a
+// tampered, truncated or missing value fails with KindKeyIntegrity (or
+// KindNotInitialized before init).
 //
 // # Errors
 //

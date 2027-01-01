@@ -56,11 +56,12 @@ func TestInitKeysAndSecretsCreatesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InitKeysAndSecrets: %v", err)
 	}
-	if len(res.Keys) != 2 {
-		t.Fatalf("created %d keys, want 2", len(res.Keys))
+	if len(res.Keys) != 3 {
+		t.Fatalf("created %d keys, want 3", len(res.Keys))
 	}
 	wantPurposes := map[string]string{
 		svcrypto.PurposeSNPServerEd25519: svcrypto.AlgEd25519,
+		svcrypto.PurposeSNPServerP256:    svcrypto.AlgECDSAP256,
 		svcrypto.PurposeE2EEP256:         svcrypto.AlgECDSAP256,
 	}
 	for _, k := range res.Keys {
@@ -84,13 +85,13 @@ func TestInitKeysAndSecretsCreatesOnce(t *testing.T) {
 		t.Fatalf("created %d secrets, want %d", len(res.Secrets), len(svcrypto.ServerSecretNames))
 	}
 
-	// Rows persisted: two active server_keys and four server_secrets.
+	// Rows persisted: three active server_keys and four server_secrets.
 	rows, err := st.ListServerKeys(ctx)
 	if err != nil {
 		t.Fatalf("ListServerKeys: %v", err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("server_keys rows = %d, want 2", len(rows))
+	if len(rows) != 3 {
+		t.Fatalf("server_keys rows = %d, want 3", len(rows))
 	}
 	var secretRows int
 	if err := st.read.QueryRow(`SELECT COUNT(*) FROM server_secrets`).Scan(&secretRows); err != nil || secretRows != 4 {
@@ -108,8 +109,15 @@ func TestInitKeysAndSecretsCreatesOnce(t *testing.T) {
 	if keys.E2EEP256.ECDSA == nil || keys.E2EEP256.ECDSA.Curve != elliptic.P256() {
 		t.Errorf("e2ee key is not a P-256 ECDSA key")
 	}
-	if keys.SNPServerEd25519.KeyID == keys.E2EEP256.KeyID {
-		t.Errorf("the two server keys share a key id")
+	if keys.SNPServerP256.ECDSA == nil || keys.SNPServerP256.ECDSA.Curve != elliptic.P256() {
+		t.Errorf("snp_server_p256 key is not a P-256 ECDSA key")
+	}
+	seenIDs := map[string]bool{}
+	for _, k := range keys.All {
+		if seenIDs[k.KeyID] {
+			t.Errorf("two active server keys share key id %q", k.KeyID)
+		}
+		seenIDs[k.KeyID] = true
 	}
 	secrets, err := st.LoadAndVerifySecrets(ctx, kek)
 	if err != nil {
@@ -241,7 +249,7 @@ func TestLoadAndVerifyKeysDetectsTampering(t *testing.T) {
 	}
 
 	t.Run("one byte flipped in private_key_enc", func(t *testing.T) {
-		for _, purpose := range []string{svcrypto.PurposeSNPServerEd25519, svcrypto.PurposeE2EEP256} {
+		for _, purpose := range []string{svcrypto.PurposeSNPServerEd25519, svcrypto.PurposeSNPServerP256, svcrypto.PurposeE2EEP256} {
 			st := setup(t)
 			rec := getKey(t, st, purpose)
 			tampered := flipByte(rec.PrivateKeyEnc, len(rec.PrivateKeyEnc)/2)
@@ -255,9 +263,9 @@ func TestLoadAndVerifyKeysDetectsTampering(t *testing.T) {
 			if !strings.Contains(err.Error(), "cannot be decrypted") {
 				t.Errorf("%s tamper error text = %q, want decryption failure", purpose, err.Error())
 			}
-			// Nothing was regenerated: same two rows, same tampered ciphertext.
+			// Nothing was regenerated: same three rows, same tampered ciphertext.
 			rows, lerr := st.ListServerKeys(ctx)
-			if lerr != nil || len(rows) != 2 {
+			if lerr != nil || len(rows) != 3 {
 				t.Fatalf("after tamper: rows=%d err=%v", len(rows), lerr)
 			}
 			for _, r := range rows {
@@ -347,8 +355,8 @@ func TestLoadAndVerifyKeysDetectsTampering(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadAndVerifyKeys with pin key: %v", err)
 		}
-		if len(keys.All) != 3 {
-			t.Errorf("active keys = %d, want 3", len(keys.All))
+		if len(keys.All) != 4 {
+			t.Errorf("active keys = %d, want 4", len(keys.All))
 		}
 		// Tamper the pin public key: its fingerprint no longer matches key_id.
 		bad := flipByte(pin.PublicKey, 0)
@@ -455,8 +463,8 @@ func TestKeyIDsStableAcrossRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListServerKeys: %v", err)
 	}
-	if len(initial) != 2 {
-		t.Fatalf("initial key rows = %d, want 2", len(initial))
+	if len(initial) != 3 {
+		t.Fatalf("initial key rows = %d, want 3", len(initial))
 	}
 	wantIDs := map[string]string{}
 	for _, r := range initial {
@@ -486,6 +494,7 @@ func TestKeyIDsStableAcrossRestarts(t *testing.T) {
 		loadedKek.Zero()
 		got := map[string]string{
 			svcrypto.PurposeSNPServerEd25519: keys.SNPServerEd25519.KeyID,
+			svcrypto.PurposeSNPServerP256:    keys.SNPServerP256.KeyID,
 			svcrypto.PurposeE2EEP256:         keys.E2EEP256.KeyID,
 		}
 		for purpose, want := range wantIDs {

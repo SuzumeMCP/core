@@ -17,6 +17,11 @@ import (
 const (
 	// PurposeSNPServerEd25519 is the server's SNP request-signing key (Ed25519).
 	PurposeSNPServerEd25519 = "snp_server_ed25519"
+	// PurposeSNPServerP256 is the server's SNP v0.2.0 HTTP-signature signing key
+	// (ECDSA P-256, published as a 4-member JWK whose RFC 7638 thumbprint is the
+	// SNP `keyid`). It lives in server_keys like every other server key; the old
+	// snp_server_keys table is gone (Q1 / H-01).
+	PurposeSNPServerP256 = "snp_server_p256"
 	// PurposeE2EEP256 is the server's HPKE E2EE key (ECDSA/ECDH P-256).
 	PurposeE2EEP256 = "e2ee_p256"
 	// PurposeSNPPinnedContract is a pinned SNP contract verification key (no private key).
@@ -24,6 +29,16 @@ const (
 	// PurposeServerReleasePin is a pinned server release verification key (no private key).
 	PurposeServerReleasePin = "server_release_pin"
 )
+
+// InitialKeyPurposes is the closed, ordered set of server keys that
+// `suzumemcp init` generates exactly once (Q1: snp_server_ed25519,
+// snp_server_p256, e2ee_p256). `suzumemcp serve` requires all three active
+// rows to exist and decrypt; it never generates them.
+var InitialKeyPurposes = []string{
+	PurposeSNPServerEd25519,
+	PurposeSNPServerP256,
+	PurposeE2EEP256,
+}
 
 // server_keys algorithms (plan §2.3.1 CHECK constraint).
 const (
@@ -57,10 +72,10 @@ var (
 	ErrKeyIntegrity = errors.New("crypto: key integrity check failed")
 )
 
-// IsKnownPurpose reports whether purpose is one of the four server_keys purposes.
+// IsKnownPurpose reports whether purpose is one of the five server_keys purposes.
 func IsKnownPurpose(purpose string) bool {
 	switch purpose {
-	case PurposeSNPServerEd25519, PurposeE2EEP256, PurposeSNPPinnedContract, PurposeServerReleasePin:
+	case PurposeSNPServerEd25519, PurposeSNPServerP256, PurposeE2EEP256, PurposeSNPPinnedContract, PurposeServerReleasePin:
 		return true
 	default:
 		return false
@@ -72,7 +87,7 @@ func IsKnownPurpose(purpose string) bool {
 // (private_key_enc is NULL by design).
 func PurposeRequiresPrivateKey(purpose string) bool {
 	switch purpose {
-	case PurposeSNPServerEd25519, PurposeE2EEP256:
+	case PurposeSNPServerEd25519, PurposeSNPServerP256, PurposeE2EEP256:
 		return true
 	default:
 		return false
@@ -84,7 +99,7 @@ func ExpectedAlg(purpose string) (string, bool) {
 	switch purpose {
 	case PurposeSNPServerEd25519:
 		return AlgEd25519, true
-	case PurposeE2EEP256:
+	case PurposeSNPServerP256, PurposeE2EEP256:
 		return AlgECDSAP256, true
 	default:
 		return "", false
@@ -125,13 +140,13 @@ func (g *GeneratedKey) Zero() {
 }
 
 // GenerateKeyForPurpose generates a fresh server key for purpose.
-// Only the two private-key purposes (snp_server_ed25519, e2ee_p256) can be
-// generated; the pin purposes have no private key.
+// Only the three private-key purposes (snp_server_ed25519, snp_server_p256,
+// e2ee_p256) can be generated; the pin purposes have no private key.
 func GenerateKeyForPurpose(purpose string) (*GeneratedKey, error) {
 	switch purpose {
 	case PurposeSNPServerEd25519:
 		return generateEd25519(purpose)
-	case PurposeE2EEP256:
+	case PurposeSNPServerP256, PurposeE2EEP256:
 		return generateP256(purpose)
 	default:
 		return nil, fmt.Errorf("%w: no private key can be generated for %q", ErrUnsupportedPurpose, purpose)

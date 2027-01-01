@@ -6,9 +6,11 @@ import (
 	"testing"
 )
 
-// TestSNPMigration0005Schema checks that 0005_snp_nodes.sql creates all 13
-// §2.3.4 tables (+ snp_server_keys) and that the previous migrations are
-// untouched (still version 4 console_oauth_admin).
+// TestSNPMigration0005Schema checks that the embedded 0005_snp_nodes.sql file
+// still carries all 13 §2.3.4 tables (its text is immutable because earlier
+// checksums are verified), that the migrations before it are untouched (still
+// version 4 console_oauth_admin), and that the final applied schema no longer
+// has the legacy snp_server_keys table (dropped by 0012).
 func TestSNPMigration0005Schema(t *testing.T) {
 	list := mustEmbedded(t)
 	if len(list) < 5 {
@@ -37,11 +39,14 @@ func TestSNPMigration0005Schema(t *testing.T) {
 	for _, table := range []string{
 		"node_pairings", "node_groups", "nodes", "node_keys", "node_e2ee", "node_mounts",
 		"node_manifests", "node_operations", "node_docs", "signs", "node_requests",
-		"snp_kill_switch", "snp_bundle_state", "snp_server_keys",
+		"snp_kill_switch", "snp_bundle_state",
 	} {
 		if !tableExists(t, st, table) {
 			t.Errorf("table %q missing after migration 5", table)
 		}
+	}
+	if tableExists(t, st, "snp_server_keys") {
+		t.Errorf("legacy table snp_server_keys still exists in the final applied schema")
 	}
 }
 
@@ -311,18 +316,4 @@ func TestNodeE2EEGraceAndKillSwitchAndNonces(t *testing.T) {
 		t.Errorf("revoked ids = %v %v", ids, err)
 	}
 
-	// Server SNP signing key row.
-	if _, err := st.SNPServerKeyGet(ctx, KeyStatusActive); !IsKind(err, KindNotFound) {
-		t.Errorf("missing snp server key = %v", err)
-	}
-	if err := st.SNPServerKeyInsert(ctx, SNPServerKey{KeyID: "srv1", PublicKey: []byte{1}, PrivateKeyEnc: []byte{2}, CreatedAt: 10}); err != nil {
-		t.Fatalf("SNPServerKeyInsert: %v", err)
-	}
-	if err := st.SNPServerKeyInsert(ctx, SNPServerKey{KeyID: "srv2", PublicKey: []byte{1}, PrivateKeyEnc: []byte{2}, CreatedAt: 11}); !IsKind(err, KindConstraint) {
-		t.Errorf("second active snp server key = %v, want constraint error", err)
-	}
-	k, err := st.SNPServerKeyGet(ctx, KeyStatusActive)
-	if err != nil || k.KeyID != "srv1" || k.Alg != "ecdsa-p256-sha256" || k.Status != KeyStatusActive {
-		t.Errorf("snp server key = %+v %v", k, err)
-	}
 }
