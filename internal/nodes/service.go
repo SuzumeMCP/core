@@ -323,8 +323,8 @@ func (s *Service) PairingKey(ctx context.Context, pairingID, keyID string) (*ecd
 	if perr != nil {
 		return nil, npErr("NP_AUT201", "pairing node_key is invalid")
 	}
-	thumb, terr := svcrypto.JWKThumbprintP256(pub)
-	if terr != nil || thumb != keyID {
+	wantID := svcrypto.KeyIDFromSPKI(spki)
+	if wantID != keyID {
 		return nil, npErr("NP_AUT201", "signature keyid is not the pairing node_key")
 	}
 	return pub, nil

@@ -39,6 +39,7 @@ type mcpEnv struct {
 	clock  *platform.FakeClock
 	cfg    *config.Config
 	st     *store.Store
+	kek    *crypto.KEK
 	core   *core.App
 	pr     *principals.Service
 	jobs   *jobs.Service
@@ -202,7 +203,7 @@ func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv 
 	app, err := core.New(core.Options{
 		OAuth: oauthSvc, Principals: prSvc, ConsoleAuth: csvc, Auditor: auditor, Clock: clock, Logger: logger,
 		Guardrails: grSvc, Guides: gdSvc, Nodes: nodeSvc, Authz: eng, Store: st, Jobs: jobSvc, Files: filesSvc,
-		Events: evSvc, Board: boardSvc,
+		Events: evSvc, Board: boardSvc, KEK: kek,
 	})
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -241,7 +242,7 @@ func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv 
 		t.Fatalf("Register: %v", err)
 	}
 	e := &mcpEnv{
-		t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, core: app, pr: prSvc, jobs: jobSvc,
+		t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, kek: kek, core: app, pr: prSvc, jobs: jobSvc,
 		nodeID: nodeID, tokens: tokens, router: rt.Handler(),
 	}
 	return e

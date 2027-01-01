@@ -130,10 +130,10 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 0 || res.CurrentVersion != 12 {
-		t.Errorf("versions = %d -> %d, want 0 -> 12", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 0 || res.CurrentVersion != 13 {
+		t.Errorf("versions = %d -> %d, want 0 -> 13", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 12 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
+	if len(res.Applied) != 13 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
 		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" ||
 		res.Applied[2].Version != 3 || res.Applied[2].Name != "console_auth" ||
 		res.Applied[3].Version != 4 || res.Applied[3].Name != "console_oauth_admin" ||
@@ -144,8 +144,9 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 		res.Applied[8].Version != 9 || res.Applied[8].Name != "board_events" ||
 		res.Applied[9].Version != 10 || res.Applied[9].Name != "dav_app_passwords" ||
 		res.Applied[10].Version != 11 || res.Applied[10].Name != "mcp_idempotency" ||
-		res.Applied[11].Version != 12 || res.Applied[11].Name != "snp_server_p256_key" {
-		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin} {5 snp_nodes} {6 authz_manifest} {7 jobs} {8 files} {9 board_events} {10 dav_app_passwords} {11 mcp_idempotency} {12 snp_server_p256_key}]", res.Applied)
+		res.Applied[11].Version != 12 || res.Applied[11].Name != "snp_server_p256_key" ||
+		res.Applied[12].Version != 13 || res.Applied[12].Name != "e0_spec_align" {
+		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin} {5 snp_nodes} {6 authz_manifest} {7 jobs} {8 files} {9 board_events} {10 dav_app_passwords} {11 mcp_idempotency} {12 snp_server_p256_key} {13 e0_spec_align}]", res.Applied)
 	}
 	if res.BackupPath != "" {
 		t.Errorf("fresh database should not be backed up, got %q", res.BackupPath)
@@ -200,13 +201,28 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 12 || again.CurrentVersion != 12 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 12", again)
+	if again.PreviousVersion != 13 || again.CurrentVersion != 13 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 13", again)
 	}
 	// 0012 drops the legacy snp_server_keys table: the final applied schema
 	// never contains it.
 	if tableExists(t, st, "snp_server_keys") {
 		t.Errorf("snp_server_keys table still exists after migration 0012")
+	}
+	// 0013 (PR-E0): mcp_idempotency is gone (Q6 A) and node_e2ee.suite uses
+	// the §2.3.4 DEFAULT (Q4 A) while the table still exists.
+	if tableExists(t, st, "mcp_idempotency") {
+		t.Errorf("mcp_idempotency table still exists after migration 0013")
+	}
+	if !tableExists(t, st, "node_e2ee") || !tableExists(t, st, "idempotency_keys") {
+		t.Errorf("node_e2ee / idempotency_keys missing after migration 0013")
+	}
+	var suiteDDL string
+	if err := st.read.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'node_e2ee'`).Scan(&suiteDDL); err != nil {
+		t.Fatalf("node_e2ee DDL: %v", err)
+	}
+	if !strings.Contains(suiteDDL, "DEFAULT 'DHKEM_P256_HKDF_SHA256/HKDF_SHA256/AES_256_GCM'") {
+		t.Errorf("node_e2ee.suite DEFAULT after 0013 = %q, want the §2.3.4 DEFAULT", suiteDDL)
 	}
 	// server_keys accepts the snp_server_p256 purpose and still rejects others.
 	if _, err := st.write.ExecContext(ctx,

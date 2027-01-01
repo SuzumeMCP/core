@@ -16,6 +16,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/authz"
 	"github.com/SuzumeMCP/server/internal/board"
+	svcrypto "github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/guides"
@@ -114,7 +115,7 @@ func (a *App) auditMCPToolCall(ctx context.Context, principalID, tool string, ar
 		outcome = audit.OutcomeFailure
 		detail["error_code"] = e.Code
 		switch e.Code {
-		case "SV_AUT201", "SV_AUT202", "SV_AUT203", "SV_AUT204", "SV_GRP201", "SV_GRD201", "SV_GRD202", "SV_GRD203",
+		case "SV_AUT201", "SV_AUT202", "SV_AUT203", "SV_AUT204", "SV_GRD201", "SV_GRD202", "SV_GRD203",
 			"NP_AUT205", "NP_AUT207", "SV_APR201", "BO_AUT201", "SV_FIL402", "MC_TOL401":
 			outcome = audit.OutcomeDenied
 		}
@@ -1026,11 +1027,23 @@ func (a *App) mcpBoardPostCreate(ctx context.Context, principalID string, args m
 
 // ---------------------------------------------------------------- idempotency
 
-// mcpWithIdem wraps a non-job MCP change tool with the mcp_idempotency table
-// (migration 0011): the same principal + idempotency_key + same request
-// replays the stored response without executing again; the same key with a
-// different request is 409 SV_REQ401. Job-creating tools use the existing
-// jobs.Enqueue idempotency instead.
+// mcpIdemEndpoint is the idempotency_keys.endpoint value for a non-job MCP
+// change tool (plan §2.3.6 "冪等の統一", Q6 A).
+func mcpIdemEndpoint(tool string) string { return "mcp:" + tool }
+
+// mcpIdemAAD binds a sealed idempotent response to its row
+// (idempotency_keys.response_json_enc, AES-256-GCM under the KEK).
+func mcpIdemAAD(principalID, key, endpoint string) string {
+	return "idempotency_keys|" + principalID + "|" + key + "|" + endpoint
+}
+
+// mcpWithIdem wraps a non-job MCP change tool with the shared idempotency_keys
+// table (migration 0007, plan §2.3.6, Q6 A): endpoint='mcp:<tool>',
+// key=idempotency_key, and the replayable response sealed with AES-256-GCM
+// under the KEK in response_json_enc (never plaintext). The same principal and
+// key share one namespace with jobs.Enqueue, so a key already used by a job
+// (or by a different MCP tool/request) collides with 409 SV_REQ401. Job-
+// creating tools use the jobs.Enqueue idempotency path instead.
 func (a *App) mcpWithIdem(ctx context.Context, principalID, tool string, args map[string]any, run func() (any, *errors.Error)) (any, *errors.Error) {
 	key := strings.TrimSpace(mcpStr(args, "idempotency_key"))
 	if key == "" {
@@ -1039,23 +1052,41 @@ func (a *App) mcpWithIdem(ctx context.Context, principalID, tool string, args ma
 	if !mcpIdemKeyRe.MatchString(key) {
 		return nil, errors.New("MC_TOL101").WithDetail("idempotency_key must be 1..128 characters of [A-Za-z0-9._:-]")
 	}
+	endpoint := mcpIdemEndpoint(tool)
 	hash := mcpArgsHash(tool, args)
 	now := a.clock.Now().Unix()
+	aad := mcpIdemAAD(principalID, key, endpoint)
+	sameRequest := func(rec store.IdempotencyRecord) bool {
+		return rec.Endpoint == endpoint && rec.RequestHash == hash
+	}
+	decodeStored := func(rec store.IdempotencyRecord) (any, *errors.Error) {
+		if a.kek == nil || len(rec.ResponseJSONEnc) == 0 {
+			return nil, errors.New("SV_SYS902").WithDetail("idempotent response is unreadable")
+		}
+		plain, oerr := svcrypto.Open(a.kek, aad, rec.ResponseJSONEnc)
+		if oerr != nil {
+			return nil, errors.New("SV_SYS902").WithDetail("idempotent response is unreadable")
+		}
+		var prev any
+		if json.Unmarshal(plain, &prev) != nil {
+			return nil, errors.New("SV_SYS902").WithDetail("idempotent response is unreadable")
+		}
+		return prev, nil
+	}
 	if a.st != nil {
-		rec, found, err := a.st.MCPIdempotencyGet(ctx, principalID, key, now)
+		rec, found, err := a.st.IdempotencyGet(ctx, principalID, key, now)
 		if err != nil {
 			return nil, errors.New("SV_SYS902").WithDetail("idempotency lookup failed")
 		}
 		if found {
-			if rec.Tool != tool || rec.RequestHash != hash {
+			if !sameRequest(rec) {
 				return nil, errors.New("SV_REQ401").WithDetail("idempotency_key was already used with a different request")
 			}
-			var prev any
-			if json.Unmarshal([]byte(rec.ResponseJSON), &prev) == nil {
-				return prev, nil
-			}
-			return nil, errors.New("SV_SYS902").WithDetail("idempotent response is unreadable")
+			return decodeStored(rec)
 		}
+	}
+	if a.kek == nil && a.st != nil {
+		return nil, errors.New("SV_SYS902").WithDetail("idempotency encryption key is unavailable")
 	}
 	out, e := run()
 	if e != nil {
@@ -1067,18 +1098,19 @@ func (a *App) mcpWithIdem(ctx context.Context, principalID, tool string, args ma
 		return out, nil
 	}
 	if a.st != nil {
-		perr := a.st.MCPIdempotencyPut(ctx, store.MCPIdempotency{
-			PrincipalID: principalID, Key: key, Tool: tool, RequestHash: hash,
-			ResponseJSON: string(encoded), CreatedAt: now, ExpiresAt: now + jobs.IdempotencyTTLSeconds,
+		enc, serr := svcrypto.Seal(a.kek, aad, encoded)
+		if serr != nil {
+			return out, nil
+		}
+		perr := a.st.IdempotencyPut(ctx, store.IdempotencyRecord{
+			PrincipalID: principalID, Key: key, Endpoint: endpoint, RequestHash: hash,
+			ResponseStatus: 200, ResponseJSONEnc: enc, CreatedAt: now, ExpiresAt: now + jobs.IdempotencyTTLSeconds,
 		})
 		if perr != nil {
 			if store.IsKind(perr, store.KindConstraint) {
-				rec, found, gerr := a.st.MCPIdempotencyGet(ctx, principalID, key, now)
-				if gerr == nil && found && rec.Tool == tool && rec.RequestHash == hash {
-					var prev any
-					if json.Unmarshal([]byte(rec.ResponseJSON), &prev) == nil {
-						return prev, nil
-					}
+				rec, found, gerr := a.st.IdempotencyGet(ctx, principalID, key, now)
+				if gerr == nil && found && sameRequest(rec) {
+					return decodeStored(rec)
 				}
 				return nil, errors.New("SV_REQ401").WithDetail("idempotency_key was already used with a different request")
 			}

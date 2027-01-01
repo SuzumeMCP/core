@@ -9,6 +9,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/authz"
 	"github.com/SuzumeMCP/server/internal/board"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
+	svcrypto "github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/files"
@@ -48,6 +49,10 @@ type Options struct {
 	Events *events.Service
 	// Board is the PR-14 Board / mail / attachments / schema service.
 	Board *board.Service
+	// KEK encrypts idempotent MCP responses stored in
+	// idempotency_keys.response_json_enc (AES-256-GCM, Q6 A). Required when a
+	// non-job MCP tool carries an idempotency_key.
+	KEK *svcrypto.KEK
 }
 
 // App is the transport-independent use-case gateway shared by the HTTP
@@ -70,6 +75,7 @@ type App struct {
 	files      *files.Service
 	events     *events.Service
 	board      *board.Service
+	kek        *svcrypto.KEK
 
 	// nodeEdits holds the pending Server-side continuations of file_edit on
 	// Node paths (PR-D1, in-process only).
@@ -112,6 +118,7 @@ func New(opts Options) (*App, error) {
 		files:       opts.Files,
 		events:      opts.Events,
 		board:       opts.Board,
+		kek:         opts.KEK,
 		nodeEdits:   &nodeEditRegistry{pending: map[string]nodeFileEdit{}},
 	}
 	if app.jobs != nil {

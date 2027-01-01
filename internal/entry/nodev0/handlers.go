@@ -95,14 +95,16 @@ func (s *service) handleReveal(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
-	thumb, terr := req.NodeKey.Thumbprint()
-	if terr != nil {
-		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key thumbprint failed"), binding)
+	spki, serr := svcrypto.MarshalP256SPKI(pub)
+	if serr != nil {
+		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	idKeyID := svcrypto.KeyIDFromSPKI(spki)
 	now := s.now()
 	keyFor := func(_ *http.Request, keyID string) (*ecdsa.PublicKey, *errors.Error) {
-		if keyID != thumb {
+		if keyID != idKeyID {
 			return nil, nil // unknown keyid -> 401 NP_AUT201
 		}
 		return pub, nil
@@ -210,11 +212,13 @@ func (s *service) handlePutKeys(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
-	newThumb, terr := req.NodeKey.Thumbprint()
-	if terr != nil {
-		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key thumbprint failed"), binding)
+	newSpki, spkiErr := svcrypto.MarshalP256SPKI(newPub)
+	if spkiErr != nil {
+		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	newKeyID := svcrypto.KeyIDFromSPKI(newSpki)
 	input, pe := snp.ParseSignatureInput(r.Header.Get(snp.HeaderSignatureInput))
 	if pe != nil {
 		s.writeError(w, r, pe, binding)
@@ -255,8 +259,8 @@ func (s *service) handlePutKeys(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, ie, binding)
 		return
 	}
-	if sig2.KeyID != newThumb {
-		s.writeError(w, r, errors.New("NP_AUT202").WithDetail("sig2 keyid must be the thumbprint of the new node_key"), binding)
+	if sig2.KeyID != newKeyID {
+		s.writeError(w, r, errors.New("NP_AUT202").WithDetail("sig2 keyid must be the sha256 key id of the new node_key"), binding)
 		return
 	}
 	now := s.now()

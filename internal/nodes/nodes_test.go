@@ -70,6 +70,21 @@ func newTestEnv(t *testing.T, mutate func(*Options)) *testEnv {
 	return &testEnv{st: st, kek: kek, keys: keys, clock: clock, svc: svc}
 }
 
+// nodeKeyID is node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER))
+// (plan §2.3.4, Q4 A).
+func nodeKeyID(t *testing.T, jwk svcrypto.JWK) string {
+	t.Helper()
+	pub, err := jwk.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := svcrypto.MarshalP256SPKI(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svcrypto.KeyIDFromSPKI(spki)
+}
+
 func newNodeKey(t *testing.T) (*ecdsa.PrivateKey, svcrypto.JWK, string) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -80,11 +95,7 @@ func newNodeKey(t *testing.T) (*ecdsa.PrivateKey, svcrypto.JWK, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	thumb, err := jwk.Thumbprint()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return priv, jwk, thumb
+	return priv, jwk, nodeKeyID(t, jwk)
 }
 
 func newNonce(t *testing.T) string {
@@ -126,7 +137,7 @@ func (e *testEnv) approvedNode(t *testing.T, name string) (nodeID string, nodeJW
 	if ae != nil {
 		t.Fatalf("Approve: %v", ae)
 	}
-	keyID, _ = nodeJWK.Thumbprint()
+	keyID = nodeKeyID(t, nodeJWK)
 	return res.NodeID, nodeJWK, keyID
 }
 
@@ -243,6 +254,34 @@ func TestStartupVerificationFailClosedAndKeyPersistence(t *testing.T) {
 	}
 }
 
+// TestNodeKeyIDIsSHA256SPKI pins Q4 A: node_keys.key_id is
+// 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4), not the RFC 7638 JWK
+// thumbprint.
+func TestNodeKeyIDIsSHA256SPKI(t *testing.T) {
+	env := newTestEnv(t, nil)
+	ctx := context.Background()
+	nodeID, nodeJWK, keyID := env.approvedNode(t, "q4-node")
+	pub, err := nodeJWK.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := svcrypto.MarshalP256SPKI(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := svcrypto.KeyIDFromSPKI(spki)
+	if keyID != want || !strings.HasPrefix(keyID, "sha256:") || len(keyID) != len("sha256:")+64 {
+		t.Fatalf("approved keyID = %q, want %q", keyID, want)
+	}
+	if thumb, _ := nodeJWK.Thumbprint(); keyID == thumb {
+		t.Fatalf("node_keys.key_id is still the RFC 7638 thumbprint")
+	}
+	ref, err := env.st.NodeKeyByKeyID(ctx, keyID)
+	if err != nil || ref.NodeID != nodeID || string(ref.PublicKey) != string(spki) {
+		t.Fatalf("NodeKeyByKeyID(%q) = %+v err=%v", keyID, ref, err)
+	}
+}
+
 func TestPairingCommitRevealApproveFlow(t *testing.T) {
 	env := newTestEnv(t, nil)
 	ctx := context.Background()
@@ -250,11 +289,11 @@ func TestPairingCommitRevealApproveFlow(t *testing.T) {
 	_ = nodePriv
 
 	// PairingKey resolves the revealed node_key for the matching keyid only.
-	thumb, _ := nodeJWK.Thumbprint()
+	thumb := nodeKeyID(t, nodeJWK)
 	if pub, e := env.svc.PairingKey(ctx, pairingID, thumb); e != nil || pub == nil || pub.X.Cmp(nodePriv.PublicKey.X) != 0 {
 		t.Errorf("PairingKey matching = %v", e)
 	}
-	otherThumb, _ := func() (string, error) { _, j, _ := newNodeKey(t); return j.Thumbprint() }()
+	otherThumb := func() string { _, _, id := newNodeKey(t); return id }()
 	if _, e := env.svc.PairingKey(ctx, pairingID, otherThumb); e == nil || e.Code != "NP_AUT201" {
 		t.Errorf("PairingKey wrong keyid = %v, want NP_AUT201", e)
 	}
@@ -360,7 +399,7 @@ func TestPairingCommitRevealApproveFlow(t *testing.T) {
 		}
 		return resp.PairingID, j, nn
 	}()
-	t4, _ := jwk4.Thumbprint()
+	t4 := nodeKeyID(t, jwk4)
 	if _, e := env.svc.PairingKey(ctx, p4, t4); e == nil || e.Code != "NP_AUT201" {
 		t.Errorf("pre-reveal PairingKey = %v, want NP_AUT201", e)
 	}
