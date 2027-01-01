@@ -107,7 +107,7 @@ func preSignatureBodyLimit(defaultMax int64, signer func() ErrorResponseSigner) 
 				return
 			}
 			if r.ContentLength > limit {
-				setSecurityHeaders(w.Header(), SecurityPolicyFor(ProfileOfPath(r.URL.Path)))
+				setSecurityHeaders(w.Header(), SecurityPolicyForPath(r.URL.Path))
 				e := errors.New(code).WithDetail(fmt.Sprintf("request body limit is %d bytes", limit))
 				if signer != nil {
 					if s := signer(); s != nil && strings.HasPrefix(r.URL.Path, "/node/v0/") {

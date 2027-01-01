@@ -42,12 +42,19 @@ func (t *methodTable) allow() []string {
 }
 
 // ServeHTTP dispatches to the handler registered for r.Method. HEAD falls back
-// to the GET handler. A known path with an unsupported method answers 405
-// SV_REQ302 with an Allow header.
+// to the GET handler. A pattern may also register a "*" catch-all handler that
+// receives every method not explicitly registered (used by /dav/ so that
+// WebDAV verbs such as PROPPATCH/LOCK/MKCOL and any write method reach the
+// entry and answer 405 SV_DAV301 with Allow instead of the generic 405
+// SV_REQ302). A known path with no matching handler answers 405 SV_REQ302 with
+// an Allow header.
 func (t *methodTable) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := t.handlers[r.Method]
 	if h == nil && r.Method == http.MethodHead {
 		h = t.handlers[http.MethodGet]
+	}
+	if h == nil {
+		h = t.handlers["*"]
 	}
 	if h == nil {
 		WriteMethodNotAllowed(w, t.allow())
@@ -90,7 +97,9 @@ func NewRouter(opts Options) *Router {
 // Handle registers h for method and pattern. pattern uses http.ServeMux syntax
 // ("/profiles/{id}/profile.json"); it must not include a method prefix because
 // the Router performs method matching itself so that 405 responses are JSON
-// SV_REQ302 errors with an Allow header. GET also accepts HEAD.
+// SV_REQ302 errors with an Allow header. GET also accepts HEAD. The special
+// method "*" registers a catch-all handler for every other method of that
+// pattern (it is not listed in Allow).
 func (rt *Router) Handle(method, pattern string, h http.Handler) {
 	if h == nil {
 		panic("httpapi: nil handler for " + pattern)

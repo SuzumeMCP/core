@@ -285,6 +285,7 @@ type ShareHitResult struct {
 	FileName         string
 	MimeType         string
 	FileSize         int64
+	ModTime          int64
 	BlobSHA256       string
 	Counted          bool
 	Hits             int
@@ -313,6 +314,69 @@ func (s *Service) resolveClientIP(in ShareHitInput) string {
 		return strings.TrimSpace(in.RemoteAddr)
 	}
 	return addr.String()
+}
+
+// ShareEnabled reports whether the URL sharing feature (/f/{token}) is on.
+// The runtime settings document (settings.share_enabled) and the static config
+// (files.share_enabled) both feed this decision; either being false disables
+// the feature (the entry answers 403 SV_AUT204, layer disabled).
+func (s *Service) ShareEnabled(ctx context.Context) bool {
+	return s.settings(ctx).ShareEnabled
+}
+
+// ValidateShare resolves a share token and its target file without mutating
+// the two-layer counters. It applies the same existence, expiry, revocation
+// and exhaustion checks as CountShareHit so HEAD, 304 and 416 flows can be
+// answered without consuming a hit or bytes. An exhausted link (max_hits or
+// total byte budget reached) is refused with SV_SHR304, which the public entry
+// renders as the unified 404.
+func (s *Service) ValidateShare(ctx context.Context, token string) (ShareHitResult, *errors.Error) {
+	sett := s.settings(ctx)
+	if !sett.ShareEnabled {
+		return ShareHitResult{}, errCode("SV_AUT204", "URL sharing is disabled (files.share_enabled=false)")
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ShareHitResult{}, errCode("SV_SHR301", "share link does not exist")
+	}
+	tokenHash := sha256Hex([]byte(token))
+	now := s.nowUnix()
+	var out ShareHitResult
+	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
+		sh, found, err := txShareOne(ctx, tx, sqlShareByTokenHash, []any{tokenHash})
+		if err != nil {
+			return internalErr("files: share lookup failed")
+		}
+		if !found {
+			return errCode("SV_SHR301", "share link does not exist")
+		}
+		if sh.RevokedAt > 0 {
+			return errCode("SV_SHR303", "share link was revoked")
+		}
+		if sh.ExpiresAt > 0 && sh.ExpiresAt <= now {
+			return errCode("SV_SHR302", "share link expired")
+		}
+		f, ffound, ferr := txFileOne(ctx, tx, sqlFileGet, []any{sh.FileID})
+		if ferr != nil {
+			return internalErr("files: file lookup failed")
+		}
+		if !ffound || f.DeletedAt != nil {
+			return errCode("SV_SHR301", "share target does not exist")
+		}
+		if sh.Hits >= sh.MaxHits || (sh.MaxTotalBytes > 0 && sh.TransferredBytes >= sh.MaxTotalBytes) {
+			return errCode("SV_SHR304", "share link usage limit reached")
+		}
+		out = ShareHitResult{
+			ShareID: sh.ID, FileID: f.ID, FileName: f.Name, MimeType: f.MimeType,
+			FileSize: f.Size, ModTime: f.UpdatedAt, BlobSHA256: f.BlobSHA256, Hits: sh.Hits, MaxHits: sh.MaxHits,
+			TransferredBytes: sh.TransferredBytes, MaxTotalBytes: sh.MaxTotalBytes, ExpiresAt: sh.ExpiresAt,
+		}
+		return nil
+	})
+	if txe != nil {
+		return ShareHitResult{}, txe
+	}
+	return out, nil
 }
 
 // CountShareHit performs the atomic two-layer count of a share delivery:
@@ -376,7 +440,7 @@ func (s *Service) CountShareHit(ctx context.Context, in ShareHitInput) (ShareHit
 		}
 		out = ShareHitResult{
 			ShareID: sh.ID, FileID: f.ID, FileName: f.Name, MimeType: f.MimeType,
-			FileSize: f.Size, BlobSHA256: f.BlobSHA256, Hits: sh.Hits, MaxHits: sh.MaxHits,
+			FileSize: f.Size, ModTime: f.UpdatedAt, BlobSHA256: f.BlobSHA256, Hits: sh.Hits, MaxHits: sh.MaxHits,
 			TransferredBytes: sh.TransferredBytes, MaxTotalBytes: sh.MaxTotalBytes, ExpiresAt: sh.ExpiresAt,
 		}
 		if nonCounting {

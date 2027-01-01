@@ -520,6 +520,7 @@ type TokenView struct {
 	UsedAt        int64  `json:"used_at,omitempty"`
 	RevokedAt     int64  `json:"revoked_at,omitempty"`
 	RevokedReason string `json:"revoked_reason,omitempty"`
+	Label         string `json:"label,omitempty"`
 	Active        bool   `json:"active"`
 }
 
@@ -528,7 +529,7 @@ func tokenView(t store.Token, now int64) TokenView {
 		ID: t.ID, TokenType: t.TokenType, FamilyID: t.FamilyID, ClientID: t.ClientID,
 		PrincipalID: t.PrincipalID, Audience: t.Audience, Scope: t.Scope, CnfJKT: t.CnfJKT,
 		IssuedAt: t.IssuedAt, ExpiresAt: t.ExpiresAt, UsedAt: t.UsedAt,
-		RevokedAt: t.RevokedAt, RevokedReason: t.RevokedReason,
+		RevokedAt: t.RevokedAt, RevokedReason: t.RevokedReason, Label: t.Label,
 		Active: t.RevokedAt == 0 && t.ExpiresAt > now,
 	}
 }

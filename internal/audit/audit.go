@@ -116,6 +116,14 @@ const (
 	ActionBoardPostDeleted       = "board.post.deleted"
 	ActionBoardSchemaUpdated     = "board.schema.updated"
 	ActionBoardAttachmentDeleted = "board.attachment.deleted"
+
+	// PR-15 share delivery denial (the unified external 404 keeps the real
+	// reason SV_SHR301..304 only in the audit log / admin API) and read-only
+	// WebDAV access denials and app-password management.
+	ActionShareAccessDenied     = "share.access_denied"
+	ActionDAVAccessDenied       = "dav.access_denied"
+	ActionDAVAppPasswordIssued  = "dav.app_password.issued"
+	ActionDAVAppPasswordRevoked = "dav.app_password.revoked"
 )
 
 var registeredActions = map[string]struct{}{
@@ -184,6 +192,10 @@ var registeredActions = map[string]struct{}{
 	ActionBoardPostDeleted:       {},
 	ActionBoardSchemaUpdated:     {},
 	ActionBoardAttachmentDeleted: {},
+	ActionShareAccessDenied:      {},
+	ActionDAVAccessDenied:        {},
+	ActionDAVAppPasswordIssued:   {},
+	ActionDAVAppPasswordRevoked:  {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.
