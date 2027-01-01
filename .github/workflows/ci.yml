@@ -30,10 +30,40 @@ jobs:
         run: go mod tidy -diff
       - name: go vet
         run: go vet ./...
+      - name: go vet (windows cross-compile)
+        run: GOOS=windows go vet ./...
+      - name: HPKE dependency check (stdlib crypto/hpke only)
+        run: |
+          set -euo pipefail
+          deps="$(go list -deps ./...)"
+          if ! printf '%s\n' "$deps" | grep -qx 'crypto/hpke'; then
+            echo "::error::stdlib crypto/hpke is missing from the dependency graph"
+            exit 1
+          fi
+          bad_pkgs="$(printf '%s\n' "$deps" | grep -i 'hpke' | grep -vx 'crypto/hpke' || true)"
+          if [ -n "$bad_pkgs" ]; then
+            echo "::error::non-stdlib HPKE packages in the dependency graph:"
+            echo "$bad_pkgs"
+            exit 1
+          fi
+          bad_mods="$(go list -m all | grep -i 'hpke' || true)"
+          if [ -n "$bad_mods" ]; then
+            echo "::error::HPKE module in the module graph:"
+            echo "$bad_mods"
+            exit 1
+          fi
+          forbidden='github\.com/cloudflare/circl|github\.com/cfrg|github\.com/cisco/go-hpke|filippo\.io/hpke|go\.bryk\.io/hpke'
+          if printf '%s\n' "$deps" | grep -Ei "$forbidden"; then
+            echo "::error::forbidden third-party HPKE dependency detected"
+            exit 1
+          fi
+          echo "HPKE dependency check: stdlib crypto/hpke only"
       - name: go test -race
         run: go test -race ./...
       - name: architecture dependency rules (scripts/check-arch.sh)
         run: ./scripts/check-arch.sh
+      - name: generated spec exports are up to date (docs/gen-spec-exports.py --check)
+        run: python3 docs/gen-spec-exports.py --check
 
   build:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})

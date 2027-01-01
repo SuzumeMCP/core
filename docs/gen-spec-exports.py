@@ -865,7 +865,7 @@ def build_console_openapi():
                 "認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。AI 主体のトークンは 403 CO_AUT201。"
                 "不安全メソッド（POST/PUT/DELETE/PATCH）は Cookie セッション時 X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証が必須（403 CO_AUT203）。"
                 "単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\n"
-                "x-suzume-implementation=spec-only は正本 §2.4 に定義済みで実装が次段階のルート（監査・ログ・activity・screenshots の 9 本）。"
+                "x-suzume-implementation=spec-only は正本 §2.4 に定義済みで実装が次段階のルート（監査・ログ・activity の 6 本）。"
                 "それ以外は registered（internal/entry/console に登録済み）。"
             ),
         },

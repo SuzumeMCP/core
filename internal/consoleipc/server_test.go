@@ -1,3 +1,10 @@
+//go:build !windows
+
+// The console IPC suite exercises the Unix domain socket server: peer UID
+// checks (SO_PEERCRED), socket/directory ownership and modes are Unix-only.
+// On Windows the package only builds (fail-closed stubs), so the tests are
+// excluded there as well; GOOS=windows go vet ./... still vets the package.
+
 package consoleipc
 
 import (
@@ -14,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -552,7 +560,7 @@ func TestAllowedUIDOverridePermitsConfiguredPeer(t *testing.T) {
 }
 
 func TestRealSO_PEERCREDAllowsSameUser(t *testing.T) {
-	if os.Getenv("GOOS") == "windows" {
+	if runtime.GOOS == "windows" {
 		t.Skip("unix socket test")
 	}
 	// A normal environment uses the real SO_PEERCRED reader; the default
