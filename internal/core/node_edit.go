@@ -121,21 +121,20 @@ func (a *App) takeNodeFileEdit(readJobID string) (nodeFileEdit, bool) {
 }
 
 // onJobResult is the jobs result hook: it resumes a pending Node file_edit
-// once the std.fs.read job the edit enqueued succeeds.
-func (a *App) onJobResult(ctx context.Context, _ string, jobID, state string) {
-	pe, ok := a.takeNodeFileEdit(jobID)
-	if !ok {
-		return
+// once the std.fs.read job the edit enqueued succeeds, and (PR-E4) stores the
+// image of a finished std.desktop.screenshot job through files.SaveScreenshot.
+func (a *App) onJobResult(ctx context.Context, nodeID, jobID, state string) {
+	if pe, ok := a.takeNodeFileEdit(jobID); ok {
+		if state == jobs.ResultSucceeded {
+			if _, e := a.ApplyNodeFileEdit(ctx, pe.PrincipalID, jobID, NodeFileEditInput{
+				OldString: pe.OldString, NewString: pe.NewString, Encoding: string(pe.Encoding),
+				IfMatch: pe.IfMatch,
+			}); e != nil && a.log != nil {
+				a.log.Warn("core: server-side file_edit continuation failed", "job_id", jobID, "code", e.Code)
+			}
+		}
 	}
-	if state != jobs.ResultSucceeded {
-		return
-	}
-	if _, e := a.ApplyNodeFileEdit(ctx, pe.PrincipalID, jobID, NodeFileEditInput{
-		OldString: pe.OldString, NewString: pe.NewString, Encoding: string(pe.Encoding),
-		IfMatch: pe.IfMatch,
-	}); e != nil && a.log != nil {
-		a.log.Warn("core: server-side file_edit continuation failed", "job_id", jobID, "code", e.Code)
-	}
+	a.saveJobScreenshot(ctx, nodeID, jobID, state)
 }
 
 // NodeFileEditInput carries the Server-side diff of a Node file_edit

@@ -382,8 +382,61 @@ func (s *Service) ReceivedContent(ctx context.Context, jobID string) ([]byte, *e
 	return out, nil
 }
 
+// ReceivedContentUpTo returns the complete plaintext content a Node delivered
+// for a job when it is no larger than maxBytes. Unlike ReceivedContent it is
+// not bounded by chunk_max_bytes: it serves the PR-E4 screenshot save hook,
+// whose images may exceed one content chunk (up to screenshot_max_bytes).
+func (s *Service) ReceivedContentUpTo(ctx context.Context, jobID string, maxBytes int64) ([]byte, *errors.Error) {
+	if !validJobID(jobID) {
+		return nil, jobErr("NP_TRN106", "job not found")
+	}
+	if maxBytes <= 0 {
+		return nil, jobErr("NP_TRN103", "content exceeds the allowed size")
+	}
+	path, perr := s.contentFilePath(jobID)
+	if perr != nil {
+		return nil, perr
+	}
+	var out []byte
+	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
+		j, found, gerr := txGetJob(ctx, tx, jobID)
+		if gerr != nil {
+			return gerr
+		}
+		if !found {
+			return jobErr("NP_TRN106", "job not found")
+		}
+		if j.ContentTotalBytes <= 0 || j.ContentReceivedBytes < j.ContentTotalBytes || j.ContentSHA256 == "" {
+			return jobErr("NP_TRN106", "job has no complete content")
+		}
+		if j.ContentTotalBytes > maxBytes {
+			return jobErr("NP_TRN103", "content exceeds the allowed size")
+		}
+		data, rerr := readFileBoundedLimit(path, j.ContentTotalBytes, maxBytes)
+		if rerr != nil {
+			if rerr == io.ErrShortBuffer {
+				return jobErr("NP_TRN103", "content exceeds the allowed size")
+			}
+			return jobErr("NP_DAT605", "content could not be read")
+		}
+		out = data
+		return nil
+	})
+	if err != nil {
+		if e, ok := errors.As(err); ok {
+			return nil, e
+		}
+		return nil, jobErr("NP_DAT605", "content lookup failed")
+	}
+	return out, nil
+}
+
 func readFileBounded(path string, size int64) ([]byte, error) {
-	if size < 0 || size > ChunkMaxBytes {
+	return readFileBoundedLimit(path, size, ChunkMaxBytes)
+}
+
+func readFileBoundedLimit(path string, size, limit int64) ([]byte, error) {
+	if size < 0 || size > limit {
 		return nil, io.ErrShortBuffer
 	}
 	f, err := os.Open(path)

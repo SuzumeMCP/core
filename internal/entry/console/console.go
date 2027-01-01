@@ -261,6 +261,11 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodGet, PathDAVAppPasswords, h.withSession(h.handleDAVAppPasswordsList))
 	r.HandleFunc(http.MethodPost, PathDAVAppPasswords, h.withSession(h.handleDAVAppPasswordIssue))
 	r.HandleFunc(http.MethodDelete, PathDAVAppPassword, h.withSession(h.handleDAVAppPasswordRevoke))
+	// PR-E4: screenshot (画面ログ) list, detail and immediate delete
+	// (DELETE requires the screenshots.delete reauth scope and is audited).
+	r.HandleFunc(http.MethodGet, PathScreenshots, h.withSession(h.handleScreenshotsList))
+	r.HandleFunc(http.MethodGet, PathScreenshot, h.withSession(h.handleScreenshotGet))
+	r.HandleFunc(http.MethodDelete, PathScreenshot, h.withSession(h.handleScreenshotDelete))
 	return nil
 }
 

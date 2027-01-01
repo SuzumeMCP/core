@@ -109,6 +109,10 @@ const (
 	ActionShareRevoked  = "share.revoked"
 	ActionUploadAborted = "upload.aborted"
 
+	// PR-E4 screenshot (画面ログ) Console deletion: the immediate delete of a
+	// stored screenshot is always recorded.
+	ActionScreenshotDeleted = "screenshot.deleted"
+
 	// PR-14 Board / mail Console actions.
 	ActionMailDeleted            = "mail.deleted"
 	ActionBoardThreadUpdated     = "board.thread.updated"
@@ -192,6 +196,7 @@ var registeredActions = map[string]struct{}{
 	ActionFileDeleted:            {},
 	ActionShareRevoked:           {},
 	ActionUploadAborted:          {},
+	ActionScreenshotDeleted:      {},
 	ActionMailDeleted:            {},
 	ActionBoardThreadUpdated:     {},
 	ActionBoardThreadDeleted:     {},

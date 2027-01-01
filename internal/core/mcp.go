@@ -1367,6 +1367,14 @@ func (a *App) mcpFileRead(ctx context.Context, principalID string, args map[stri
 	if e := a.mcpServerFileAuth(ctx, principalID, "server_file.read", t.Raw, "std.fs.read"); e != nil {
 		return nil, e
 	}
+	// PR-E4: the read-only screenshot area (/server/screenshots/<node_id>/...)
+	// lives outside the CAS files table and is served from the screenshot
+	// store after the same server_file.read authz check (default deny).
+	if norm, ne := files.ValidatePath(t.Raw, files.PathInput{Mode: authz.PathModePOSIX, CaseSensitive: true}); ne != nil {
+		return nil, ne
+	} else if files.IsScreenshotAreaPath(norm) {
+		return a.mcpFileReadScreenshot(ctx, norm, offset, length, hasOff, hasLen, lineMode)
+	}
 	latest, found, le := a.files.LatestByPath(ctx, t.Raw)
 	if le != nil {
 		return nil, le
