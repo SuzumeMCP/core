@@ -105,6 +105,13 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodPut, PathE2EE, s.handlePutE2EE)
 	r.HandleFunc(http.MethodPost, PathPing, s.handlePing)
 	r.HandleFunc(http.MethodPost, PathHeartbeat, s.handleHeartbeat)
+	// PR-11: manifest declaration/status, Node-originated requests and events.
+	r.HandleFunc(http.MethodGet, PathManifest, s.handleGetManifest)
+	r.HandleFunc(http.MethodPut, PathManifest, s.handlePutManifest)
+	r.HandleFunc(http.MethodPost, PathRequests, s.handlePostRequest)
+	r.HandleFunc(http.MethodGet, PathRequest, s.handleGetRequest)
+	r.HandleFunc(http.MethodDelete, PathRequest, s.handleDeleteRequest)
+	r.HandleFunc(http.MethodPost, PathEvents, s.handlePostEvents)
 	// Middleware-level 413 NP_TRN103 responses under /node/v0 are signed too.
 	r.SetErrorSigner(s.signMiddlewareError)
 	return nil

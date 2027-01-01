@@ -74,14 +74,15 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 1 || res.CurrentVersion != 5 {
-		t.Errorf("versions = %d -> %d, want 1 -> 5", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 1 || res.CurrentVersion != 6 {
+		t.Errorf("versions = %d -> %d, want 1 -> 6", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 4 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
+	if len(res.Applied) != 5 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
 		res.Applied[1].Version != 3 || res.Applied[1].Name != "console_auth" ||
 		res.Applied[2].Version != 4 || res.Applied[2].Name != "console_oauth_admin" ||
-		res.Applied[3].Version != 5 || res.Applied[3].Name != "snp_nodes" {
-		t.Errorf("applied = %+v, want v2 oauth, v3 console_auth, v4 console_oauth_admin and v5 snp_nodes", res.Applied)
+		res.Applied[3].Version != 5 || res.Applied[3].Name != "snp_nodes" ||
+		res.Applied[4].Version != 6 || res.Applied[4].Name != "authz_manifest" {
+		t.Errorf("applied = %+v, want v2..v6 (oauth, console_auth, console_oauth_admin, snp_nodes, authz_manifest)", res.Applied)
 	}
 	if res.BackupPath == "" {
 		t.Errorf("upgrade of an existing database must write a pre-migration backup")
@@ -104,8 +105,8 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 5 || again.CurrentVersion != 5 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 5", again)
+	if again.PreviousVersion != 6 || again.CurrentVersion != 6 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 6", again)
 	}
 }
 

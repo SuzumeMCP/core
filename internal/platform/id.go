@@ -45,6 +45,10 @@ const (
 	PrefixTOTP           Prefix = "totp_"
 	PrefixDeviceKey      Prefix = "dk_"
 	PrefixReauthToken    Prefix = "rea_"
+	// PR-11: node group ('ng_' + ULID, plan §2.3.4 node_groups.id) and
+	// mcp_aliases entries ('al_' + ULID).
+	PrefixNodeGroup Prefix = "ng_"
+	PrefixAlias     Prefix = "al_"
 )
 
 // AllPrefixes lists every registered identifier prefix.
@@ -54,6 +58,7 @@ var AllPrefixes = []Prefix{
 	PrefixPost, PrefixMail, PrefixAttachment, PrefixGrant, PrefixStop, PrefixGuide,
 	PrefixTokenFamily, PrefixToken, PrefixOAuthClient, PrefixAuthRequest, PrefixConsoleSession, PrefixChallenge, PrefixStreamEpoch,
 	PrefixWebAuthn, PrefixTOTP, PrefixDeviceKey, PrefixReauthToken,
+	PrefixNodeGroup, PrefixAlias,
 }
 
 var prefixSet = func() map[Prefix]struct{} {
