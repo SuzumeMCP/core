@@ -27,6 +27,8 @@ func runCLI(args ...string) (int, string, string) {
 // validation, migrations, the master key and key verification, then serve
 // listens on the console socket (PR-09) until the context is canceled.
 func TestCLIValidConfigReachesServePreflight(t *testing.T) {
+	// PR-E1: keep the serve tests off the default 127.0.0.1:8080 port.
+	t.Setenv("SUZUMEMCP_SERVER_LISTEN", "127.0.0.1:0")
 	path := writeTempConfig(t, `
 public_url = "https://Example.COM/"
 [experimental]

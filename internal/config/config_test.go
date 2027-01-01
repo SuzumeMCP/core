@@ -99,6 +99,10 @@ func TestDefaultsMatchDocs(t *testing.T) {
 		if !reflect.DeepEqual(c.Console, wantConsole) {
 			t.Errorf("%s: Console = %+v, want %+v", name, c.Console, wantConsole)
 		}
+		wantServer := Server{Listen: "127.0.0.1:8080", TLSCert: "", TLSKey: ""}
+		if c.Server != wantServer {
+			t.Errorf("%s: Server = %+v, want %+v", name, c.Server, wantServer)
+		}
 		if c.MCP.StaticBearerEnabled != true || c.MCP.AIToolsEnabled != false || c.MCP.ToolTimeoutSec != 90 {
 			t.Errorf("%s: MCP defaults wrong: %+v", name, c.MCP)
 		}
@@ -740,6 +744,9 @@ foo = false
 
 func TestEnvVarNames(t *testing.T) {
 	want := map[string]string{
+		"server.listen":                "SUZUMEMCP_SERVER_LISTEN",
+		"server.tls_cert":              "SUZUMEMCP_SERVER_TLS_CERT",
+		"server.tls_key":               "SUZUMEMCP_SERVER_TLS_KEY",
 		"experimental.enabled":         "SUZUMEMCP_EXPERIMENTAL_ENABLED",
 		"experimental.features":        "SUZUMEMCP_EXPERIMENTAL_FEATURES",
 		"oauth.dcr_mode":               "SUZUMEMCP_OAUTH_DCR_MODE",
@@ -1305,5 +1312,75 @@ func TestConsoleSocketPathValidation(t *testing.T) {
 		if !strings.Contains(typed.Detail, "console.socket_path") || !strings.Contains(typed.Detail, tc.want) {
 			t.Errorf("%s: detail = %q, want console.socket_path and %q", tc.content, typed.Detail, tc.want)
 		}
+	}
+}
+
+func TestServerListenAndTLSSettings(t *testing.T) {
+	// Defaults: loopback plaintext listener, no TLS files.
+	cfg := Default()
+	if cfg.Server.Listen != "127.0.0.1:8080" || cfg.Server.TLSCert != "" || cfg.Server.TLSKey != "" {
+		t.Fatalf("server defaults = %+v", cfg.Server)
+	}
+
+	// [server] listen / tls_cert / tls_key from config.toml.
+	cfg = mustLoad(t, `
+[server]
+listen = "127.0.0.1:8443"
+tls_cert = "/etc/suzumemcp/tls/cert.pem"
+tls_key = "/etc/suzumemcp/tls/key.pem"
+`)
+	if cfg.Server.Listen != "127.0.0.1:8443" || cfg.Server.TLSCert != "/etc/suzumemcp/tls/cert.pem" || cfg.Server.TLSKey != "/etc/suzumemcp/tls/key.pem" {
+		t.Errorf("server from file = %+v", cfg.Server)
+	}
+
+	// Environment and flag layers override the file; the canonical form is
+	// kept (ephemeral port 0 and wildcard host are accepted).
+	env := map[string]string{
+		"SUZUMEMCP_SERVER_LISTEN": "127.0.0.1:0",
+	}
+	path := writeConfigFile(t, "[server]\nlisten = \"127.0.0.1:8443\"\n")
+	cfg, err := Load(Options{ConfigPath: path, LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
+	if err != nil {
+		t.Fatalf("Load with server.listen env: %v", err)
+	}
+	if cfg.Server.Listen != "127.0.0.1:0" {
+		t.Errorf("server.listen from env = %q, want 127.0.0.1:0", cfg.Server.Listen)
+	}
+	cfg, err = Load(Options{LookupEnv: noEnv, Flags: map[string]string{"server.listen": "[::1]:9443"}})
+	if err != nil {
+		t.Fatalf("Load with server.listen flag: %v", err)
+	}
+	if cfg.Server.Listen != "[::1]:9443" {
+		t.Errorf("server.listen from flag = %q, want [::1]:9443", cfg.Server.Listen)
+	}
+	cfg = mustLoad(t, "[server]\nlisten = \":9090\"\n")
+	if cfg.Server.Listen != ":9090" {
+		t.Errorf("wildcard listen = %q, want :9090", cfg.Server.Listen)
+	}
+}
+
+func TestServerInvalidSettingsAreCOCFG101(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"missing port", "[server]\nlisten = \"127.0.0.1\"\n", `"server.listen"`},
+		{"port out of range", "[server]\nlisten = \"127.0.0.1:70000\"\n", `"server.listen"`},
+		{"non numeric port", "[server]\nlisten = \"127.0.0.1:http\"\n", `"server.listen"`},
+		{"empty listen", "[server]\nlisten = \"\"\n", `"server.listen"`},
+		{"tls_cert only", "[server]\ntls_cert = \"/etc/suzumemcp/cert.pem\"\n", `server.tls_cert`},
+		{"tls_key only", "[server]\ntls_key = \"/etc/suzumemcp/key.pem\"\n", `server.tls_key`},
+		{"relative tls_cert", "[server]\ntls_cert = \"cert.pem\"\ntls_key = \"/etc/suzumemcp/key.pem\"\n", `"server.tls_cert"`},
+		{"unknown server key", "[server]\nport = 8080\n", `"server.port"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadContent(t, tc.content)
+			typed := requireConfigError(t, err)
+			if !strings.Contains(typed.Detail, tc.want) {
+				t.Errorf("detail = %q, want mention of %s", typed.Detail, tc.want)
+			}
+		})
 	}
 }

@@ -38,6 +38,10 @@ type cliEnv struct {
 func newCLIEnv(t *testing.T) *cliEnv {
 	t.Helper()
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	// PR-E1: serve binds the TCP HTTP listener as well as the console socket.
+	// Every test run takes the ephemeral port so concurrent or back-to-back
+	// serve tests never fight over the default 127.0.0.1:8080.
+	t.Setenv("SUZUMEMCP_SERVER_LISTEN", "127.0.0.1:0")
 	sockDir := shortTempDir(t)
 	// A created socket directory is 0750 like /run/suzumemcp (MkdirTemp uses 0700).
 	if err := os.Chmod(sockDir, 0o750); err != nil {
@@ -79,7 +83,7 @@ func startServe(t *testing.T, args []string) *serveRun {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &serveRun{t: t, cancel: cancel, done: make(chan int, 1), readyCh: make(chan string, 1)}
 	go func() {
-		r.done <- runCommand(ctx, args, &r.stdout, &r.stderr, func(p string) { r.readyCh <- p })
+		r.done <- runCommand(ctx, args, &r.stdout, &r.stderr, func(ready serveReady) { r.readyCh <- ready.ConsoleSocket })
 	}()
 	t.Cleanup(func() {
 		if r.finished {

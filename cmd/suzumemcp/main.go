@@ -15,8 +15,10 @@
 // KEK loading, key decryption and verification). PR-09 makes serve listen on
 // the local Console Unix domain socket (console.sock, mode 0600, SO_PEERCRED)
 // and implements doctor (configuration, data directory, keys, database and
-// console socket permission/owner checks). HTTP entry points on TCP are wired
-// by later PRs.
+// console socket permission/owner checks). PR-E1 wires all nine HTTP entry
+// surfaces (discovery, oauth, console, nodev0, api, board, share, dav, mcp)
+// into one httpapi.Router served on the TCP listener of [server] listen next
+// to the Console socket; both shut down gracefully on SIGINT/SIGTERM.
 package main
 
 import (
@@ -188,9 +190,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // runCommand executes the command line. ctx bounds long-running commands
-// (serve); onServeReady is called with the socket path once serve is listening
-// (tests use it to drive and cancel the server).
-func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, onServeReady func(string)) int {
+// (serve); onServeReady is called with the listening endpoints once serve is
+// accepting requests (tests use it to drive and cancel the server).
+func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, onServeReady func(serveReady)) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -391,10 +393,11 @@ func runInit(cfg *config.Config, stdout, stderr io.Writer) int {
 // server secrets. A missing master key, a missing init or one tampered byte
 // fails with a non-zero exit and never regenerates anything. When the
 // preflight passes, it builds the services, listens on the local Console Unix
-// domain socket (console.sock, mode 0600, SO_PEERCRED) and serves until ctx is
-// canceled, then shuts down and removes the socket file. HTTP entry points on
-// TCP are wired by later PRs.
-func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, onReady func(string)) int {
+// domain socket (console.sock, mode 0600, SO_PEERCRED) and on the TCP listener
+// of [server] listen (all nine HTTP entry surfaces behind one httpapi.Router),
+// and serves until ctx is canceled; both listeners then shut down gracefully
+// and the socket file is removed.
+func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, onReady func(serveReady)) int {
 	bootCtx, cancelBoot := context.WithTimeout(ctx, opTimeout)
 	defer cancelBoot()
 	st, err := store.Open(cfg.DataDir, store.Options{})
@@ -517,11 +520,12 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
+	auditor := audit.NewRecorder(clock)
 	app, err := core.New(core.Options{
 		OAuth:       oauthSvc,
 		Principals:  prSvc,
 		ConsoleAuth: consoleSvc,
-		Auditor:     audit.NewRecorder(clock),
+		Auditor:     auditor,
 		Clock:       clock,
 		Logger:      logger,
 		Guardrails:  guardrailSvc,
@@ -538,6 +542,22 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
+	// PR-E1: one router carries the §1.6 middleware chain and all nine HTTP
+	// entry surfaces; the Console socket and the TCP HTTP listener share the
+	// same core.App and shut down gracefully together.
+	router, err := buildServeRouter(cfg, clock, logger, serveServices{
+		Nodes:      nodeSvc,
+		Jobs:       jobSvc,
+		OAuth:      oauthSvc,
+		Console:    consoleSvc,
+		Principals: prSvc,
+		Auditor:    auditor,
+		Core:       app,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	httpSrv := newServeHTTPServer(router, logger)
 	socketPath := cfg.Console.SocketPath
 	if socketPath == "" {
 		socketPath = consoleipc.DefaultSocketPath
@@ -564,14 +584,23 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
+	httpLn, useTLS, err := listenHTTP(cfg)
+	if err != nil {
+		// Remove the console socket this run created before failing.
+		_ = srv.Close()
+		return fail(stderr, "serve", err)
+	}
 	fmt.Fprintf(stdout, "console socket listening: %s (mode 0600, dir 0750)\n", socketPath)
+	if useTLS {
+		fmt.Fprintf(stdout, "https listening: https://%s (TLS)\n", httpLn.Addr().String())
+	} else {
+		fmt.Fprintf(stdout, "http listening: http://%s (plaintext, reverse-proxy TLS termination)\n", httpLn.Addr().String())
+	}
 	if f, ok := stdout.(interface{ Sync() error }); ok {
 		_ = f.Sync()
 	}
-	if onReady != nil {
-		onReady(socketPath)
-	}
-	if serr := srv.Serve(ctx); serr != nil {
+	ready := serveReady{ConsoleSocket: socketPath, HTTPAddr: httpLn.Addr().String(), TLS: useTLS}
+	if serr := serveHTTPAndConsole(ctx, httpSrv, httpLn, srv, onReady, ready); serr != nil {
 		return fail(stderr, "serve", serr)
 	}
 	fmt.Fprintln(stdout, "serve stopped")
