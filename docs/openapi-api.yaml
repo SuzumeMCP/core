@@ -1,0 +1,581 @@
+# SuzumeMCP API Profile（OpenAPI 3.1・/api/v0 最小分）
+# 生成物: docs/gen-spec-exports.py が internal/entry/api と正本 docs/ から決定的に生成する。手編集しない。
+# 正本: docs/suzumemcp-spec-v0.1.md §2.5
+openapi: "3.1.0"
+info:
+  title: "SuzumeMCP API Profile"
+  version: "0.1.0"
+  description: "SuzumeMCP API Profile（ベースパス /api/v0）の最小 HTTP API。正本は docs/suzumemcp-spec-v0.1.md §2.5。認証は OAuth Opaque Bearer（aud=api）または主体トークン（aud=api）。DPoP（ES256）にも対応する。Discovery（/.well-known/*, /profiles/*, /errors/*）は §2.1 を参照。本書は docs/gen-spec-exports.py が実装のルート登録と正本から決定的に生成する。"
+servers:
+  - url: "/"
+    description: "同一オリジン（public_url）"
+tags:
+  - name: "API"
+paths:
+  "/api/v0/meta":
+    get:
+      tags:
+        - "API"
+      operationId: "api_meta_get"
+      summary: "Server バージョン・api_version・profiles・features（実行時の実効値）・limits・time を返す。認証不要・Cache-Control: no-store・ETag なし"
+      security: []
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MetaResponse"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/api/v0/events":
+    get:
+      tags:
+        - "API"
+      operationId: "api_events_get"
+      summary: "差分イベント取得（briefing(after=...) と同一エンベロープ・カーソル）。after 指定でロングポーリング（最大 api.events_long_poll_sec 既定 30・最大 60 秒）"
+      security:
+        - ApiBearer: []
+        - ApiDPoP: []
+      parameters:
+        - name: "after"
+          in: "query"
+          required: false
+          description: "この seq より後のイベント。指定するとロングポーリングする"
+          schema:
+            type: "integer"
+            minimum: 0
+        - name: "stream_epoch"
+          in: "query"
+          required: false
+          description: "期待する stream_epoch（最大 128 文字）"
+          schema:
+            type: "string"
+            maxLength: 128
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "ページ件数（1..200）"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 200
+        - name: "wait"
+          in: "query"
+          required: false
+          description: "待機秒数（0..api.events_long_poll_sec。省略時は after があれば長ポーリング）"
+          schema:
+            type: "integer"
+            minimum: 0
+            maximum: 60
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/EventsQueryResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/api/v0/uploads":
+    post:
+      tags:
+        - "API"
+      operationId: "api_uploads_create"
+      summary: "分割アップロード開始（宣言サイズ分のクォータを予約）。api.uploads_enabled=false は 403 SV_AUT204"
+      security:
+        - ApiBearer: []
+        - ApiDPoP: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/UploadCreateRequest"
+      responses:
+        "201":
+          description: "作成"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/UploadView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/api/v0/uploads/{id}/parts/{n}":
+    put:
+      tags:
+        - "API"
+      operationId: "api_uploads_part_put"
+      summary: "チャンク送信（順序・オフセット検証 AP_UPL101、100 MB 未満）。本文は application/octet-stream"
+      security:
+        - ApiBearer: []
+        - ApiDPoP: []
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "アップロード ID（upl_...）"
+          schema:
+            type: "string"
+        - name: "n"
+          in: "path"
+          required: true
+          description: "パート番号（1 始まり、連番）"
+          schema:
+            type: "integer"
+            minimum: 1
+        - name: "Upload-Offset"
+          in: "header"
+          required: false
+          description: "任意の開始オフセット（非負整数）"
+          schema:
+            type: "integer"
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          "application/octet-stream":
+            schema:
+              type: "string"
+              format: "binary"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/UploadView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/api/v0/uploads/{id}/complete":
+    post:
+      tags:
+        - "API"
+      operationId: "api_uploads_complete"
+      summary: "結合して SHA-256 を照合し CAS へ格納（不一致 AP_UPL401、期限切れ AP_UPL302）"
+      security:
+        - ApiBearer: []
+        - ApiDPoP: []
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "アップロード ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/UploadCompleteResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/api/v0/uploads/{id}":
+    delete:
+      tags:
+        - "API"
+      operationId: "api_uploads_delete"
+      summary: "分割アップロード中断・破棄（予約バイトと一時ファイルを解放）"
+      security:
+        - ApiBearer: []
+        - ApiDPoP: []
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "アップロード ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/UploadView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+components:
+  securitySchemes:
+    ApiBearer:
+      type: "http"
+      scheme: "bearer"
+      description: "OAuth Opaque Access Token（aud=api）または主体トークン（aud=api）。欠落・不正は 401 SV_OAU201/202 + WWW-Authenticate（resource_metadata 付き）"
+    ApiDPoP:
+      type: "apiKey"
+      in: "header"
+      name: "DPoP"
+      description: "DPoP（RFC 9449）ES256 証明。トークンは Authorization: DPoP <token> と併用"
+  responses:
+    ErrorResponse:
+      description: "共通エラー JSON（code / name / layer / http_status / retryable / detail? / location?）。エラーコード一覧は docs/structured/errors.json と docs/suzumemcp-errors-draft.md。"
+      headers:
+        WWW-Authenticate:
+          description: "401/403 のとき resource_metadata 付きで返る（RFC 6750）"
+          schema:
+            type: "string"
+        Retry-After:
+          description: "429 CO_AUT501・NP_SYS801 等のとき"
+          schema:
+            type: "integer"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: "object"
+      required:
+        - "code"
+        - "name"
+        - "http_status"
+        - "retryable"
+      properties:
+        code:
+          type: "string"
+          description: "エラーコード（例: SV_REQ101。全 146 件は docs/suzumemcp-errors-draft.md）"
+        name:
+          type: "string"
+          description: "機械可読な NAME（例: REQUEST_INVALID）"
+        layer:
+          type: "string"
+          enum:
+            - "disabled"
+            - "stop"
+            - "grant"
+            - "guardrail"
+            - "sign"
+            - "approval"
+            - "rate_limit"
+            - "quota_node"
+            - "quota_server"
+            - "protocol"
+        http_status:
+          type: "integer"
+          description: "HTTP ステータス"
+        retryable:
+          type: "boolean"
+        detail:
+          type: "string"
+        location:
+          type: "string"
+        server_time:
+          type: "string"
+          format: "date-time"
+        last_seq:
+          type: "integer"
+    JsonObject:
+      type: "object"
+      additionalProperties: true
+    MetaResponse:
+      type: "object"
+      properties:
+        server:
+          type: "object"
+          properties:
+            name:
+              type: "string"
+            version:
+              type: "string"
+            commit:
+              type: "string"
+            build_time:
+              type: "string"
+        api_version:
+          type: "string"
+        profiles:
+          type: "object"
+          properties:
+            mcp:
+              type: "object"
+              properties:
+                version:
+                  type: "string"
+                status:
+                  type: "string"
+                mandatory:
+                  type: "boolean"
+                endpoint:
+                  type: "string"
+            console:
+              type: "object"
+              properties:
+                version:
+                  type: "string"
+                status:
+                  type: "string"
+                mandatory:
+                  type: "boolean"
+                endpoint:
+                  type: "string"
+            api:
+              type: "object"
+              properties:
+                version:
+                  type: "string"
+                status:
+                  type: "string"
+                mandatory:
+                  type: "boolean"
+                endpoint:
+                  type: "string"
+            board:
+              type: "object"
+              properties:
+                version:
+                  type: "string"
+                status:
+                  type: "string"
+                mandatory:
+                  type: "boolean"
+                endpoint:
+                  type: "string"
+        features:
+          type: "object"
+          properties:
+            oauth.pkce_s256:
+              type: "boolean"
+            oauth.opaque_tokens:
+              type: "boolean"
+            oauth.dcr:
+              type: "string"
+            oauth.cimd:
+              type: "boolean"
+            oauth.console_audience:
+              type: "string"
+            oauth.access_token_ttl_sec:
+              type: "integer"
+            console.webauthn:
+              type: "boolean"
+            console.totp:
+              type: "boolean"
+            console.device_key_dpop:
+              type: "boolean"
+            console.device_key_rfc9421:
+              type: "boolean"
+            console.sse:
+              type: "boolean"
+            console.reauth_ttl_sec:
+              type: "integer"
+            mcp.protocol_modern:
+              type: "string"
+            mcp.protocol_legacy:
+              type: "array"
+              items:
+                type: "string"
+            mcp.static_bearer:
+              type: "boolean"
+            mcp.ai_tools:
+              type: "boolean"
+            api.events_long_poll:
+              type: "boolean"
+            api.events_long_poll_max_sec:
+              type: "integer"
+            api.uploads:
+              type: "boolean"
+            board.enabled:
+              type: "boolean"
+            board.schema:
+              type: "string"
+            board.schema_version:
+              type: "string"
+            board.schema_changed_event:
+              type: "boolean"
+            files.share:
+              type: "boolean"
+            files.webdav:
+              type: "boolean"
+            files.path_modes:
+              type: "array"
+              items:
+                type: "string"
+            files.cas_versions:
+              type: "boolean"
+            node.snp:
+              type: "string"
+            node.snp_range:
+              type: "string"
+            node.live_fps_max:
+              type: "integer"
+            node.live_fps_default:
+              type: "integer"
+            node.e2ee_policy:
+              type: "string"
+            experimental.enabled:
+              type: "boolean"
+            experimental.features:
+              type: "array"
+              items: {}
+        limits:
+          type: "object"
+          properties:
+            pre_signature_body_max_bytes:
+              type: "integer"
+            max_body_bytes:
+              type: "integer"
+            chunk_max_bytes:
+              type: "integer"
+            content_max_bytes:
+              type: "integer"
+            events_long_poll_max_sec:
+              type: "integer"
+            storage_max_bytes:
+              type: "integer"
+        time:
+          type: "string"
+      description: "GET /api/v0/meta の確定形（例は docs/structured/meta.example.json）"
+    EventEnvelope:
+      type: "object"
+      required:
+        - "seq"
+        - "stream_epoch"
+        - "type"
+        - "created_at"
+        - "data"
+      properties:
+        seq:
+          type: "integer"
+        stream_epoch:
+          type: "string"
+        type:
+          type: "string"
+          enum:
+            - "mail.received"
+            - "board.updated"
+            - "approval.resolved"
+            - "job.finished"
+            - "schema.changed"
+        created_at:
+          type: "string"
+          format: "date-time"
+        data:
+          type: "object"
+          additionalProperties: true
+    SchemaChangedData:
+      type: "object"
+      required:
+        - "profile"
+        - "schema"
+        - "schema_version"
+        - "previous_schema_version"
+        - "compat"
+        - "changes"
+        - "announced_at"
+      properties:
+        profile:
+          type: "string"
+        schema:
+          type: "string"
+        schema_version:
+          type: "string"
+        previous_schema_version:
+          type:
+            - "string"
+            - "null"
+        compat:
+          type: "string"
+          enum:
+            - "additive"
+            - "breaking"
+        changes:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/SchemaChange"
+        announced_at:
+          type: "string"
+          format: "date-time"
+    EventsQueryResult:
+      type: "object"
+      required:
+        - "events"
+        - "has_more"
+        - "next_seq"
+        - "resync_required"
+        - "stream_epoch"
+      properties:
+        events:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/EventEnvelope"
+        has_more:
+          type: "boolean"
+        next_seq:
+          type: "integer"
+        resync_required:
+          type: "boolean"
+        stream_epoch:
+          type: "string"
+    UploadCreateRequest:
+      type: "object"
+      required:
+        - "declared_size"
+      additionalProperties: false
+      properties:
+        declared_size:
+          type: "integer"
+          minimum: 0
+        sha256:
+          type: "string"
+          pattern: "^[0-9a-f]{64}$"
+    UploadView:
+      type: "object"
+      required:
+        - "id"
+        - "principal_id"
+        - "declared_size"
+        - "received_bytes"
+        - "next_part"
+        - "status"
+        - "reserved_bytes"
+        - "created_at"
+        - "updated_at"
+        - "expires_at"
+      properties:
+        id:
+          type: "string"
+        principal_id:
+          type: "string"
+        declared_size:
+          type: "integer"
+        sha256:
+          type: "string"
+        received_bytes:
+          type: "integer"
+        next_part:
+          type: "integer"
+        status:
+          type: "string"
+          enum:
+            - "open"
+            - "completed"
+            - "aborted"
+            - "expired"
+        reserved_bytes:
+          type: "integer"
+        created_at:
+          type: "integer"
+        updated_at:
+          type: "integer"
+        expires_at:
+          type: "integer"
+    UploadCompleteResult:
+      type: "object"
+      required:
+        - "upload_id"
+        - "status"
+        - "sha256"
+        - "size"
+        - "blob_sha256"
+      properties:
+        upload_id:
+          type: "string"
+        status:
+          type: "string"
+        sha256:
+          type: "string"
+        size:
+          type: "integer"
+        blob_sha256:
+          type: "string"

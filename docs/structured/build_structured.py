@@ -467,6 +467,13 @@ def verify_cross_doc(docs, profile_schema, canonical):
         R("spec", r"(\d+) 時間で自動削除", 3600),
     ], direct=[("profile-schema:oauth.dcr_mode.approval_required_flow.pending_ttl_sec", pf_pending_ttl())])
 
+    # 20b. DCR 未使用 TTL (2592000 = 30 日)
+    fact("ttl.oauth_dcr_unused_ttl_sec", canonical["oauth_dcr_unused_ttl_sec"], [
+        R("oauth", r"`oauth_dcr_unused_ttl_sec` 既定 `(\d+)` 秒 = 30 日"),
+        R("plan", r"`oauth_dcr_unused_ttl_sec`（(\d+) = 30 日）"),
+        R("plan", r"`oauth_dcr_unused_ttl_sec` 既定 `(\d+)`） \|"),
+    ])
+
     # 21. 認可コード TTL (60)
     fact("ttl.oauth_authorization_code_ttl_sec", canonical["oauth_authorization_code_ttl_sec"], [
         R("plan", r"`oauth\.auth_code_ttl_sec`（(\d+)）"),
@@ -748,6 +755,10 @@ def main():
     dcr_pending = X.int(oauth_md, r'未承認のまま \*\*(\d+) 時間\*\*（`oauth\.dcr_pending_ttl_sec` 既定 `(\d+)`）', "ttl.oauth_dcr_pending_ttl_sec", group=2)
     if dcr_pending != dcr_pending_h * 3600 or dcr_pending != cfg_dcr_pending:
         raise SystemExit(f"limits inconsistency: dcr_pending={dcr_pending} hours={dcr_pending_h} config={cfg_dcr_pending}")
+    dcr_unused = X.int(oauth_md, r'`oauth_dcr_unused_ttl_sec` 既定 `(\d+)` 秒 = 30 日', "ttl.oauth_dcr_unused_ttl_sec")
+    dcr_unused_cfg = X.int(plan_md, r'`oauth_dcr_unused_ttl_sec`（(\d+) = 30 日）', "config.oauth_dcr_unused_ttl_sec")
+    if dcr_unused != dcr_unused_cfg or dcr_unused != 30 * 86400:
+        raise SystemExit(f"limits inconsistency: dcr_unused oauth={dcr_unused} config={dcr_unused_cfg}")
     idem_h = X.int(arch_md, r'`idempotency_key` TTL \*\*(\d+) 時間\*\*', "ttl.idempotency_key_ttl_sec.hours")
     idempotency_ttl = idem_h * 3600
     X.has(plan_md, "`idempotency_keys`: %d 時間 TTL" % idem_h, "ttl.idempotency_key_ttl_sec.plan_cross_check", literal=True)
@@ -954,6 +965,7 @@ def main():
             "console_reauth_ttl_max": reauth_ttl_max,
             "console_reauth_scope_reuse_sec": reauth_reuse,
             "oauth_dcr_pending_ttl_sec": dcr_pending,
+            "oauth_dcr_unused_ttl_sec": dcr_unused,
             "oauth_authorization_code_ttl_sec": auth_code_ttl,
             "snp_pairing_ttl_sec": pairing_ttl,
             "e2ee_previous_kid_grace_sec": kid_grace,
@@ -994,6 +1006,7 @@ def main():
             "console_reauth_ttl_range_sec": [reauth_ttl_min, reauth_ttl_max],
             "console_reauth_scope_reuse_sec": reauth_reuse,
             "oauth_dcr_pending_ttl_sec": dcr_pending,
+            "oauth_dcr_unused_ttl_sec": dcr_unused,
             "idempotency_key_ttl_sec": idempotency_ttl,
             "refresh_token_reuse_grace_sec": refresh_grace,
             "refresh_token_absolute_limit": refresh_absolute,

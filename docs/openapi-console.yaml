@@ -1,0 +1,4441 @@
+# SuzumeMCP Console API（OpenAPI 3.1）＋ SSE イベント定義
+# 生成物: docs/gen-spec-exports.py が internal/entry/console と正本 docs/ から決定的に生成する。手編集しない。
+# 正本: docs/suzumemcp-spec-v0.1.md §2.4 / docs/suzumemcp-spec-oauth-and-files.md
+openapi: "3.1.0"
+info:
+  title: "SuzumeMCP Console API"
+  version: "0.1.0"
+  description: "SuzumeMCP Console Profile（ベースパス /console/v0）の機械可読仕様。正本は docs/suzumemcp-spec-v0.1.md §2.4 と docs/suzumemcp-spec-oauth-and-files.md（reauth・認証）。本書は docs/gen-spec-exports.py が実装のルート登録と正本から決定的に生成する。\n認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。AI 主体のトークンは 403 CO_AUT201。不安全メソッド（POST/PUT/DELETE/PATCH）は Cookie セッション時 X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証が必須（403 CO_AUT203）。単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\nx-suzume-implementation=spec-only は正本 §2.4 に定義済みで実装が次段階のルート（監査・ログ・activity・screenshots の 9 本）。それ以外は registered（internal/entry/console に登録済み）。"
+servers:
+  - url: "/"
+    description: "同一オリジン（public_url）"
+tags:
+  - name: "認証"
+  - name: "監視・SSE"
+  - name: "主体管理"
+  - name: "OAuth 管理"
+  - name: "安全・設定"
+  - name: "承認・ガイド"
+  - name: "Node グループ"
+  - name: "Node (SNP)"
+  - name: "表札管理"
+  - name: "連絡・掲示板"
+  - name: "ファイル・CAS"
+  - name: "ジョブ管理"
+  - name: "監査・ログ"
+paths:
+  "/console/v0/activity":
+    get:
+      tags:
+        - "監査・ログ"
+      summary: "AI アクティビティ一覧"
+      operationId: "console_activity_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/activity/{id}":
+    get:
+      tags:
+        - "監査・ログ"
+      summary: "AI アクティビティ詳細"
+      operationId: "console_activity_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/activity/{id}/review":
+    post:
+      tags:
+        - "監査・ログ"
+      summary: "AI アクティビティレビュー"
+      operationId: "console_activity_by_id_review_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/approvals":
+    get:
+      tags:
+        - "承認・ガイド"
+      summary: "実行承認待ち・履歴一覧"
+      operationId: "console_approvals_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "status"
+          in: "query"
+          required: false
+          description: "status で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/approvals/{id}":
+    get:
+      tags:
+        - "承認・ガイド"
+      summary: "承認詳細（承認ハッシュ含む）"
+      operationId: "console_approvals_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/approvals/{id}/decision":
+    post:
+      tags:
+        - "承認・ガイド"
+      summary: "承認／却下"
+      operationId: "console_approvals_by_id_decision_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/audit":
+    get:
+      tags:
+        - "監査・ログ"
+      summary: "監査ログ検索"
+      operationId: "console_audit_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/audit/action-types":
+    get:
+      tags:
+        - "監査・ログ"
+      summary: "監査アクション種別一覧"
+      operationId: "console_audit_action_types_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/credentials":
+    get:
+      tags:
+        - "認証"
+      summary: "登録済み資格情報（WebAuthn / TOTP / 端末鍵）の一覧。秘密・公開鍵は返さない。セッション必須・reauth 不要"
+      operationId: "console_auth_credentials_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/CredentialList"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/credentials/{id}":
+    delete:
+      tags:
+        - "認証"
+      summary: "資格情報の削除（`reauth` 単発 `admin.credential.manage`・`target_id`=credential `{id}`）。最後の資格情報・最後の MFA 要素は `409 CO_RES402`、不存在は `404 CO_RES301`"
+      operationId: "console_auth_credentials_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "admin.credential.manage"
+        mode: "single_use"
+        target_id: "{id}"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=admin.credential.manage`、`target_id={id}` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/credentials/{id}/disable":
+    post:
+      tags:
+        - "認証"
+      summary: "資格情報の無効化（同上の `reauth`・`target_id`=credential `{id}`）。最後の資格情報・最後の MFA 要素は `409 CO_RES402`"
+      operationId: "console_auth_credentials_by_id_disable_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "admin.credential.manage"
+        mode: "single_use"
+        target_id: "{id}"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=admin.credential.manage`、`target_id={id}` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/login":
+    post:
+      tags:
+        - "認証"
+      summary: "管理者ログイン（**完全パスワードレス**: WebAuthn/Passkey 優先＋端末鍵 ECDSA P-256、TOTP フォールバック）"
+      operationId: "console_auth_login_post"
+      security: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/LoginResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/logout":
+    post:
+      tags:
+        - "認証"
+      summary: "ログアウト（セッション即時失効）"
+      operationId: "console_auth_logout_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/me":
+    get:
+      tags:
+        - "認証"
+      summary: "ログイン中管理者の情報・登録済み認証要素概要"
+      operationId: "console_auth_me_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MeResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/reauth":
+    post:
+      tags:
+        - "認証"
+      summary: "高権限操作前の再認証（`reauth_token` 発行・単発/300s 分離）"
+      operationId: "console_auth_reauth_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ReauthRequest"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ReauthResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/totp/enroll/begin":
+    post:
+      tags:
+        - "認証"
+      summary: "TOTP 登録開始（`reauth` 単発 `keys.manage`・`target_id`=`\"new\"`）。`challenge_id`・`secret`・`otpauth_uri` を返す（`Cache-Control: no-store`）"
+      operationId: "console_auth_totp_enroll_begin_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      x-suzume-reauth:
+        action_scope: "keys.manage"
+        mode: "single_use"
+        target_id: "\"new\""
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=keys.manage`、`target_id=\"new\"` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/totp/enroll/finish":
+    post:
+      tags:
+        - "認証"
+      summary: "TOTP 登録完了（同上の `reauth`・`target_id`=`\"new\"`）。`{challenge_id, code}` を検証して有効化"
+      operationId: "console_auth_totp_enroll_finish_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/TOTPEnrollFinishRequest"
+      x-suzume-reauth:
+        action_scope: "keys.manage"
+        mode: "single_use"
+        target_id: "\"new\""
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=keys.manage`、`target_id=\"new\"` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/webauthn/register/begin":
+    post:
+      tags:
+        - "認証"
+      summary: "WebAuthn/Passkey 登録開始（`reauth` 単発 `keys.manage`・`target_id`=`\"new\"`）。`challenge_id` と `publicKey` オプションを返す（`Cache-Control: no-store`）"
+      operationId: "console_auth_webauthn_register_begin_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "keys.manage"
+        mode: "single_use"
+        target_id: "\"new\""
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=keys.manage`、`target_id=\"new\"` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/WebAuthnRegisterBegin"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/auth/webauthn/register/finish":
+    post:
+      tags:
+        - "認証"
+      summary: "WebAuthn/Passkey 登録完了（同上の `reauth`・`target_id`=`\"new\"`）。`{challenge_id, credential, name?}` を受け資格情報を作成"
+      operationId: "console_auth_webauthn_register_finish_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/WebAuthnRegisterFinishRequest"
+      x-suzume-reauth:
+        action_scope: "keys.manage"
+        mode: "single_use"
+        target_id: "\"new\""
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=keys.manage`、`target_id=\"new\"` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/badges":
+    get:
+      tags:
+        - "監視・SSE"
+      summary: "未承認・停止等のバッジ件数"
+      operationId: "console_badges_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/board/posts/{id}":
+    delete:
+      tags:
+        - "連絡・掲示板"
+      summary: "投稿削除"
+      operationId: "console_board_posts_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/board/schema":
+    get:
+      tags:
+        - "連絡・掲示板"
+      summary: "Board スキーマ（`schema` / `schema_version` / `previous_schema_version` / `changes[]` / `compat` / `updated_at` / `history[]`）。`X-Suzume-Schema-Version` ヘッダ付与"
+      operationId: "console_board_schema_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BoardSchemaView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "連絡・掲示板"
+      summary: "Board スキーマ更新（`reauth` `settings.write`）。`{schema_version, compat, changes[]}` を受け、同一 Tx で `schema.changed` を 1 件発火（事実のみ・命令文は拒否）"
+      operationId: "console_board_schema_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/BoardSchemaUpdateRequest"
+      x-suzume-reauth:
+        action_scope: "settings.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=settings.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BoardSchemaView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/board/threads":
+    get:
+      tags:
+        - "連絡・掲示板"
+      summary: "掲示板スレッド一覧"
+      operationId: "console_board_threads_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "件数上限（1..200）"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/board/threads/{id}":
+    get:
+      tags:
+        - "連絡・掲示板"
+      summary: "スレッド詳細"
+      operationId: "console_board_threads_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "連絡・掲示板"
+      summary: "スレッド編集（ピン留め等）"
+      operationId: "console_board_threads_by_id_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "連絡・掲示板"
+      summary: "スレッド削除"
+      operationId: "console_board_threads_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/dashboard":
+    get:
+      tags:
+        - "監視・SSE"
+      summary: "ダッシュボード情報"
+      operationId: "console_dashboard_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/dav/app-passwords":
+    get:
+      tags:
+        - "ファイル・CAS"
+      summary: "RO WebDAV アプリパスワード一覧（任意 `?principal_id=` で絞り込み）。平文パスワードは返さない"
+      operationId: "console_dav_app_passwords_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "principal_id"
+          in: "query"
+          required: false
+          description: "principal で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DAVAppPasswordList"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "ファイル・CAS"
+      summary: "RO WebDAV アプリパスワード発行（`{principal_id?, label?, expires_in_sec?}`。`audience=\"dav\"`・`scope=\"dav.read\"` の `static_bearer`。平文パスワードはこの応答に 1 回だけ返す・`201`・`Cache-Control: no-store`）"
+      operationId: "console_dav_app_passwords_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/DAVAppPasswordIssueRequest"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DAVAppPasswordView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/dav/app-passwords/{id}":
+    delete:
+      tags:
+        - "ファイル・CAS"
+      summary: "RO WebDAV アプリパスワード失効（即時無効）"
+      operationId: "console_dav_app_passwords_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DAVAppPasswordView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/events":
+    get:
+      tags:
+        - "監視・SSE"
+      summary: "管理画面向け SSE イベントストリーム"
+      operationId: "console_events_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "after"
+          in: "query"
+          required: false
+          description: "この seq より後のイベント（未指定なら接続時点以降）"
+          schema:
+            type: "string"
+        - name: "challenge"
+          in: "query"
+          required: false
+          description: "再接続チャレンジ（Last-Event-ID 送信時。Last-Event-Challenge ヘッダでも可）"
+          schema:
+            type: "string"
+        - name: "stream_epoch"
+          in: "query"
+          required: false
+          description: "期待する stream_epoch（不一致・保持窓切れで event: resync）"
+          schema:
+            type: "string"
+        - name: "Last-Event-ID"
+          in: "header"
+          required: false
+          description: "再接続時のカーソル（seq）。付ける場合は challenge 必須（401 CO_SSE201）"
+          schema:
+            type: "integer"
+            minimum: 0
+        - name: "Last-Event-Challenge"
+          in: "header"
+          required: false
+          description: "直前の応答の X-Suzume-SSE-Challenge（?challenge= の代替）"
+          schema:
+            type: "string"
+      description: "Console 向け SSE（WebSocket は不可、`Upgrade: websocket` は 400 SV_REQ101）。\nフレーミング: `id: <seq>` / `event: <type>` / `data: <EventEnvelope JSON>`。15 秒ごとに `: ping`。\n初回応答ヘッダ `X-Suzume-SSE-Challenge` を発行し、再接続では `Last-Event-ID` ＋ challenge（`?challenge=` または `Last-Event-Challenge`）を検証する（不一致・欠落・再利用・期限切れは 401 CO_SSE201）。\n保持窓より古い / stream_epoch 不一致のときは先頭に `event: resync`（data: ResyncEvent）を流し、以降の差分を続ける。\nイベント型は `x-suzume-sse-events` を参照。"
+      responses:
+        "200":
+          description: "SSE ストリーム（text/event-stream）"
+          headers:
+            X-Suzume-SSE-Challenge:
+              description: "次回再接続に提示する単発チャレンジ"
+              schema:
+                type: "string"
+          content:
+            "text/event-stream":
+              schema:
+                type: "string"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+      x-suzume-sse-events:
+        framing:
+          id: "seq"
+          event: "イベント型（または resync）"
+          data: "EventEnvelope JSON（resync は ResyncEvent）"
+        reconnect:
+          request_header: "Last-Event-ID"
+          challenge_header: "X-Suzume-SSE-Challenge"
+          challenge_param: "challenge"
+          challenge_alt_header: "Last-Event-Challenge"
+          mismatch_error: "401 CO_SSE201"
+        types:
+          - type: "mail.received"
+            description: "AI メール受信の通知イベント"
+            data:
+              "$ref": "#/components/schemas/JsonObject"
+          - type: "board.updated"
+            description: "投稿・スレッドなど Board 内容の更新（内容差分）"
+            data:
+              "$ref": "#/components/schemas/JsonObject"
+          - type: "approval.resolved"
+            description: "承認リクエストの結果確定"
+            data:
+              "$ref": "#/components/schemas/JsonObject"
+          - type: "job.finished"
+            description: "非同期ジョブの終了"
+            data:
+              "$ref": "#/components/schemas/JsonObject"
+          - type: "schema.changed"
+            description: "形式（スキーマ）の変更の事実のみ（命令文なし）"
+            data:
+              "$ref": "#/components/schemas/SchemaChangedData"
+          - type: "resync"
+            description: "event 名 resync。カーソルが保持窓外/epoch 不一致のとき先頭に 1 回"
+            data:
+              "$ref": "#/components/schemas/ResyncEvent"
+  "/console/v0/features":
+    get:
+      tags:
+        - "安全・設定"
+      summary: "`experimental_features{}` 一覧"
+      operationId: "console_features_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "安全・設定"
+      summary: "`experimental_features{}` 更新（変更時は `heartbeat` で `protocol_reload: true`）"
+      operationId: "console_features_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "features.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=features.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/files":
+    get:
+      tags:
+        - "ファイル・CAS"
+      summary: "CAS ファイル一覧"
+      operationId: "console_files_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "folder"
+          in: "query"
+          required: false
+          description: "フォルダパスで絞り込み"
+          schema:
+            type: "string"
+        - name: "include_deleted"
+          in: "query"
+          required: false
+          description: "削除済みを含める（1/true/yes）"
+          schema:
+            type: "string"
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "件数上限"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/files/stats":
+    get:
+      tags:
+        - "ファイル・CAS"
+      summary: "容量・重複排除クォータ統計（静的優先）"
+      operationId: "console_files_stats_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/files/{id}":
+    get:
+      tags:
+        - "ファイル・CAS"
+      summary: "CAS ファイル詳細"
+      operationId: "console_files_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "ファイル・CAS"
+      summary: "CAS ファイル削除"
+      operationId: "console_files_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "files.force_delete"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=files.force_delete` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/files/{id}/restore":
+    post:
+      tags:
+        - "ファイル・CAS"
+      summary: "CAS 旧世代復元"
+      operationId: "console_files_by_id_restore_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/files/{id}/versions":
+    get:
+      tags:
+        - "ファイル・CAS"
+      summary: "CAS 世代一覧"
+      operationId: "console_files_by_id_versions_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guardrails":
+    get:
+      tags:
+        - "安全・設定"
+      summary: "ガードレール一覧・設定取得（ETag 付き）"
+      operationId: "console_guardrails_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "安全・設定"
+      summary: "ガードレール一括更新（`If-Match` ETag 必須）"
+      operationId: "console_guardrails_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "guardrails.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=guardrails.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guardrails/rules":
+    post:
+      tags:
+        - "安全・設定"
+      summary: "個別ガードレール追加"
+      operationId: "console_guardrails_rules_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "guardrails.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=guardrails.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guardrails/rules/{rid}":
+    put:
+      tags:
+        - "安全・設定"
+      summary: "個別ガードレール更新"
+      operationId: "console_guardrails_rules_by_rid_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "rid"
+          in: "path"
+          required: true
+          description: "ガードレールルール ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "guardrails.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=guardrails.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "安全・設定"
+      summary: "個別ガードレール削除"
+      operationId: "console_guardrails_rules_by_rid_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "rid"
+          in: "path"
+          required: true
+          description: "ガードレールルール ID"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "guardrails.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=guardrails.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guides":
+    get:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド一覧"
+      operationId: "console_guides_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド作成"
+      operationId: "console_guides_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guides/proposals":
+    get:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド変更提案一覧（静的優先）"
+      operationId: "console_guides_proposals_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "status"
+          in: "query"
+          required: false
+          description: "status で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guides/proposals/{id}":
+    get:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド変更提案詳細（静的優先）"
+      operationId: "console_guides_proposals_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guides/proposals/{id}/decision":
+    post:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド変更提案の採否"
+      operationId: "console_guides_proposals_by_id_decision_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/guides/{id}":
+    get:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド詳細"
+      operationId: "console_guides_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド更新"
+      operationId: "console_guides_by_id_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "承認・ガイド"
+      summary: "ガイド削除"
+      operationId: "console_guides_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/jobs":
+    get:
+      tags:
+        - "ジョブ管理"
+      summary: "ジョブ一覧"
+      operationId: "console_jobs_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "件数上限"
+          schema:
+            type: "string"
+        - name: "node_id"
+          in: "query"
+          required: false
+          description: "Node で絞り込み"
+          schema:
+            type: "string"
+        - name: "principal_id"
+          in: "query"
+          required: false
+          description: "principal で絞り込み"
+          schema:
+            type: "string"
+        - name: "state"
+          in: "query"
+          required: false
+          description: "state で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/jobs/{id}":
+    get:
+      tags:
+        - "ジョブ管理"
+      summary: "ジョブ詳細"
+      operationId: "console_jobs_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/jobs/{id}/cancel":
+    post:
+      tags:
+        - "ジョブ管理"
+      summary: "ジョブ強制キャンセル"
+      operationId: "console_jobs_by_id_cancel_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/logs":
+    get:
+      tags:
+        - "監査・ログ"
+      summary: "システムログ"
+      operationId: "console_logs_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/mail":
+    get:
+      tags:
+        - "連絡・掲示板"
+      summary: "全メール一覧"
+      operationId: "console_mail_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "件数上限（1..200）"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/mail/{id}":
+    get:
+      tags:
+        - "連絡・掲示板"
+      summary: "メール詳細"
+      operationId: "console_mail_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "連絡・掲示板"
+      summary: "メール削除"
+      operationId: "console_mail_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/mcp-aliases":
+    get:
+      tags:
+        - "安全・設定"
+      summary: "`x.*` MCP エイリアス一覧"
+      operationId: "console_mcp_aliases_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "安全・設定"
+      summary: "`x.*` MCP エイリアス登録"
+      operationId: "console_mcp_aliases_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "mcp_aliases.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=mcp_aliases.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/mcp-aliases/{id}":
+    delete:
+      tags:
+        - "安全・設定"
+      summary: "`x.*` MCP エイリアス削除"
+      operationId: "console_mcp_aliases_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "mcp_aliases.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=mcp_aliases.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/node-groups":
+    get:
+      tags:
+        - "Node グループ"
+      summary: "Node グループ一覧"
+      operationId: "console_node_groups_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "Node グループ"
+      summary: "Node グループ作成"
+      operationId: "console_node_groups_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/node-groups/{gid}":
+    put:
+      tags:
+        - "Node グループ"
+      summary: "Node グループ更新"
+      operationId: "console_node_groups_by_gid_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "gid"
+          in: "path"
+          required: true
+          description: "Node グループ ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "Node グループ"
+      summary: "Node グループ削除"
+      operationId: "console_node_groups_by_gid_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "gid"
+          in: "path"
+          required: true
+          description: "Node グループ ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/node-groups/{gid}/stop":
+    post:
+      tags:
+        - "Node グループ"
+      summary: "グループ内全 Node の一括停止"
+      operationId: "console_node_groups_by_gid_stop_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "gid"
+          in: "path"
+          required: true
+          description: "Node グループ ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes":
+    get:
+      tags:
+        - "Node (SNP)"
+      summary: "Node 一覧（グループ・接続状態含む）"
+      operationId: "console_nodes_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "all"
+          in: "query"
+          required: false
+          description: "全件（1/true/yes）"
+          schema:
+            type: "string"
+        - name: "group_id"
+          in: "query"
+          required: false
+          description: "Node グループで絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/pairings":
+    get:
+      tags:
+        - "Node (SNP)"
+      summary: "ペアリング申請一覧（静的優先）"
+      operationId: "console_nodes_pairings_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "status"
+          in: "query"
+          required: false
+          description: "status で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/pairings/{id}/decision":
+    post:
+      tags:
+        - "Node (SNP)"
+      summary: "ペアリング承認／却下（静的優先）"
+      operationId: "console_nodes_pairings_by_id_decision_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/requests":
+    get:
+      tags:
+        - "Node (SNP)"
+      summary: "Node 起因の承認依頼一覧（静的優先）"
+      operationId: "console_nodes_requests_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "status"
+          in: "query"
+          required: false
+          description: "status で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/requests/{id}/decision":
+    post:
+      tags:
+        - "Node (SNP)"
+      summary: "Node 起因依頼への返答（静的優先）"
+      operationId: "console_nodes_requests_by_id_decision_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/{id}":
+    get:
+      tags:
+        - "Node (SNP)"
+      summary: "Node 詳細"
+      operationId: "console_nodes_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "Node (SNP)"
+      summary: "Node 失効・削除"
+      operationId: "console_nodes_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+        - name: "reason"
+          in: "query"
+          required: false
+          description: "失効理由"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "nodes.revoke"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=nodes.revoke` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/{id}/group":
+    put:
+      tags:
+        - "Node (SNP)"
+      summary: "Node のグループ変更"
+      operationId: "console_nodes_by_id_group_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/{id}/manifest":
+    get:
+      tags:
+        - "Node (SNP)"
+      summary: "申告 manifest・隔離 `node_docs`"
+      operationId: "console_nodes_by_id_manifest_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/{id}/manifest/docs/{doc}":
+    put:
+      tags:
+        - "Node (SNP)"
+      summary: "`node_docs` → `guides` 昇格承認"
+      operationId: "console_nodes_by_id_manifest_docs_by_doc_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+        - name: "doc"
+          in: "path"
+          required: true
+          description: "node_docs の doc_id"
+          schema:
+            type: "string"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "manifest.approve"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=manifest.approve` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/nodes/{id}/manifest/operations/{op}":
+    put:
+      tags:
+        - "Node (SNP)"
+      summary: "`dev.*` / `x.*` 操作の有効化承認"
+      operationId: "console_nodes_by_id_manifest_operations_by_op_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+        - name: "op"
+          in: "path"
+          required: true
+          description: "Node が宣言した操作名（dev.* / x.*）"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "manifest.approve"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=manifest.approve` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/clients":
+    get:
+      tags:
+        - "OAuth 管理"
+      summary: "OAuth クライアント一覧"
+      operationId: "console_oauth_clients_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "OAuth 管理"
+      summary: "事前登録 OAuth クライアント作成（secret は発行応答に 1 回だけ返す）"
+      operationId: "console_oauth_clients_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/clients/{id}":
+    get:
+      tags:
+        - "OAuth 管理"
+      summary: "OAuth クライアント詳細"
+      operationId: "console_oauth_clients_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "OAuth 管理"
+      summary: "OAuth クライアント更新・secret ローテーション"
+      operationId: "console_oauth_clients_by_id_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "OAuth 管理"
+      summary: "OAuth クライアント削除"
+      operationId: "console_oauth_clients_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/code/decide":
+    post:
+      tags:
+        - "OAuth 管理"
+      summary: "8 桁承認コードの決裁（`approve` / `deny`、`reauth` 単発消費必須・`target_id`=`request_id`。`phishing_warning.level == \"danger\"` のときは `acknowledge_redirect_host: true` 必須）"
+      operationId: "console_oauth_code_decide_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/DecideRequest"
+      x-suzume-reauth:
+        action_scope: "oauth.decide"
+        mode: "single_use"
+        target_id: "request_id"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=oauth.decide`、`target_id=request_id` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DecideResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/code/lookup":
+    post:
+      tags:
+        - "OAuth 管理"
+      summary: "8 桁承認コードの照会（**認証済み Console セッション必須**。一覧 API 廃止。応答必須項目: `request_id`, `client_id`, `client_name`, `redirect_uri`, **`redirect_host`**, **`resource`（`aud`）**, **`registration_method`（`pre_registered`/`dcr`/`cimd`）**, `scope`, `created_at`, `expires_at`, `remaining_sec`, **`phishing_warning`**。失敗 5 回 / 15 分・単位 `(admin_principal_id, IP)` で `429 CO_AUT501`）"
+      operationId: "console_oauth_code_lookup_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/CodeLookupRequest"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/CodeLookupResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/dcr/pending":
+    get:
+      tags:
+        - "OAuth 管理"
+      summary: "未承認 DCR クライアント一覧（`dcr_mode: \"approval_required\"`、認証済み Console セッション必須。`client_id` / `client_name` / `redirect_uris` / `redirect_hosts` / `scope` / `registration_method` / `created_at` / `expires_at` / `remaining_sec` / `phishing_warning`）"
+      operationId: "console_oauth_dcr_pending_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  "$ref": "#/components/schemas/DCRClientView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/dcr/{client_id}":
+    get:
+      tags:
+        - "OAuth 管理"
+      summary: "未承認 DCR クライアント詳細（登録メタデータ＋警告）"
+      operationId: "console_oauth_dcr_by_client_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "client_id"
+          in: "path"
+          required: true
+          description: "OAuth クライアント ID（DCR の client_id）"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DCRClientView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/dcr/{client_id}/approve":
+    post:
+      tags:
+        - "OAuth 管理"
+      summary: "DCR クライアント承認（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`・`target_id`=`client_id`。承認前は `/authorize` が `403 SV_OAU203`）"
+      operationId: "console_oauth_dcr_by_client_id_approve_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "client_id"
+          in: "path"
+          required: true
+          description: "OAuth クライアント ID（DCR の client_id）"
+          schema:
+            type: "string"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/DCRApproveRequest"
+      x-suzume-reauth:
+        action_scope: "oauth.decide"
+        mode: "single_use"
+        target_id: "client_id"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=oauth.decide`、`target_id=client_id` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DCRClientView"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/oauth/dcr/{client_id}/deny":
+    post:
+      tags:
+        - "OAuth 管理"
+      summary: "DCR クライアント却下（同上の認証＋`reauth`。登録は即時削除）"
+      operationId: "console_oauth_dcr_by_client_id_deny_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "client_id"
+          in: "path"
+          required: true
+          description: "OAuth クライアント ID（DCR の client_id）"
+          schema:
+            type: "string"
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/DCRDenyRequest"
+      x-suzume-reauth:
+        action_scope: "oauth.decide"
+        mode: "single_use"
+        target_id: "client_id"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=oauth.decide`、`target_id=client_id` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DCRDenyResult"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/overview":
+    get:
+      tags:
+        - "監視・SSE"
+      summary: "全体サマリー"
+      operationId: "console_overview_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals":
+    get:
+      tags:
+        - "主体管理"
+      summary: "主体（owner / ai / node）一覧"
+      operationId: "console_principals_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "kind"
+          in: "query"
+          required: false
+          description: "kind で絞り込み（owner/ai/node）"
+          schema:
+            type: "string"
+        - name: "status"
+          in: "query"
+          required: false
+          description: "status で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "主体管理"
+      summary: "主体作成"
+      operationId: "console_principals_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals/{id}":
+    get:
+      tags:
+        - "主体管理"
+      summary: "主体詳細"
+      operationId: "console_principals_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "主体管理"
+      summary: "主体更新（有効/無効等）"
+      operationId: "console_principals_by_id_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "主体管理"
+      summary: "主体削除"
+      operationId: "console_principals_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals/{id}/grants":
+    get:
+      tags:
+        - "主体管理"
+      summary: "権限取得"
+      operationId: "console_principals_by_id_grants_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "主体管理"
+      summary: "権限更新（`If-Match` ETag 楽観ロック）"
+      operationId: "console_principals_by_id_grants_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "grants.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=grants.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals/{id}/notify":
+    put:
+      tags:
+        - "主体管理"
+      summary: "通知設定"
+      operationId: "console_principals_by_id_notify_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals/{id}/revoke-all":
+    post:
+      tags:
+        - "主体管理"
+      summary: "対象主体の全トークン・全セッション一括失効"
+      operationId: "console_principals_by_id_revoke_all_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals/{id}/tokens":
+    get:
+      tags:
+        - "主体管理"
+      summary: "主体別トークン一覧"
+      operationId: "console_principals_by_id_tokens_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+        - name: "active"
+          in: "query"
+          required: false
+          description: "有効な行のみ（1/true/yes）"
+          schema:
+            type: "string"
+        - name: "audience"
+          in: "query"
+          required: false
+          description: "audience で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "主体管理"
+      summary: "主体トークン発行"
+      operationId: "console_principals_by_id_tokens_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals/{id}/tokens/{tid}":
+    delete:
+      tags:
+        - "主体管理"
+      summary: "主体トークン失効"
+      operationId: "console_principals_by_id_tokens_by_tid_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+        - name: "tid"
+          in: "path"
+          required: true
+          description: "トークン ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/principals/{id}/wake":
+    put:
+      tags:
+        - "主体管理"
+      summary: "`wake_policy`（`none`/`poll`/`webhook`/`node`）および詳細設定"
+      operationId: "console_principals_by_id_wake_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "principals.wake"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=principals.wake` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/screenshots":
+    get:
+      tags:
+        - "監査・ログ"
+      summary: "画面ログ一覧（CAS `blobs` 共通参照）"
+      operationId: "console_screenshots_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/screenshots/{id}":
+    get:
+      tags:
+        - "監査・ログ"
+      summary: "画面ログ詳細・画像"
+      operationId: "console_screenshots_by_id_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "監査・ログ"
+      summary: "画面ログ即時削除（監査記録必須）"
+      operationId: "console_screenshots_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "spec-only"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "screenshots.delete"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=screenshots.delete` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/sessions":
+    get:
+      tags:
+        - "主体管理"
+      summary: "セッション一覧"
+      operationId: "console_sessions_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "principal_id"
+          in: "query"
+          required: false
+          description: "principal で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/sessions/{id}":
+    delete:
+      tags:
+        - "主体管理"
+      summary: "セッション強制終了"
+      operationId: "console_sessions_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/settings":
+    get:
+      tags:
+        - "安全・設定"
+      summary: "全体設定（`/f/` 有効/無効、クォータ、スクショ TTL/上限等）"
+      operationId: "console_settings_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    put:
+      tags:
+        - "安全・設定"
+      summary: "全体設定更新"
+      operationId: "console_settings_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      x-suzume-reauth:
+        action_scope: "settings.write"
+        mode: "scope_reusable"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=settings.write` を発行。mode=scope_reusable）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/shares":
+    get:
+      tags:
+        - "ファイル・CAS"
+      summary: "`/f/{token}` 共有リンク一覧"
+      operationId: "console_shares_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/shares/{id}":
+    delete:
+      tags:
+        - "ファイル・CAS"
+      summary: "共有リンク失効"
+      operationId: "console_shares_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/signs":
+    get:
+      tags:
+        - "表札管理"
+      summary: "表札一覧"
+      operationId: "console_signs_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/signs/{node_id}":
+    put:
+      tags:
+        - "表札管理"
+      summary: "表札の強制設定"
+      operationId: "console_signs_by_node_id_put"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "node_id"
+          in: "path"
+          required: true
+          description: "Node ID"
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    delete:
+      tags:
+        - "表札管理"
+      summary: "表札の強制解除"
+      operationId: "console_signs_by_node_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "node_id"
+          in: "path"
+          required: true
+          description: "Node ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/stops":
+    get:
+      tags:
+        - "安全・設定"
+      summary: "緊急停止ルール一覧"
+      operationId: "console_stops_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "all"
+          in: "query"
+          required: false
+          description: "全件（1/true/yes）"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+    post:
+      tags:
+        - "安全・設定"
+      summary: "緊急停止ルール追加"
+      operationId: "console_stops_post"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
+      responses:
+        "201":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/stops/{id}":
+    delete:
+      tags:
+        - "安全・設定"
+      summary: "停止解除"
+      operationId: "console_stops_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      x-suzume-reauth:
+        action_scope: "stops.release"
+        mode: "single_use"
+        target_id: "{id}"
+      description: "`reauth` 必須: `X-Suzume-Reauth` ヘッダ（`POST /console/v0/auth/reauth` で `action_scope=stops.release`、`target_id={id}` を発行。mode=single_use）。欠落・不一致・再利用は 403 CO_AUT202。"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/tokens":
+    get:
+      tags:
+        - "主体管理"
+      summary: "全トークン一覧"
+      operationId: "console_tokens_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "active"
+          in: "query"
+          required: false
+          description: "有効な行のみ（1/true/yes）"
+          schema:
+            type: "string"
+        - name: "audience"
+          in: "query"
+          required: false
+          description: "audience で絞り込み"
+          schema:
+            type: "string"
+        - name: "principal_id"
+          in: "query"
+          required: false
+          description: "principal で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/uploads":
+    get:
+      tags:
+        - "ファイル・CAS"
+      summary: "未完了分割アップロード一覧"
+      operationId: "console_uploads_get"
+      security:
+        - ConsoleSession: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "status"
+          in: "query"
+          required: false
+          description: "status で絞り込み"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+  "/console/v0/uploads/{id}":
+    delete:
+      tags:
+        - "ファイル・CAS"
+      summary: "未完了分割アップロード削除"
+      operationId: "console_uploads_by_id_delete"
+      security:
+        - ConsoleSession: []
+          ConsoleCSRF: []
+        - DeviceKeyDPoP: []
+        - DeviceKeyRFC9421: []
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "id"
+          in: "path"
+          required: true
+          description: "リソース ID"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "成功"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/JsonObject"
+        default:
+          "$ref": "#/components/responses/ErrorResponse"
+components:
+  securitySchemes:
+    ConsoleSession:
+      type: "apiKey"
+      in: "cookie"
+      name: "__Host-suzume_session"
+      description: "Console セッション Cookie（HttpOnly; Secure; SameSite=Strict; Path=/）"
+    ConsoleCSRF:
+      type: "apiKey"
+      in: "header"
+      name: "X-Suzume-CSRF"
+      description: "セッションの csrf_token。不安全メソッドで必須（403 CO_AUT203）"
+    DeviceKeyDPoP:
+      type: "apiKey"
+      in: "header"
+      name: "DPoP"
+      description: "P-256 端末鍵の DPoP 証明（ES256、aud=console）。毎リクエスト DPoP ヘッダ＋必要時 Authorization: DPoP <token>"
+    DeviceKeyRFC9421:
+      type: "apiKey"
+      in: "header"
+      name: "Signature-Input"
+      description: "RFC 9421 端末鍵署名（ecdsa-p256-sha256、tag=\"suzume-console\"）。Signature-Input と Signature の両ヘッダが必要"
+    ReauthHeader:
+      type: "apiKey"
+      in: "header"
+      name: "X-Suzume-Reauth"
+      description: "POST /console/v0/auth/reauth で得た短命 reauth_token（既定 TTL 300 秒）。x-suzume-reauth 付き操作で必須"
+  responses:
+    ErrorResponse:
+      description: "共通エラー JSON（code / name / layer / http_status / retryable / detail? / location?）。エラーコード一覧は docs/structured/errors.json と docs/suzumemcp-errors-draft.md。"
+      headers:
+        WWW-Authenticate:
+          description: "401/403 のとき resource_metadata 付きで返る（RFC 6750）"
+          schema:
+            type: "string"
+        Retry-After:
+          description: "429 CO_AUT501・NP_SYS801 等のとき"
+          schema:
+            type: "integer"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: "object"
+      required:
+        - "code"
+        - "name"
+        - "http_status"
+        - "retryable"
+      properties:
+        code:
+          type: "string"
+          description: "エラーコード（例: SV_REQ101。全 146 件は docs/suzumemcp-errors-draft.md）"
+        name:
+          type: "string"
+          description: "機械可読な NAME（例: REQUEST_INVALID）"
+        layer:
+          type: "string"
+          enum:
+            - "disabled"
+            - "stop"
+            - "grant"
+            - "guardrail"
+            - "sign"
+            - "approval"
+            - "rate_limit"
+            - "quota_node"
+            - "quota_server"
+            - "protocol"
+        http_status:
+          type: "integer"
+          description: "HTTP ステータス"
+        retryable:
+          type: "boolean"
+        detail:
+          type: "string"
+        location:
+          type: "string"
+        server_time:
+          type: "string"
+          format: "date-time"
+        last_seq:
+          type: "integer"
+    JsonObject:
+      type: "object"
+      additionalProperties: true
+    LoginRequest:
+      type: "object"
+      required:
+        - "method"
+      properties:
+        method:
+          type: "string"
+          enum:
+            - "webauthn"
+            - "totp"
+            - "device_key_dpop"
+            - "device_key_rfc9421"
+          description: "パスワードは存在しない。端末鍵は DPoP / RFC 9421 ヘッダでもログインできる"
+        principal:
+          type: "string"
+          description: "WebAuthn 開始・TOTP で使う principal（省略時はサーバー設定の管理者）"
+        code:
+          type: "string"
+          description: "TOTP 6 桁コード（method=totp）"
+        challenge_id:
+          type: "string"
+          description: "method=webauthn の完了時"
+        credential:
+          type: "object"
+          additionalProperties: true
+          description: "WebAuthn アサーション"
+    PrincipalView:
+      type: "object"
+      required:
+        - "id"
+        - "name"
+        - "kind"
+        - "is_console_admin"
+      properties:
+        id:
+          type: "string"
+        name:
+          type: "string"
+        display_name:
+          type: "string"
+        kind:
+          type: "string"
+          enum:
+            - "owner"
+            - "ai"
+            - "node"
+        is_console_admin:
+          type: "boolean"
+    SessionView:
+      type: "object"
+      required:
+        - "id"
+        - "auth_method"
+        - "created_at"
+        - "last_seen_at"
+        - "idle_expires_at"
+        - "max_expires_at"
+      properties:
+        id:
+          type: "string"
+        auth_method:
+          type: "string"
+          enum:
+            - "cookie_webauthn"
+            - "cookie_totp"
+            - "device_key_dpop"
+            - "device_key_rfc9421"
+        created_at:
+          type: "integer"
+        last_seen_at:
+          type: "integer"
+        idle_expires_at:
+          type: "integer"
+        max_expires_at:
+          type: "integer"
+    LoginResult:
+      type: "object"
+      required:
+        - "principal"
+        - "session"
+        - "csrf_token"
+        - "methods"
+        - "preferred"
+      properties:
+        principal:
+          "$ref": "#/components/schemas/PrincipalView"
+        session:
+          "$ref": "#/components/schemas/SessionView"
+        csrf_token:
+          type: "string"
+          description: "不安全メソッドで X-Suzume-CSRF に載せる"
+        methods:
+          type: "array"
+          items:
+            type: "string"
+        preferred:
+          type: "string"
+    ReauthRequest:
+      type: "object"
+      required:
+        - "action_scope"
+        - "mfa_proof"
+      properties:
+        action_scope:
+          type: "string"
+          enum:
+            - "oauth.decide"
+            - "keys.manage"
+            - "stops.release"
+            - "admin.credential.manage"
+            - "grants.write"
+            - "guardrails.write"
+            - "settings.write"
+            - "features.write"
+            - "mcp_aliases.write"
+            - "manifest.approve"
+            - "files.force_delete"
+            - "nodes.revoke"
+            - "principals.wake"
+            - "screenshots.delete"
+        target_id:
+          type: "string"
+          maxLength: 256
+          description: "単発スコープでは必須。keys.manage=新規登録は \"new\"、admin.credential.manage は credential の {id}、oauth.decide は request_id / client_id、stops.release は stop の {id}"
+        challenge_id:
+          type: "string"
+        mfa_proof:
+          type: "object"
+          required:
+            - "method"
+          properties:
+            method:
+              type: "string"
+              enum:
+                - "totp"
+                - "webauthn"
+            code:
+              type: "string"
+            challenge_id:
+              type: "string"
+            credential:
+              type: "object"
+              additionalProperties: true
+    ReauthResult:
+      type: "object"
+      required:
+        - "reauth_token"
+        - "action_scope"
+        - "mode"
+        - "expires_at"
+        - "ttl_sec"
+      properties:
+        reauth_token:
+          type: "string"
+          description: "X-Suzume-Reauth に載せる短命トークン"
+        action_scope:
+          type: "string"
+        target_id:
+          type: "string"
+        mode:
+          type: "string"
+          enum:
+            - "single_use"
+            - "scope_reusable"
+        expires_at:
+          type: "integer"
+        ttl_sec:
+          type: "integer"
+    MeResult:
+      type: "object"
+      required:
+        - "principal"
+        - "session"
+        - "credentials"
+        - "methods"
+        - "preferred"
+      properties:
+        principal:
+          "$ref": "#/components/schemas/PrincipalView"
+        session:
+          "$ref": "#/components/schemas/SessionView"
+        credentials:
+          "$ref": "#/components/schemas/CredentialList"
+        methods:
+          type: "array"
+          items:
+            type: "string"
+        preferred:
+          type: "string"
+    CredentialView:
+      type: "object"
+      required:
+        - "id"
+        - "type"
+        - "status"
+        - "created_at"
+      properties:
+        id:
+          type: "string"
+        type:
+          type: "string"
+          enum:
+            - "webauthn"
+            - "totp"
+            - "device_key"
+        name:
+          type: "string"
+        label:
+          type: "string"
+        alg:
+          type: "string"
+        key_id:
+          type: "string"
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "disabled"
+            - "revoked"
+        created_at:
+          type: "integer"
+        last_used_at:
+          type: "integer"
+    CredentialList:
+      type: "object"
+      required:
+        - "webauthn"
+        - "totp"
+        - "device_keys"
+      properties:
+        webauthn:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/CredentialView"
+        totp:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/CredentialView"
+        device_keys:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/CredentialView"
+    WebAuthnRegisterBegin:
+      type: "object"
+      required:
+        - "challenge_id"
+        - "publicKey"
+        - "expires_at"
+      properties:
+        challenge_id:
+          type: "string"
+        publicKey:
+          type: "object"
+          additionalProperties: true
+          description: "WebAuthn PublicKeyCredentialCreationOptions"
+        expires_at:
+          type: "integer"
+    WebAuthnRegisterFinishRequest:
+      type: "object"
+      required:
+        - "challenge_id"
+        - "credential"
+      properties:
+        challenge_id:
+          type: "string"
+        credential:
+          type: "object"
+          additionalProperties: true
+        name:
+          type: "string"
+          maxLength: 64
+    TOTPEnrollBegin:
+      type: "object"
+      required:
+        - "challenge_id"
+        - "secret"
+        - "otpauth_uri"
+        - "expires_at"
+        - "algorithm"
+        - "digits"
+        - "period"
+      properties:
+        challenge_id:
+          type: "string"
+        secret:
+          type: "string"
+        otpauth_uri:
+          type: "string"
+        expires_at:
+          type: "integer"
+        algorithm:
+          type: "string"
+          const: "SHA1"
+        digits:
+          type: "integer"
+          const: 6
+        period:
+          type: "integer"
+          const: 30
+    TOTPEnrollFinishRequest:
+      type: "object"
+      required:
+        - "challenge_id"
+        - "code"
+      properties:
+        challenge_id:
+          type: "string"
+        code:
+          type: "string"
+    CodeLookupRequest:
+      type: "object"
+      required:
+        - "code"
+      properties:
+        code:
+          type: "string"
+          pattern: "^[0-9]{8}$"
+          description: "数字 8 桁の承認コード"
+    CodeLookupResult:
+      type: "object"
+      required:
+        - "request_id"
+        - "client_id"
+        - "client_name"
+        - "redirect_uri"
+        - "redirect_host"
+        - "resource"
+        - "registration_method"
+        - "scope"
+        - "scopes"
+        - "created_at"
+        - "expires_at"
+        - "remaining_sec"
+        - "phishing_warning"
+      properties:
+        request_id:
+          type: "string"
+        client_id:
+          type: "string"
+        client_name:
+          type: "string"
+        redirect_uri:
+          type: "string"
+        redirect_host:
+          type: "string"
+        resource:
+          type: "string"
+          enum:
+            - "mcp"
+            - "api"
+            - "board"
+            - "console"
+        registration_method:
+          type: "string"
+          enum:
+            - "pre_registered"
+            - "dcr"
+            - "cimd"
+        scope:
+          type: "string"
+        scopes:
+          type: "array"
+          items:
+            type: "string"
+        created_at:
+          type: "integer"
+        expires_at:
+          type: "integer"
+        remaining_sec:
+          type: "integer"
+        phishing_warning:
+          "$ref": "#/components/schemas/PhishingWarning"
+    PhishingWarning:
+      type: "object"
+      required:
+        - "level"
+        - "reasons"
+        - "message_ja"
+      properties:
+        level:
+          type: "string"
+          enum:
+            - "none"
+            - "caution"
+            - "danger"
+        reasons:
+          type: "array"
+          items:
+            type: "string"
+        message_ja:
+          type: "string"
+    DecideRequest:
+      type: "object"
+      required:
+        - "decision"
+      properties:
+        request_id:
+          type: "string"
+          description: "request_id か code のどちらかが必要"
+        code:
+          type: "string"
+          pattern: "^[0-9]{8}$"
+        decision:
+          type: "string"
+          enum:
+            - "approve"
+            - "deny"
+        acknowledge_redirect_host:
+          type: "boolean"
+          description: "phishing_warning.level=danger のとき必須"
+        reason:
+          type: "string"
+          maxLength: 1000
+    DecideResult:
+      type: "object"
+      required:
+        - "request_id"
+        - "decision"
+        - "client_id"
+        - "redirect_uri"
+        - "decided_at"
+        - "acknowledged_redirect_host"
+        - "phishing_warning"
+      properties:
+        request_id:
+          type: "string"
+        decision:
+          type: "string"
+          enum:
+            - "approve"
+            - "deny"
+        client_id:
+          type: "string"
+        redirect_uri:
+          type: "string"
+        decided_at:
+          type: "integer"
+        acknowledged_redirect_host:
+          type: "boolean"
+        phishing_warning:
+          "$ref": "#/components/schemas/PhishingWarning"
+    DCRClientView:
+      type: "object"
+      required:
+        - "client_id"
+        - "client_name"
+        - "redirect_uris"
+        - "redirect_hosts"
+        - "grant_types"
+        - "scope"
+        - "token_endpoint_auth_method"
+        - "registration_method"
+        - "registration_status"
+        - "created_at"
+        - "expires_at"
+        - "remaining_sec"
+        - "phishing_warning"
+      properties:
+        client_id:
+          type: "string"
+        client_name:
+          type: "string"
+        client_uri:
+          type: "string"
+        redirect_uris:
+          type: "array"
+          items:
+            type: "string"
+        redirect_hosts:
+          type: "array"
+          items:
+            type: "string"
+        grant_types:
+          type: "array"
+          items:
+            type: "string"
+        response_types:
+          type: "array"
+          items:
+            type: "string"
+        scope:
+          type: "string"
+        token_endpoint_auth_method:
+          type: "string"
+        registration_method:
+          type: "string"
+          enum:
+            - "dcr"
+        registration_status:
+          type: "string"
+          enum:
+            - "pending_approval"
+            - "approved"
+            - "denied"
+        created_at:
+          type: "integer"
+        expires_at:
+          type: "integer"
+        remaining_sec:
+          type: "integer"
+        phishing_warning:
+          "$ref": "#/components/schemas/PhishingWarning"
+        metadata:
+          type: "object"
+          additionalProperties: true
+        approved_at:
+          type: "integer"
+        approved_by:
+          type: "string"
+    DCRApproveRequest:
+      type: "object"
+      properties:
+        approve:
+          type: "boolean"
+          const: true
+          description: "拒否は /deny を使う（false は 400 SV_REQ102）"
+    DCRDenyRequest:
+      type: "object"
+      properties:
+        reason:
+          type: "string"
+          maxLength: 1000
+    DCRDenyResult:
+      type: "object"
+      required:
+        - "client_id"
+        - "status"
+        - "deleted"
+      properties:
+        client_id:
+          type: "string"
+        status:
+          type: "string"
+        deleted:
+          type: "boolean"
+    SchemaChange:
+      type: "object"
+      required:
+        - "kind"
+        - "target"
+      properties:
+        kind:
+          type: "string"
+          enum:
+            - "field_added"
+            - "field_removed"
+            - "field_renamed"
+            - "field_type_changed"
+            - "enum_added"
+            - "enum_removed"
+            - "endpoint_added"
+            - "endpoint_removed"
+            - "constraint_changed"
+        target:
+          type: "string"
+        optional:
+          type: "boolean"
+    BoardSchemaView:
+      type: "object"
+      required:
+        - "schema"
+        - "schema_version"
+        - "previous_schema_version"
+        - "changes"
+        - "compat"
+        - "updated_at"
+        - "history"
+      properties:
+        schema:
+          type: "string"
+          const: "suzumemcp.board/1"
+        schema_version:
+          type: "string"
+          description: "日付文字列 YYYY-MM-DD"
+        previous_schema_version:
+          type:
+            - "string"
+            - "null"
+        changes:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/SchemaChange"
+        compat:
+          type: "string"
+          enum:
+            - "additive"
+            - "breaking"
+        updated_at:
+          type: "integer"
+        history:
+          type: "array"
+          items:
+            type: "object"
+            additionalProperties: true
+    BoardSchemaUpdateRequest:
+      type: "object"
+      required:
+        - "schema_version"
+        - "compat"
+        - "changes"
+      additionalProperties: false
+      description: "事実のみ（命令・助言フィールドは未知キーとして拒否される）"
+      properties:
+        schema_version:
+          type: "string"
+        compat:
+          type: "string"
+          enum:
+            - "additive"
+            - "breaking"
+        changes:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/SchemaChange"
+    DAVAppPasswordIssueRequest:
+      type: "object"
+      properties:
+        principal_id:
+          type: "string"
+          description: "省略時はセッションの principal"
+        label:
+          type: "string"
+        expires_in_sec:
+          type: "integer"
+          minimum: 1
+    TokenView:
+      type: "object"
+      required:
+        - "id"
+        - "token_type"
+        - "principal_id"
+        - "audience"
+        - "scope"
+        - "issued_at"
+        - "expires_at"
+        - "active"
+      properties:
+        id:
+          type: "string"
+        token_type:
+          type: "string"
+          enum:
+            - "access"
+            - "refresh"
+            - "static_bearer"
+        family_id:
+          type: "string"
+        client_id:
+          type: "string"
+        principal_id:
+          type: "string"
+        audience:
+          type: "string"
+          enum:
+            - "mcp"
+            - "api"
+            - "board"
+            - "console"
+            - "dav"
+        scope:
+          type: "string"
+        cnf_jkt:
+          type: "string"
+        issued_at:
+          type: "integer"
+        expires_at:
+          type: "integer"
+        used_at:
+          type: "integer"
+        revoked_at:
+          type: "integer"
+        revoked_reason:
+          type: "string"
+        label:
+          type: "string"
+        active:
+          type: "boolean"
+    DAVAppPasswordView:
+      allOf:
+        - "$ref": "#/components/schemas/TokenView"
+        - type: "object"
+          properties:
+            username:
+              type: "string"
+            password:
+              type: "string"
+              description: "平文パスワード。発行応答（POST）にのみ含まれ、一覧・失効応答には含まれない"
+    DAVAppPasswordList:
+      type: "object"
+      required:
+        - "app_passwords"
+      properties:
+        app_passwords:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/DAVAppPasswordView"
+    EventEnvelope:
+      type: "object"
+      required:
+        - "seq"
+        - "stream_epoch"
+        - "type"
+        - "created_at"
+        - "data"
+      properties:
+        seq:
+          type: "integer"
+        stream_epoch:
+          type: "string"
+        type:
+          type: "string"
+          enum:
+            - "mail.received"
+            - "board.updated"
+            - "approval.resolved"
+            - "job.finished"
+            - "schema.changed"
+        created_at:
+          type: "string"
+          format: "date-time"
+        data:
+          type: "object"
+          additionalProperties: true
+    SchemaChangedData:
+      type: "object"
+      required:
+        - "profile"
+        - "schema"
+        - "schema_version"
+        - "previous_schema_version"
+        - "compat"
+        - "changes"
+        - "announced_at"
+      properties:
+        profile:
+          type: "string"
+        schema:
+          type: "string"
+        schema_version:
+          type: "string"
+        previous_schema_version:
+          type:
+            - "string"
+            - "null"
+        compat:
+          type: "string"
+          enum:
+            - "additive"
+            - "breaking"
+        changes:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/SchemaChange"
+        announced_at:
+          type: "string"
+          format: "date-time"
+    ResyncEvent:
+      type: "object"
+      required:
+        - "resync_required"
+        - "stream_epoch"
+        - "next_seq"
+      properties:
+        resync_required:
+          type: "boolean"
+          const: true
+        stream_epoch:
+          type: "string"
+        next_seq:
+          type: "integer"

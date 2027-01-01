@@ -1,6 +1,6 @@
 # SuzumeMCP 互換性ルール・プロトコル方針
 
-更新日: 2026-12-31  
+更新日: 2027-01-01  
 状態: 確定仕様
 
 ## 1. 対象と正本
@@ -11,7 +11,9 @@
 | Server API・設計・エラー・Profile 仕様 | `SuzumeMCP/server` の `server/docs/`（この文書を含む） |
 | Org 共通規約（鍵運用・命名・リポジトリ構成） | `SuzumeMCP/.github` の `.github/docs/`（`CONVENTIONS.md` / `REPOSITORY_LAYOUT.md`） |
 | `suzumemcp` | 総合案内と統合リリース（Stable / PreRelease）の窓口のみ |
-| Console API の定義（`openapi-console.yaml`・SSE イベント定義） | `server` に置く（専用リポジトリは作らない） |
+| Console API の定義（`openapi-console.yaml`・SSE イベント定義） | `SuzumeMCP/server` の `server/docs/openapi-console.yaml`（専用リポジトリは作らない） |
+| API Profile の定義（`/api/v0`） | `SuzumeMCP/server` の `server/docs/openapi-api.yaml` |
+| MCP Profile のツール定義（ツールスキーマ・呼び出し規約） | `SuzumeMCP/server` の `server/docs/mcp-profile.md`（`tools/list` golden 準拠） |
 
 - 上記以外のリポジトリ（`console-web`、`console-cli`、`consoles`、`nodes`、`apt`、`rpm`、`suzumemcp.github.io`、`.github`）は正本を持たず、正本への案内・カタログ・配布・公開を担う。
 
