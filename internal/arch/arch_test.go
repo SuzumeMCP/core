@@ -258,6 +258,29 @@ func TestCheckArchFixtures(t *testing.T) {
 			}),
 			wantText: "not classified",
 		},
+		{
+			name: "SQL in comment or prose string outside store passes",
+			files: with(cleanFixture(), map[string]string{
+				"internal/jobs/j.go": "package jobs\n\n// SELECT id FROM jobs in a comment\n\nconst msg = \"select a value from the list\"\n",
+			}),
+			wantPass: true,
+			wantText: "check-arch: PASS",
+		},
+		{
+			name: "SQL string literal inside internal/store passes",
+			files: with(cleanFixture(), map[string]string{
+				"internal/store/s.go": goFile("store", "database/sql", modPath("internal/platform"), modPath("internal/errors"), modPath("internal/crypto")) + "\nconst q = `SELECT id FROM jobs`\n",
+			}),
+			wantPass: true,
+			wantText: "check-arch: PASS",
+		},
+		{
+			name: "SQL string literal outside store fails",
+			files: with(cleanFixture(), map[string]string{
+				"internal/jobs/j.go": "package jobs\n\nconst q = `SELECT id FROM jobs WHERE state = ?`\n",
+			}),
+			wantText: "SQL string literal",
+		},
 	}
 
 	for _, tc := range cases {

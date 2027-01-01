@@ -144,10 +144,10 @@ func (s *Service) ContentPut(ctx context.Context, nodeID, jobID string, rng Node
 			if decl.SHA256 != "" && decl.SHA256 != sha256Hex(nil) {
 				return jobErr("NP_DAT601", "content sha256 does not match args.content.sha256")
 			}
-			if _, err := tx.Exec(ctx, sqlSetContentTotal, int64(0), j.ID); err != nil {
+			if _, err := tx.JobSetContentTotal(ctx, int64(0), j.ID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, sqlSetContentProgress, int64(0), nullStr(decl.SHA256), j.ID); err != nil {
+			if _, err := tx.JobSetContentProgress(ctx, int64(0), nullStr(decl.SHA256), j.ID); err != nil {
 				return err
 			}
 			if err := txExtendLease(ctx, tx, j, now); err != nil {
@@ -168,7 +168,7 @@ func (s *Service) ContentPut(ctx context.Context, nodeID, jobID string, rng Node
 		// Idempotent re-send of an already stored range.
 		var exOff, exLen int64
 		var exSHA string
-		exFound, exErr := tx.QueryRow(ctx, sqlChunkGet, []any{j.ID, "download", chunkNo}, &exOff, &exLen, &exSHA)
+		exFound, exErr := tx.JobChunkGet(ctx, j.ID, "download", chunkNo, &exOff, &exLen, &exSHA)
 		if exErr != nil {
 			return exErr
 		}
@@ -221,14 +221,14 @@ func (s *Service) ContentPut(ctx context.Context, nodeID, jobID string, rng Node
 			}
 			contentSHA = sum
 		}
-		if _, ierr := tx.Exec(ctx, sqlChunkInsert, j.ID, "download", chunkNo, rng.Start, chunkLen, chunkSHA, nil, now); ierr != nil {
+		if _, ierr := tx.JobChunkInsert(ctx, j.ID, "download", chunkNo, rng.Start, chunkLen, chunkSHA, nil, now); ierr != nil {
 			_ = os.Truncate(path, received)
 			return ierr
 		}
-		if _, uerr := tx.Exec(ctx, sqlSetContentTotal, rng.Total, j.ID); uerr != nil {
+		if _, uerr := tx.JobSetContentTotal(ctx, rng.Total, j.ID); uerr != nil {
 			return uerr
 		}
-		if _, uerr := tx.Exec(ctx, sqlSetContentProgress, newReceived, nullStr(contentSHA), j.ID); uerr != nil {
+		if _, uerr := tx.JobSetContentProgress(ctx, newReceived, nullStr(contentSHA), j.ID); uerr != nil {
 			return uerr
 		}
 		if err := txExtendLease(ctx, tx, j, now); err != nil {

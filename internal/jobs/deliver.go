@@ -12,8 +12,6 @@ import (
 	"github.com/SuzumeMCP/server/internal/store"
 )
 
-const sqlSelectJobsByApproval = `SELECT id FROM jobs WHERE approval_id = ? AND state = 'queued' ORDER BY created_at`
-
 var npCodeRe = regexp.MustCompile(`^[A-Z]{3}[0-9]{3}$`)
 
 // normalizeNPCode turns a Node-reported 3-letter error code (for example
@@ -89,7 +87,7 @@ func (s *Service) tryDeliverJob(ctx context.Context, tx *store.DomainTx, j Job, 
 		switch a.Status {
 		case store.ApprovalPending:
 			if a.ExpiresAt <= now {
-				if _, err := tx.Exec(ctx, sqlApprovalExpire, a.ID, now); err != nil {
+				if _, err := tx.JobApprovalExpire(ctx, a.ID, now); err != nil {
 					return false, err
 				}
 				return false, txCancelJob(ctx, tx, j.ID, "SV_APR302", now)
@@ -170,11 +168,11 @@ func (s *Service) tryDeliverJob(ctx context.Context, tx *store.DomainTx, j Job, 
 		if !free {
 			return false, nil // stays queued until the lock is released
 		}
-		if _, err := tx.Exec(ctx, sqlLockReplace, j.ExclusiveKey, j.ID, now, now+LockIdleLeaseSec); err != nil {
+		if _, err := tx.JobLockReplace(ctx, j.ExclusiveKey, j.ID, now, now+LockIdleLeaseSec); err != nil {
 			return false, err
 		}
 	}
-	n, err := tx.Exec(ctx, sqlMarkDelivered, now, now+int64(j.AckWithinSec), now+LockIdleLeaseSec, j.ID)
+	n, err := tx.JobMarkDelivered(ctx, now, now+int64(j.AckWithinSec), now+LockIdleLeaseSec, j.ID)
 	if err != nil {
 		return false, err
 	}
@@ -216,7 +214,7 @@ func actorLabel(p store.Principal) string {
 // same job holds it, or the holder is no longer an active job).
 func (s *Service) lockAvailable(ctx context.Context, tx *store.DomainTx, j Job, now int64) (bool, error) {
 	var holder string
-	found, err := tx.QueryRow(ctx, sqlLockGet, []any{j.ExclusiveKey}, &holder)
+	found, err := tx.JobLockGet(ctx, j.ExclusiveKey, &holder)
 	if err != nil {
 		return false, err
 	}
@@ -232,14 +230,14 @@ func (s *Service) lockAvailable(ctx context.Context, tx *store.DomainTx, j Job, 
 	}
 	if !ok {
 		// Orphaned lock row: release it.
-		if _, err := tx.Exec(ctx, sqlLockReleaseKey, j.ExclusiveKey, holder); err != nil {
+		if _, err := tx.JobLockReleaseKey(ctx, j.ExclusiveKey, holder); err != nil {
 			return false, err
 		}
 		return true, nil
 	}
 	active := hj.State == StateDelivered || hj.State == StateAcked || hj.State == StateRunning
 	if !active || (hj.LeaseExpiresAt > 0 && hj.LeaseExpiresAt <= now) {
-		if _, err := tx.Exec(ctx, sqlLockReleaseKey, j.ExclusiveKey, holder); err != nil {
+		if _, err := tx.JobLockReleaseKey(ctx, j.ExclusiveKey, holder); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -302,7 +300,7 @@ func (s *Service) Ack(ctx context.Context, nodeID, jobID string, in AckInput) (*
 				if err := txReleaseLock(ctx, tx, j.ID); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, sqlRequeueExpiredAck, j.ID); err != nil {
+				if _, err := tx.JobRequeueExpiredAck(ctx, j.ID); err != nil {
 					return err
 				}
 				denial = jobErr("NP_JOB506", "the ack_within_sec deadline passed before the ack arrived")
@@ -310,7 +308,7 @@ func (s *Service) Ack(ctx context.Context, nodeID, jobID string, in AckInput) (*
 			}
 			if !in.Accepted {
 				code := normalizeNPCode(in.ErrorCode, "NP_OPS709")
-				if _, err := tx.Exec(ctx, sqlMarkRejectedFail, code, now, j.ID); err != nil {
+				if _, err := tx.JobMarkRejectedFail(ctx, code, now, j.ID); err != nil {
 					return err
 				}
 				if err := txReleaseLock(ctx, tx, j.ID); err != nil {
@@ -332,17 +330,17 @@ func (s *Service) Ack(ctx context.Context, nodeID, jobID string, in AckInput) (*
 					if err := txReleaseLock(ctx, tx, j.ID); err != nil {
 						return err
 					}
-					if _, err := tx.Exec(ctx, sqlRequeueExpiredAck, j.ID); err != nil {
+					if _, err := tx.JobRequeueExpiredAck(ctx, j.ID); err != nil {
 						return err
 					}
 					denial = jobErr("NP_JOB503", "exclusive lock is held by another active job")
 					return nil
 				}
-				if _, err := tx.Exec(ctx, sqlLockReplace, j.ExclusiveKey, j.ID, now, now+LockIdleLeaseSec); err != nil {
+				if _, err := tx.JobLockReplace(ctx, j.ExclusiveKey, j.ID, now, now+LockIdleLeaseSec); err != nil {
 					return err
 				}
 			}
-			if _, err := tx.Exec(ctx, sqlMarkAcked, now, now, now+LockIdleLeaseSec, j.ID); err != nil {
+			if _, err := tx.JobMarkAcked(ctx, now, now, now+LockIdleLeaseSec, j.ID); err != nil {
 				return err
 			}
 			v := j.View()
@@ -402,8 +400,7 @@ func (s *Service) Cancel(ctx context.Context, jobID string) (*JobView, *errors.E
 		// A pending approval of the cancelled job is denied so it cannot be
 		// used to re-run anything.
 		if j.ApprovalID != "" {
-			if _, err := tx.Exec(ctx, `UPDATE approvals SET status = 'denied', decided_at = ?, decision_reason = 'job cancelled'
-				WHERE id = ? AND status = 'pending'`, now, j.ApprovalID); err != nil {
+			if _, err := tx.JobApprovalDenyCancelled(ctx, now, j.ApprovalID); err != nil {
 				return err
 			}
 		}
@@ -430,7 +427,7 @@ func (s *Service) ApprovalDecided(ctx context.Context, approvalID string, approv
 	}
 	now := s.nowUnix()
 	_ = s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		ids, err := txIDsForQuery(ctx, tx, sqlSelectJobsByApproval, []any{approvalID})
+		ids, err := tx.JobIDsByApproval(ctx, approvalID)
 		if err != nil {
 			return err
 		}

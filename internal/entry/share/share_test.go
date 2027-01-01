@@ -161,19 +161,17 @@ func (e *shareEnv) shareByID(id string) files.ShareView {
 
 func (e *shareEnv) auditDetails(action string) []string {
 	e.t.Helper()
-	var out []string
-	err := e.st.WithDomainTx(e.ctx, func(tx *store.DomainTx) error {
-		return tx.Query(e.ctx, `SELECT detail_json FROM audit_logs WHERE action = ? ORDER BY id`, []any{action}, func(scan func(dest ...any) error) error {
-			var d string
-			if err := scan(&d); err != nil {
-				return err
-			}
-			out = append(out, d)
-			return nil
-		})
-	})
+	rows, err := e.st.ListAuditLogs(e.ctx, 1000)
 	if err != nil {
 		e.t.Fatalf("query audit_logs: %v", err)
+	}
+	var out []string
+	// ListAuditLogs is newest first; collect oldest first to keep the original
+	// ORDER BY id ordering.
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].Action == action {
+			out = append(out, rows[i].DetailJSON)
+		}
 	}
 	return out
 }
@@ -324,7 +322,7 @@ func TestShareHeadersDispositionCRLFAndDl(t *testing.T) {
 	// A file name containing CRLF must never reach the header verbatim.
 	f := e.write("/server/crlf.txt", "crlf")
 	if err := e.st.WithDomainTx(e.ctx, func(tx *store.DomainTx) error {
-		_, err := tx.Exec(e.ctx, `UPDATE files SET name = ? WHERE id = ?`, "evil\r\nX-Injected: 1.txt", f.ID)
+		_, err := tx.FileSetName(e.ctx, f.ID, "evil\r\nX-Injected: 1.txt")
 		return err
 	}); err != nil {
 		t.Fatalf("rename file: %v", err)

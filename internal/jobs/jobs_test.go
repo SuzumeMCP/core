@@ -245,10 +245,10 @@ func TestDeliveryTimeReevaluationCancelsJob(t *testing.T) {
 			}
 			// Put the delivered job back to queued for the mutation scenario.
 			if err := e.st.WithDomainTx(context.Background(), func(tx *store.DomainTx) error {
-				if _, err := tx.Exec(context.Background(), sqlRequeueExpiredAck, res.Job.ID); err != nil {
+				if _, err := tx.JobRequeueExpiredAck(context.Background(), res.Job.ID); err != nil {
 					return err
 				}
-				_, err := tx.Exec(context.Background(), sqlLockReleaseJob, res.Job.ID)
+				_, err := tx.JobLockReleaseJob(context.Background(), res.Job.ID)
 				return err
 			}); err != nil {
 				t.Fatalf("requeue: %v", err)
@@ -386,7 +386,7 @@ func TestApprovalFlowAndBinding(t *testing.T) {
 		t.Fatalf("ApprovalDecide approve: decided=%v err=%v", decided, err)
 	}
 	if err := e.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		_, err := tx.Exec(ctx, `UPDATE jobs SET args_json = ? WHERE id = ?`, `{"command":"dir","cwd":"C:/Windows"}`, res2.Job.ID)
+		_, err := tx.JobSetArgsJSON(ctx, res2.Job.ID, `{"command":"dir","cwd":"C:/Windows"}`)
 		return err
 	}); err != nil {
 		t.Fatalf("tamper args: %v", err)
@@ -818,7 +818,7 @@ func TestExclusiveLockAndIdleLease(t *testing.T) {
 	}
 	// Tamper the lock row so c1's lock key is held by the active job rej.
 	if err := e.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		_, err := tx.Exec(ctx, sqlLockReplace, "std.desktop.capture|t4", rej.Job.ID, e.clock.Now().Unix(), e.clock.Now().Unix()+LockIdleLeaseSec)
+		_, err := tx.JobLockReplace(ctx, "std.desktop.capture|t4", rej.Job.ID, e.clock.Now().Unix(), e.clock.Now().Unix()+LockIdleLeaseSec)
 		return err
 	}); err != nil {
 		t.Fatalf("tamper lock: %v", err)

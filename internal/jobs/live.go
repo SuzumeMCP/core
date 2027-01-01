@@ -68,7 +68,7 @@ func (s *Service) LiveFrame(ctx context.Context, nodeID, jobID string, in LiveFr
 		}
 		// Apply lease expiry first: an idle lock-holding job becomes unknown.
 		if j.LeaseExpiresAt > 0 && j.LeaseExpiresAt <= now {
-			if _, uerr := tx.Exec(ctx, sqlMarkUnknown, now, j.ID); uerr != nil {
+			if _, uerr := tx.JobMarkUnknown(ctx, now, j.ID); uerr != nil {
 				return uerr
 			}
 			if rerr := txReleaseLock(ctx, tx, j.ID); rerr != nil {
@@ -82,7 +82,7 @@ func (s *Service) LiveFrame(ctx context.Context, nodeID, jobID string, in LiveFr
 			tokens, lastRefill                                      float64
 			stopped                                                 string
 		)
-		has, serr := tx.QueryRow(ctx, sqlLiveGet, []any{j.ID}, &fps, &maxFrames, &tokens, &lastRefill,
+		has, serr := tx.JobLiveGet(ctx, j.ID, &fps, &maxFrames, &tokens, &lastRefill,
 			&frames, &lastFrameAt, &stopped, &startedAt, &endedAt)
 		if serr != nil {
 			return serr
@@ -97,7 +97,7 @@ func (s *Service) LiveFrame(ctx context.Context, nodeID, jobID string, in LiveFr
 				maxFrames = int64(*j.MaxFrames)
 			}
 			tokens, lastRefill, frames, stopped = float64(fps), float64(nowMs), 0, ""
-			if _, ierr := tx.Exec(ctx, sqlLiveInsert, j.ID, fps, nullZero(int(maxFrames)), tokens, nowMs, now); ierr != nil {
+			if _, ierr := tx.JobLiveInsert(ctx, j.ID, fps, nullZero(int(maxFrames)), tokens, nowMs, now); ierr != nil {
 				return ierr
 			}
 		}
@@ -135,7 +135,7 @@ func (s *Service) LiveFrame(ctx context.Context, nodeID, jobID string, in LiveFr
 			}
 			// Persist the refilled tokens so the next request starts from the
 			// same bucket state; no frame was consumed.
-			if _, uerr := tx.Exec(ctx, sqlLiveSave, tokens, nowMs, frames, nullZero(int(lastFrameAt)), nullStr(stopped), nil, j.ID); uerr != nil {
+			if _, uerr := tx.JobLiveSave(ctx, tokens, nowMs, frames, nullZero(int(lastFrameAt)), nullStr(stopped), nil, j.ID); uerr != nil {
 				return uerr
 			}
 			out = &LiveResult{Status: 429, FramesSent: frames, LastFrameSeq: last, RetryAfter: &waitSec}
@@ -151,10 +151,10 @@ func (s *Service) LiveFrame(ctx context.Context, nodeID, jobID string, in LiveFr
 		if endAt > 0 {
 			endArg = endAt
 		}
-		if _, uerr := tx.Exec(ctx, sqlLiveSave, tokens, nowMs, frames, nullZero(int(now)), nullStr(stopReason), endArg, j.ID); uerr != nil {
+		if _, uerr := tx.JobLiveSave(ctx, tokens, nowMs, frames, nullZero(int(now)), nullStr(stopReason), endArg, j.ID); uerr != nil {
 			return uerr
 		}
-		if _, uerr := tx.Exec(ctx, sqlAddFrames, frames, in.Seq, j.ID); uerr != nil {
+		if _, uerr := tx.JobAddFrames(ctx, frames, in.Seq, j.ID); uerr != nil {
 			return uerr
 		}
 		// An accepted live frame extends the idle lease of the lock holder.

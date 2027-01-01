@@ -35,21 +35,6 @@ const (
 	nodeCacheMaxEntries  = 1024
 	davListLimit         = 1000
 	davFolderLimit       = 5000
-
-	sqlDAVFilesInFolder = `SELECT ` + fileColumns + ` FROM files f
-		WHERE f.folder_path = ? AND f.is_latest = 1 AND f.deleted_at IS NULL
-		ORDER BY f.name LIMIT ?`
-	sqlDAVFolders       = `SELECT path FROM folders WHERE deleted_at IS NULL ORDER BY path LIMIT ?`
-	sqlDAVFolderPath    = `SELECT path FROM folders WHERE path = ? AND deleted_at IS NULL LIMIT 1`
-	sqlDAVSubtreeSample = `SELECT folder_path FROM files
-		WHERE is_latest = 1 AND deleted_at IS NULL
-		AND (folder_path = ? OR substr(folder_path, 1, length(?) + 1) = ? || '/')
-		ORDER BY folder_path LIMIT 1`
-	sqlDAVFolderExists      = `SELECT COUNT(*) FROM folders WHERE path = ? AND deleted_at IS NULL`
-	sqlDAVFileSubtreeExists = `SELECT COUNT(*) FROM files WHERE is_latest = 1 AND deleted_at IS NULL
-		AND (folder_path = ? OR substr(folder_path, 1, length(?) + 1) = ? || '/')`
-	sqlDAVFolderSubtreeExists = `SELECT COUNT(*) FROM folders WHERE deleted_at IS NULL
-		AND (path = ? OR substr(path, 1, length(?) + 1) = ? || '/')`
 )
 
 // NodeEntry is one directory entry reported by a NodeFS bridge.
@@ -187,7 +172,7 @@ func (s *Service) davServerStat(ctx context.Context, vpath string) (DAVEntry, bo
 	found := false
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
 		if ok && !isDAVNoiseName(name) {
-			f, ffound, err := txFileOne(ctx, tx, sqlFileLatestByName, []any{folder, name})
+			f, ffound, err := txFileLatestByName(ctx, tx, folder, name)
 			if err != nil {
 				return internalErr("files: dav stat failed")
 			}
@@ -202,16 +187,16 @@ func (s *Service) davServerStat(ctx context.Context, vpath string) (DAVEntry, bo
 				return nil
 			}
 		}
-		n1, err := txInt64(ctx, tx, sqlDAVFolderExists, []any{vpath})
+		n1, err := tx.DAVFolderExists(ctx, vpath)
 		if err != nil {
 			return internalErr("files: dav stat failed")
 		}
 		if n1 == 0 {
-			n2, err := txInt64(ctx, tx, sqlDAVFileSubtreeExists, []any{vpath, vpath, vpath})
+			n2, err := tx.DAVFileSubtreeExists(ctx, vpath)
 			if err != nil {
 				return internalErr("files: dav stat failed")
 			}
-			n3, err := txInt64(ctx, tx, sqlDAVFolderSubtreeExists, []any{vpath, vpath, vpath})
+			n3, err := tx.DAVFolderSubtreeExists(ctx, vpath)
 			if err != nil {
 				return internalErr("files: dav stat failed")
 			}
@@ -223,7 +208,7 @@ func (s *Service) davServerStat(ctx context.Context, vpath string) (DAVEntry, bo
 		// common stored prefix of a descendant file's folder_path.
 		stored := ""
 		var rowPath string
-		haveRow, qerr := tx.QueryRow(ctx, sqlDAVFolderPath, []any{vpath}, &rowPath)
+		haveRow, qerr := tx.DAVFolderPath(ctx, vpath, &rowPath)
 		if qerr != nil {
 			return internalErr("files: dav stat failed")
 		}
@@ -231,7 +216,7 @@ func (s *Service) davServerStat(ctx context.Context, vpath string) (DAVEntry, bo
 			stored = rowPath
 		} else {
 			var sample string
-			haveSample, serr := tx.QueryRow(ctx, sqlDAVSubtreeSample, []any{vpath, vpath, vpath}, &sample)
+			haveSample, serr := tx.DAVSubtreeSample(ctx, vpath, &sample)
 			if serr != nil {
 				return internalErr("files: dav stat failed")
 			}
@@ -354,15 +339,15 @@ func (s *Service) davServerList(ctx context.Context, vpath string, isRoot bool) 
 	exists := isRoot
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
 		if !isRoot {
-			n1, err := txInt64(ctx, tx, sqlDAVFolderExists, []any{vpath})
+			n1, err := tx.DAVFolderExists(ctx, vpath)
 			if err != nil {
 				return internalErr("files: dav list failed")
 			}
-			n2, err := txInt64(ctx, tx, sqlDAVFileSubtreeExists, []any{vpath, vpath, vpath})
+			n2, err := tx.DAVFileSubtreeExists(ctx, vpath)
 			if err != nil {
 				return internalErr("files: dav list failed")
 			}
-			n3, err := txInt64(ctx, tx, sqlDAVFolderSubtreeExists, []any{vpath, vpath, vpath})
+			n3, err := tx.DAVFolderSubtreeExists(ctx, vpath)
 			if err != nil {
 				return internalErr("files: dav list failed")
 			}
@@ -371,7 +356,7 @@ func (s *Service) davServerList(ctx context.Context, vpath string, isRoot bool) 
 			}
 			exists = true
 		}
-		if err := tx.Query(ctx, sqlDAVFolders, []any{davFolderLimit}, func(scan func(dest ...any) error) error {
+		if err := tx.DAVFolders(ctx, davFolderLimit, func(scan func(dest ...any) error) error {
 			var p string
 			if serr := scan(&p); serr != nil {
 				return serr
@@ -381,7 +366,7 @@ func (s *Service) davServerList(ctx context.Context, vpath string, isRoot bool) 
 		}); err != nil {
 			return internalErr("files: dav list failed")
 		}
-		list, err := txFiles(ctx, tx, sqlDAVFilesInFolder, []any{vpath, davListLimit})
+		list, err := txDAVFiles(ctx, tx, vpath, davListLimit)
 		if err != nil {
 			return internalErr("files: dav list failed")
 		}

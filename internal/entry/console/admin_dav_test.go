@@ -7,7 +7,6 @@ import (
 
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/oauth"
-	"github.com/SuzumeMCP/server/internal/store"
 )
 
 func TestConsoleDAVAppPasswords(t *testing.T) {
@@ -104,25 +103,23 @@ func TestConsoleDAVAppPasswords(t *testing.T) {
 
 	// Audit records exist and never contain the plaintext password.
 	var issuedAudit, revokedAudit int
-	if err := e.st.WithDomainTx(e.ctx, func(tx *store.DomainTx) error {
-		return tx.Query(e.ctx, `SELECT action, COALESCE(detail_json,'') FROM audit_logs WHERE action IN (?, ?)`, []any{audit.ActionDAVAppPasswordIssued, audit.ActionDAVAppPasswordRevoked}, func(scan func(dest ...any) error) error {
-			var action, detail string
-			if err := scan(&action, &detail); err != nil {
-				return err
-			}
-			if strings.Contains(detail, password) {
-				t.Errorf("audit detail leaked the plaintext password")
-			}
-			switch action {
-			case audit.ActionDAVAppPasswordIssued:
-				issuedAudit++
-			case audit.ActionDAVAppPasswordRevoked:
-				revokedAudit++
-			}
-			return nil
-		})
-	}); err != nil {
+	auditRows, err := e.st.ListAuditLogs(e.ctx, 1000)
+	if err != nil {
 		t.Fatalf("query audit: %v", err)
+	}
+	for _, rec := range auditRows {
+		if rec.Action != audit.ActionDAVAppPasswordIssued && rec.Action != audit.ActionDAVAppPasswordRevoked {
+			continue
+		}
+		if strings.Contains(rec.DetailJSON, password) {
+			t.Errorf("audit detail leaked the plaintext password")
+		}
+		switch rec.Action {
+		case audit.ActionDAVAppPasswordIssued:
+			issuedAudit++
+		case audit.ActionDAVAppPasswordRevoked:
+			revokedAudit++
+		}
 	}
 	if issuedAudit != 1 || revokedAudit != 2 {
 		t.Errorf("audit counts issued=%d revoked=%d, want 1/2", issuedAudit, revokedAudit)

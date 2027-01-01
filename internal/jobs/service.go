@@ -139,21 +139,15 @@ func (s *Service) limits(ctx context.Context) Limits {
 
 // ------------------------------------------------------------------ shared tx helpers
 
-const (
-	sqlLiveStop = `UPDATE job_live_sessions SET stopped_reason = ?, ended_at = ?
-		WHERE job_id = ? AND ended_at IS NULL`
-	sqlApprovalExpire = `UPDATE approvals SET status = 'expired' WHERE id = ? AND status = 'pending' AND expires_at <= ?`
-)
-
 // txReleaseLock releases the exclusive lock held by jobID.
 func txReleaseLock(ctx context.Context, tx *store.DomainTx, jobID string) error {
-	_, err := tx.Exec(ctx, sqlLockReleaseJob, jobID)
+	_, err := tx.JobLockReleaseJob(ctx, jobID)
 	return err
 }
 
 // txStopLive ends the live session of jobID when one exists.
 func txStopLive(ctx context.Context, tx *store.DomainTx, jobID, reason string, now int64) error {
-	_, err := tx.Exec(ctx, sqlLiveStop, reason, now, jobID)
+	_, err := tx.JobLiveStop(ctx, reason, now, jobID)
 	return err
 }
 
@@ -165,17 +159,17 @@ func txExtendLease(ctx context.Context, tx *store.DomainTx, j Job, now int64) er
 		return nil
 	}
 	lease := now + LockIdleLeaseSec
-	if _, err := tx.Exec(ctx, sqlLockExtend, lease, j.ExclusiveKey, j.ID); err != nil {
+	if _, err := tx.JobLockExtend(ctx, lease, j.ExclusiveKey, j.ID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, sqlExtendLease, lease, j.ID)
+	_, err := tx.JobExtendLease(ctx, lease, j.ID)
 	return err
 }
 
 // txCancelJob cancels jobID with error code code, releases its exclusive lock
 // and ends any live session.
 func txCancelJob(ctx context.Context, tx *store.DomainTx, jobID, code string, now int64) error {
-	if _, err := tx.Exec(ctx, sqlMarkCancelled, code, now, jobID); err != nil {
+	if _, err := tx.JobMarkCancelled(ctx, code, now, jobID); err != nil {
 		return err
 	}
 	if err := txReleaseLock(ctx, tx, jobID); err != nil {
@@ -188,12 +182,12 @@ func txCancelJob(ctx context.Context, tx *store.DomainTx, jobID, code string, no
 // and the job is marked unknown (never auto-retried). Late results are still
 // accepted as the terminal state. It returns the number of expired jobs.
 func txExpireLeases(ctx context.Context, tx *store.DomainTx, now int64) (int, error) {
-	ids, err := txIDsForQuery(ctx, tx, sqlSelectLeaseExpired, []any{now})
+	ids, err := tx.JobLeaseExpiredIDs(ctx, now)
 	if err != nil {
 		return 0, err
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(ctx, sqlMarkUnknown, now, id); err != nil {
+		if _, err := tx.JobMarkUnknown(ctx, now, id); err != nil {
 			return 0, err
 		}
 		if err := txReleaseLock(ctx, tx, id); err != nil {
@@ -210,7 +204,7 @@ func txExpireLeases(ctx context.Context, tx *store.DomainTx, now int64) (int, er
 // queued (eligible for redispatch) and releases their locks. It returns the
 // number of requeued jobs.
 func txRequeueExpiredAcks(ctx context.Context, tx *store.DomainTx, now int64) (int, error) {
-	ids, err := txIDsForQuery(ctx, tx, sqlSelectExpiredAck, []any{now})
+	ids, err := tx.JobExpiredAckIDs(ctx, now)
 	if err != nil {
 		return 0, err
 	}
@@ -218,7 +212,7 @@ func txRequeueExpiredAcks(ctx context.Context, tx *store.DomainTx, now int64) (i
 		if err := txReleaseLock(ctx, tx, id); err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, sqlRequeueExpiredAck, id); err != nil {
+		if _, err := tx.JobRequeueExpiredAck(ctx, id); err != nil {
 			return 0, err
 		}
 	}

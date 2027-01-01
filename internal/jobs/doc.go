@@ -4,7 +4,8 @@
 // idempotency keys. Enqueue is the only path that inserts a job.
 //
 // Dependencies: store, authz, snp (authz is an allow-listed same-layer
-// import). Every job-table SQL statement lives in this package and runs on
-// the single write connection through store.DomainTx; database/sql itself
-// stays inside internal/store (scripts/check-arch.sh).
+// import). Every job-table SQL statement lives in internal/store
+// (jobs_repo.go) and runs on the single write connection through
+// store.DomainTx; database/sql itself stays inside internal/store
+// (scripts/check-arch.sh).
 package jobs

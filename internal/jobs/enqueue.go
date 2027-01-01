@@ -261,14 +261,14 @@ func (s *Service) Enqueue(ctx context.Context, in EnqueueInput) (*EnqueueResult,
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
 		// 24 h TTL: expired keys are reusable from now on.
 		if idemKey != "" {
-			if _, err := tx.Exec(ctx, sqlIdemPrune, principalID, now); err != nil {
+			if _, err := tx.JobIdemPrune(ctx, principalID, now); err != nil {
 				return err
 			}
 			var (
 				gotEndpoint, gotHash        string
 				gotStatus, created, expires int64
 			)
-			found, err := tx.QueryRow(ctx, sqlIdemGet, []any{principalID, idemKey},
+			found, err := tx.JobIdemGet(ctx, principalID, idemKey,
 				&gotEndpoint, &gotHash, &gotStatus, &created, &expires)
 			if err != nil {
 				return err
@@ -303,7 +303,7 @@ func (s *Service) Enqueue(ctx context.Context, in EnqueueInput) (*EnqueueResult,
 			if merr != nil {
 				return jobErr("SV_SYS902", "approval request encoding failed")
 			}
-			if _, err := tx.Exec(ctx, sqlApprovalInsert, approvalID, principalID, kind, nodeID, op,
+			if _, err := tx.JobApprovalInsert(ctx, approvalID, principalID, kind, nodeID, op,
 				approvalJSON, bindingHash, now, now+approvalTTL); err != nil {
 				return err
 			}
@@ -321,7 +321,7 @@ func (s *Service) Enqueue(ctx context.Context, in EnqueueInput) (*EnqueueResult,
 			return err
 		}
 		if idemKey != "" {
-			if _, err := tx.Exec(ctx, sqlIdemInsert, principalID, idemKey, endpoint, reqHash, 201, now, now+IdempotencyTTLSeconds); err != nil {
+			if _, err := tx.JobIdemInsert(ctx, principalID, idemKey, endpoint, reqHash, 201, now, now+IdempotencyTTLSeconds); err != nil {
 				return err
 			}
 		}

@@ -227,7 +227,7 @@ func (e *testEnv) latestContent(path string) []byte {
 	folder, name, _ := parentAndBase(norm)
 	var id string
 	txe := e.svc.withTx(e.ctx, func(tx *store.DomainTx) error {
-		f, found, err := txFileOne(e.ctx, tx, sqlFileLatestByName, []any{folder, name})
+		f, found, err := txFileLatestByName(e.ctx, tx, folder, name)
 		if err != nil || !found {
 			return errCode("SV_FIL301", "missing")
 		}

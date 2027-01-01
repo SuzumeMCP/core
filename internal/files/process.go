@@ -58,7 +58,7 @@ func (s *Service) Search(ctx context.Context, in SearchInput) ([]File, *errors.E
 	q := strings.ToLower(strings.TrimSpace(in.Query))
 	var all []File
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		files, err := txFiles(ctx, tx, sqlFileList, []any{0, folder, folder, folder, folder, maxSearchLimit})
+		files, err := txFileList(ctx, tx, false, folder, maxSearchLimit)
 		if err != nil {
 			return internalErr("files: search failed")
 		}
@@ -108,7 +108,7 @@ func (s *Service) Archive(ctx context.Context, in ArchiveInput) (ArchiveResult, 
 	// Gather metadata in a short tx.
 	var selected []File
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		all, err := txFiles(ctx, tx, sqlFileList, []any{0, "", "", "", "", maxArchiveFiles})
+		all, err := txFileList(ctx, tx, false, "", maxArchiveFiles)
 		if err != nil {
 			return internalErr("files: archive lookup failed")
 		}
@@ -521,11 +521,7 @@ func (s *Service) Probe(ctx context.Context, sha string) (ProbeResult, *errors.E
 		size = b.Size
 		found = true
 		var fname, fmime string
-		q := `SELECT name, mime_type FROM files WHERE blob_sha256 = ? AND deleted_at IS NULL
-			ORDER BY is_latest DESC, updated_at DESC LIMIT 1`
-		if err := tx.Query(ctx, q, []any{sha}, func(scan func(dest ...any) error) error {
-			return scan(&fname, &fmime)
-		}); err != nil {
+		if _, err := tx.FileProbeMeta(ctx, sha, &fname, &fmime); err != nil {
 			return internalErr("files: probe metadata lookup failed")
 		}
 		fileName, mimeType = fname, fmime

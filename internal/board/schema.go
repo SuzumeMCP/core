@@ -34,7 +34,7 @@ type schemaRow struct {
 
 func readSchemaRow(ctx context.Context, rx *store.DomainRead) (schemaRow, bool, error) {
 	var row schemaRow
-	found, err := rx.QueryRow(ctx, sqlSchemaSelect, nil, &row.Name, &row.Version, &row.Previous, &row.UpdatedAt)
+	found, err := rx.SchemaGet(ctx, &row.Name, &row.Version, &row.Previous, &row.UpdatedAt)
 	if err != nil || !found {
 		return schemaRow{}, found, err
 	}
@@ -157,7 +157,7 @@ func (s *Service) UpdateSchema(ctx context.Context, adminID string, in SchemaUpd
 	announcedAt := time.Unix(now, 0).UTC().Format(time.RFC3339)
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
 		var row schemaRow
-		found, rerr := tx.QueryRow(ctx, sqlSchemaSelect, nil, &row.Name, &row.Version, &row.Previous, &row.UpdatedAt)
+		found, rerr := tx.SchemaGet(ctx, &row.Name, &row.Version, &row.Previous, &row.UpdatedAt)
 		if rerr != nil {
 			return rerr
 		}
@@ -167,7 +167,7 @@ func (s *Service) UpdateSchema(ctx context.Context, adminID string, in SchemaUpd
 		if row.Version == in.SchemaVersion {
 			return errCode("SV_REQ102", "schema_version is unchanged")
 		}
-		if _, uerr := tx.Exec(ctx, sqlSchemaUpdate, row.Version, in.SchemaVersion, now); uerr != nil {
+		if _, uerr := tx.SchemaUpdate(ctx, row.Version, in.SchemaVersion, now); uerr != nil {
 			return uerr
 		}
 		data := schemaChangedData{

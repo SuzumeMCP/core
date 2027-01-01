@@ -35,6 +35,11 @@
 #  2. database/sql and SQLite drivers may be imported only by internal/store
 #     (and its sub-packages). SQL lives in internal/store and nowhere else.
 #  3. internal/core must stay transport independent: it must not import net/http.
+#  4. SQL statements live in internal/store only: a non-test Go file outside
+#     internal/store must not contain SQL keyword string literals
+#     (SELECT ... FROM / INSERT INTO / UPDATE ... SET / DELETE FROM /
+#     REPLACE INTO). Only Go string literals are inspected (comments and
+#     prose error messages do not match).
 #
 # The package graph is read with:
 #   go list -f '{{.ImportPath}} {{join .Imports " "}}' ./...
@@ -188,3 +193,146 @@ END {
   }
 }
 '
+
+# Rule 4: SQL string literals live in internal/store only.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "check-arch: FAIL: python3 is required for the SQL string literal check" >&2
+  exit 1
+fi
+if ! python3 - "$ROOT" <<'PY'
+import os, re, sys
+
+PATTERNS = [
+    ("SELECT ... FROM", re.compile(r'\bSELECT\b[\s\S]{0,600}?\bFROM\s+[A-Za-z_][\w"]*(?:\s+(?:WHERE|ORDER\s+BY|LIMIT|LEFT|INNER|JOIN|GROUP\s+BY|HAVING|UNION|OFFSET|AS)\b|\s*;?\s*$|\s*\))', re.I)),
+    ("INSERT INTO", re.compile(r'\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+[A-Za-z_][\w"]*\s*\(', re.I)),
+    ("UPDATE ... SET", re.compile(r'\bUPDATE\s+[A-Za-z_][\w.]*\s+SET\s+[\w"]+\s*=', re.I)),
+    ("DELETE FROM", re.compile(r'\bDELETE\s+FROM\s+[A-Za-z_][\w"]*(?:\s+WHERE\b|\s*;?\s*$)', re.I)),
+    ("REPLACE INTO", re.compile(r'\bREPLACE\s+INTO\s+[A-Za-z_][\w"]*\s*\(', re.I)),
+]
+
+def literals(src):
+    """Yield (line_no, content) for each Go string literal and '+' chain."""
+    i, n, line = 0, len(src), 1
+    chain, chain_line, last = [], 0, None
+    def flush():
+        if chain:
+            yield chain_line, " ".join(chain)
+    while i < n:
+        c = src[i]
+        if c == '\n':
+            line += 1; i += 1
+            if last == 'string':
+                last = 'other'
+                yield from flush(); chain = []
+            continue
+        if c in ' \t\r':
+            i += 1; continue
+        if c == '/' and i + 1 < n and src[i+1] == '/':
+            j = src.find('\n', i)
+            if j < 0: j = n
+            i = j; continue
+        if c == '/' and i + 1 < n and src[i+1] == '*':
+            j = src.find('*/', i + 2)
+            if j < 0: j = n
+            line += src.count('\n', i, j + 2)
+            i = j + 2
+            if last == 'string':
+                last = 'other'
+                yield from flush(); chain = []
+            continue
+        if c == '"':
+            start_line = line
+            i += 1; buf = []
+            while i < n:
+                ch = src[i]
+                if ch == '\\' and i + 1 < n:
+                    nx = src[i+1]
+                    buf.append({'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\'}.get(nx, nx))
+                    i += 2; continue
+                if ch == '"':
+                    i += 1; break
+                if ch == '\n': line += 1
+                buf.append(ch); i += 1
+            content = ''.join(buf)
+            if last in ('string', 'plus') and chain:
+                chain.append(content)
+            else:
+                chain = [content]; chain_line = start_line
+            last = 'string'
+            continue
+        if c == '`':
+            start_line = line
+            j = src.find('`', i + 1)
+            if j < 0: j = n
+            content = src[i+1:j]
+            line += content.count('\n')
+            i = j + 1
+            if last in ('string', 'plus') and chain:
+                chain.append(content)
+            else:
+                chain = [content]; chain_line = start_line
+            last = 'string'
+            continue
+        if c == "'":
+            i += 1
+            while i < n:
+                ch = src[i]
+                if ch == '\\' and i + 1 < n:
+                    i += 2; continue
+                if ch == "'":
+                    i += 1; break
+                if ch == '\n': line += 1
+                i += 1
+            if last == 'string':
+                last = 'other'
+                yield from flush(); chain = []
+            last = 'other'
+            continue
+        if c == '+':
+            if last == 'string':
+                last = 'plus'
+            else:
+                if chain:
+                    yield from flush(); chain = []
+                last = 'other'
+            i += 1; continue
+        if last == 'string':
+            yield from flush(); chain = []
+        last = 'other'
+        i += 1
+    if chain:
+        yield from flush()
+
+def main(root):
+    violations = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in ('.git', 'vendor', 'node_modules')]
+        for fn in filenames:
+            if not fn.endswith('.go') or fn.endswith('_test.go'):
+                continue
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, root).replace(os.sep, '/')
+            if rel == 'internal/store' or rel.startswith('internal/store/'):
+                continue
+            try:
+                with open(full, encoding='utf-8') as f:
+                    src = f.read()
+            except Exception as e:
+                print("check-arch: FAIL: cannot read %s: %s" % (rel, e), file=sys.stderr)
+                return 2
+            for ln, lit in literals(src):
+                for name, pat in PATTERNS:
+                    m = pat.search(lit)
+                    if m:
+                        snippet = ' '.join(m.group(0).split())[:80]
+                        print("check-arch: VIOLATION: %s:%d: SQL string literal (%s): %s" % (rel, ln, name, snippet), file=sys.stderr)
+                        violations += 1
+                        break
+    return 1 if violations else 0
+
+sys.exit(main(sys.argv[1]))
+PY
+then
+  echo "check-arch: FAIL (SQL string literal outside internal/store)" >&2
+  exit 1
+fi

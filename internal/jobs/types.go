@@ -10,8 +10,9 @@ import (
 // §7-§9).
 //
 // Every job row insert goes through Service.Enqueue (enqueue.go); the only
-// INSERT INTO jobs statement in the repository is the constant sqlInsertJob
-// in store.go of this package (verified by static_test.go).
+// job insert statement in the repository is sqlInsertJob in
+// internal/store/jobs_repo.go, executed solely by DomainTx.JobInsert
+// (verified by static_test.go).
 
 // Job states (jobs.state CHECK constraint).
 const (

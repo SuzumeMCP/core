@@ -227,7 +227,7 @@ func (s *Service) commitFileFromTemp(ctx context.Context, root *os.Root, rel, sh
 		if _, e := insertBlobTx(ctx, tx, sha, size, now, sett.StorageMaxBytes); e != nil {
 			return e
 		}
-		existing, found, err := txFileOne(ctx, tx, sqlFileLatestByName, []any{folder, name})
+		existing, found, err := txFileLatestByName(ctx, tx, folder, name)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -240,11 +240,11 @@ func (s *Service) commitFileFromTemp(ctx context.Context, root *os.Root, rel, sh
 		version := 1
 		if found {
 			logicalID = existing.LogicalID
-			_, err := tx.Exec(ctx, sqlFileClearLatest, logicalID)
+			_, err := tx.FileClearLatest(ctx, logicalID)
 			if err != nil {
 				return internalErr("files: clear latest version failed")
 			}
-			maxV, err := txInt64(ctx, tx, sqlFileMaxVersion, []any{logicalID})
+			maxV, err := tx.FileMaxVersion(ctx, logicalID)
 			if err != nil {
 				return internalErr("files: next version lookup failed")
 			}
@@ -256,8 +256,8 @@ func (s *Service) commitFileFromTemp(ctx context.Context, root *os.Root, rel, sh
 		if err := ensureFoldersTx(ctx, tx, folder, ownerID, now); err != nil {
 			return internalErr("files: ensure folders failed")
 		}
-		if _, err := tx.Exec(ctx, sqlFileInsert, newID, logicalID, version, folder, name,
-			sha, size, mimeType, nullZeroIntPtr(lineCount), ownerID, now, now); err != nil {
+		if _, err := tx.FileInsert(ctx, newID, logicalID, version, folder, name,
+			sha, size, mimeType, nullZeroIntPtr(lineCount), ownerID, now); err != nil {
 			return internalErr("files: insert file failed")
 		}
 		if err := refreshRefCountTx(ctx, tx, sha, now); err != nil {
@@ -295,7 +295,7 @@ func (s *Service) appendFile(ctx context.Context, in WriteInput, folder, name, n
 	var existingBlob Blob
 	hasExisting := false
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		f, found, err := txFileOne(ctx, tx, sqlFileLatestByName, []any{folder, name})
+		f, found, err := txFileLatestByName(ctx, tx, folder, name)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -397,16 +397,16 @@ func (s *Service) appendFile(ctx context.Context, in WriteInput, folder, name, n
 			return e
 		}
 		logicalID := existing.LogicalID
-		if _, err := tx.Exec(ctx, sqlFileClearLatest, logicalID); err != nil {
+		if _, err := tx.FileClearLatest(ctx, logicalID); err != nil {
 			return internalErr("files: clear latest version failed")
 		}
-		maxV, err := txInt64(ctx, tx, sqlFileMaxVersion, []any{logicalID})
+		maxV, err := tx.FileMaxVersion(ctx, logicalID)
 		if err != nil || maxV < 0 || maxV > 1<<30 {
 			return internalErr("files: next version lookup failed")
 		}
 		version := int(maxV) + 1
-		if _, err := tx.Exec(ctx, sqlFileInsert, newID, logicalID, version, folder, name,
-			sha, cw.n, mimeType, nullZeroIntPtr(lineCount), existing.OwnerID, now, now); err != nil {
+		if _, err := tx.FileInsert(ctx, newID, logicalID, version, folder, name,
+			sha, cw.n, mimeType, nullZeroIntPtr(lineCount), existing.OwnerID, now); err != nil {
 			return internalErr("files: insert file failed")
 		}
 		if err := refreshRefCountTx(ctx, tx, sha, now); err != nil {
@@ -459,7 +459,7 @@ func lineCountApprox(prev *int, added []byte) int {
 func (s *Service) GetFile(ctx context.Context, id string) (File, *errors.Error) {
 	var out File
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		f, found, err := txFileOne(ctx, tx, sqlFileGet, []any{id})
+		f, found, err := txFileByID(ctx, tx, id)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -487,8 +487,7 @@ func (s *Service) ListFiles(ctx context.Context, filter ListFilter) ([]File, *er
 	folder := strings.TrimSpace(filter.Folder)
 	var out []File
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		inc := boolInt(filter.IncludeDeleted)
-		files, err := txFiles(ctx, tx, sqlFileListAll, []any{inc, folder, folder, folder, folder, limit})
+		files, err := txFileListAll(ctx, tx, filter.IncludeDeleted, folder, limit)
 		if err != nil {
 			return internalErr("files: list failed")
 		}
@@ -509,14 +508,14 @@ func (s *Service) ListFiles(ctx context.Context, filter ListFilter) ([]File, *er
 func (s *Service) Versions(ctx context.Context, id string) ([]VersionView, *errors.Error) {
 	var out []VersionView
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		f, found, err := txFileOne(ctx, tx, sqlFileGet, []any{id})
+		f, found, err := txFileByID(ctx, tx, id)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
 		if !found {
 			return errCode("SV_FIL301", "file does not exist")
 		}
-		rows, err := txFiles(ctx, tx, sqlFileVersions, []any{f.LogicalID})
+		rows, err := txFileVersions(ctx, tx, f.LogicalID)
 		if err != nil {
 			return internalErr("files: versions lookup failed")
 		}
@@ -545,7 +544,7 @@ func (s *Service) Restore(ctx context.Context, id, actorID string) (File, *error
 	}
 	var out File
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		target, found, err := txFileOne(ctx, tx, sqlFileGet, []any{id})
+		target, found, err := txFileByID(ctx, tx, id)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -556,17 +555,17 @@ func (s *Service) Restore(ctx context.Context, id, actorID string) (File, *error
 			out = target
 			return nil
 		}
-		if _, err := tx.Exec(ctx, sqlFileClearLatest, target.LogicalID); err != nil {
+		if _, err := tx.FileClearLatest(ctx, target.LogicalID); err != nil {
 			return internalErr("files: clear latest version failed")
 		}
-		maxV, err := txInt64(ctx, tx, sqlFileMaxVersion, []any{target.LogicalID})
+		maxV, err := tx.FileMaxVersion(ctx, target.LogicalID)
 		if err != nil || maxV < 0 || maxV > 1<<30 {
 			return internalErr("files: next version lookup failed")
 		}
 		version := int(maxV) + 1
 		newLogical := target.LogicalID
-		if _, err := tx.Exec(ctx, sqlFileInsert, newID, newLogical, version, target.FolderPath, target.Name,
-			target.BlobSHA256, target.Size, target.MimeType, nullZeroIntPtr(target.LineCount), target.OwnerID, now, now); err != nil {
+		if _, err := tx.FileInsert(ctx, newID, newLogical, version, target.FolderPath, target.Name,
+			target.BlobSHA256, target.Size, target.MimeType, nullZeroIntPtr(target.LineCount), target.OwnerID, now); err != nil {
 			return internalErr("files: insert restored version failed")
 		}
 		if err := refreshRefCountTx(ctx, tx, target.BlobSHA256, now); err != nil {
@@ -593,14 +592,14 @@ func (s *Service) Restore(ctx context.Context, id, actorID string) (File, *error
 func (s *Service) DeleteFile(ctx context.Context, id string) *errors.Error {
 	now := s.nowUnix()
 	return s.withTx(ctx, func(tx *store.DomainTx) error {
-		target, found, err := txFileOne(ctx, tx, sqlFileGet, []any{id})
+		target, found, err := txFileByID(ctx, tx, id)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
 		if !found {
 			return errCode("SV_FIL301", "file does not exist")
 		}
-		n, err := tx.Exec(ctx, sqlFileDeleteLogical, now, target.LogicalID)
+		n, err := tx.FileDeleteLogical(ctx, now, target.LogicalID)
 		if err != nil {
 			return internalErr("files: delete file failed")
 		}
@@ -759,29 +758,26 @@ func (s *Service) Stats(ctx context.Context) (Stats, *errors.Error) {
 		out.BlobBytes = blobBytes
 		out.UploadReservedBytes = reserved
 		out.StorageUsedBytes = blobBytes + reserved
-		if v, err := txInt64(ctx, tx, sqlBlobCount, nil); err == nil {
+		if v, err := tx.BlobCount(ctx); err == nil {
 			out.BlobCount = boundedInt(v)
 		}
-		var latestCount, versionCount int64
-		if err := tx.Query(ctx, sqlFileCounts, nil, func(scan func(dest ...any) error) error {
-			return scan(&latestCount, &versionCount)
-		}); err != nil {
+		latestCount, versionCount, ferr := tx.FileCounts(ctx)
+		if ferr != nil {
 			return internalErr("files: stats file counts failed")
 		}
 		out.FileCount = boundedInt(latestCount)
 		out.VersionCount = boundedInt(versionCount)
-		if v, err := txInt64(ctx, tx, sqlFolderCount, nil); err == nil {
+		if v, err := tx.FolderCount(ctx); err == nil {
 			out.FolderCount = boundedInt(v)
 		}
-		if v, err := txInt64(ctx, tx, `SELECT COUNT(*) FROM share_links`, nil); err == nil {
+		if v, err := tx.ShareLinksCount(ctx); err == nil {
 			out.ShareCount = boundedInt(v)
 		}
 		now := s.nowUnix()
-		if v, err := txInt64(ctx, tx, `SELECT COUNT(*) FROM share_links WHERE revoked_at IS NULL
-			AND (expires_at IS NULL OR expires_at > ?) AND hits < max_hits`, []any{now}); err == nil {
+		if v, err := tx.ActiveShareLinksCount(ctx, now); err == nil {
 			out.ActiveShareCount = boundedInt(v)
 		}
-		if v, err := txInt64(ctx, tx, `SELECT COUNT(*) FROM uploads WHERE status = 'open'`, nil); err == nil {
+		if v, err := tx.OpenUploadsCount(ctx); err == nil {
 			out.OpenUploadCount = boundedInt(v)
 		}
 		return nil

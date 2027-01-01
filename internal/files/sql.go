@@ -7,49 +7,9 @@ import (
 	"github.com/SuzumeMCP/server/internal/store"
 )
 
-// Files-domain SQL. Statements are constants with bound parameters only — no
-// request value is ever concatenated into SQL text. database/sql is imported
-// only by internal/store; this package runs its statements through
-// store.DomainTx.
-const (
-	fileColumns = `f.id, f.logical_id, f.version, f.is_latest, f.folder_path, f.name,
-		f.blob_sha256, f.size, f.mime_type, COALESCE(f.line_count,0), f.owner_id,
-		f.created_at, f.updated_at, COALESCE(f.deleted_at,0)`
-
-	sqlBlobGet      = `SELECT sha256, size, ref_count, created_at, COALESCE(last_accessed_at,0) FROM blobs WHERE sha256 = ?`
-	sqlBlobInsert   = `INSERT INTO blobs (sha256, size, ref_count, created_at) VALUES (?, ?, 0, ?)`
-	sqlBlobRefCount = `UPDATE blobs SET ref_count = (SELECT COUNT(*) FROM files WHERE blob_sha256 = ?),
-		last_accessed_at = ? WHERE sha256 = ?`
-	sqlBlobSum      = `SELECT COALESCE(SUM(size),0) FROM blobs`
-	sqlBlobCount    = `SELECT COUNT(*) FROM blobs`
-	sqlBlobTouch    = `UPDATE blobs SET last_accessed_at = ? WHERE sha256 = ?`
-	sqlUploadResSum = `SELECT COALESCE(SUM(reserved_bytes),0) FROM uploads WHERE status = 'open'`
-
-	sqlFolderEnsure = `INSERT OR IGNORE INTO folders (path, owner_id, created_at) VALUES (?, ?, ?)`
-	sqlFolderCount  = `SELECT COUNT(*) FROM folders WHERE deleted_at IS NULL`
-
-	sqlFileLatestByName = `SELECT ` + fileColumns + ` FROM files f
-		WHERE f.folder_path = ? AND f.name = ? AND f.is_latest = 1 AND f.deleted_at IS NULL`
-	sqlFileGet         = `SELECT ` + fileColumns + ` FROM files f WHERE f.id = ?`
-	sqlFileMaxVersion  = `SELECT COALESCE(MAX(version),0) FROM files WHERE logical_id = ?`
-	sqlFileClearLatest = `UPDATE files SET is_latest = 0 WHERE logical_id = ? AND is_latest = 1`
-	sqlFileInsert      = `INSERT INTO files (id, logical_id, version, is_latest, folder_path, name,
-		blob_sha256, size, mime_type, line_count, owner_id, created_at, updated_at, deleted_at)
-		VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-	sqlFileVersions = `SELECT ` + fileColumns + ` FROM files f WHERE f.logical_id = ? ORDER BY f.version DESC LIMIT 500`
-	sqlFileList     = `SELECT ` + fileColumns + ` FROM files f
-		WHERE f.is_latest = 1 AND (? = 1 OR f.deleted_at IS NULL)
-		AND (? = '' OR f.folder_path = ? OR substr(f.folder_path, 1, length(?) + 1) = ? || '/')
-		ORDER BY f.updated_at DESC, f.id DESC LIMIT ?`
-	sqlFileListAll = `SELECT ` + fileColumns + ` FROM files f
-		WHERE f.version = (SELECT MAX(f2.version) FROM files f2 WHERE f2.logical_id = f.logical_id)
-		AND (? = 1 OR f.deleted_at IS NULL)
-		AND (? = '' OR f.folder_path = ? OR substr(f.folder_path, 1, length(?) + 1) = ? || '/')
-		ORDER BY f.updated_at DESC, f.id DESC LIMIT ?`
-	sqlFileDeleteLogical = `UPDATE files SET is_latest = 0, deleted_at = ? WHERE logical_id = ? AND deleted_at IS NULL`
-	sqlFileCounts        = `SELECT COUNT(*) FILTER (WHERE is_latest = 1 AND deleted_at IS NULL),
-		COUNT(*) FILTER (WHERE deleted_at IS NULL) FROM files`
-)
+// Files-domain persistence helpers. All SQL text and statement execution live
+// in internal/store (files_repo.go); these helpers only map rows to the domain
+// structs. database/sql is imported only by internal/store.
 
 func nullZeroInt(v int) any {
 	if v == 0 {
@@ -92,23 +52,10 @@ func scanFile(scan func(dest ...any) error) (File, error) {
 	return f, nil
 }
 
-func txFiles(ctx context.Context, tx *store.DomainTx, query string, args []any) ([]File, error) {
-	var out []File
-	err := tx.Query(ctx, query, args, func(scan func(dest ...any) error) error {
-		f, serr := scanFile(scan)
-		if serr != nil {
-			return serr
-		}
-		out = append(out, f)
-		return nil
-	})
-	return out, err
-}
-
-func txFileOne(ctx context.Context, tx *store.DomainTx, query string, args []any) (File, bool, error) {
+func txFileLatestByName(ctx context.Context, tx *store.DomainTx, folder, name string) (File, bool, error) {
 	var f File
 	found := false
-	err := tx.Query(ctx, query, args, func(scan func(dest ...any) error) error {
+	err := tx.FileLatestByName(ctx, folder, name, func(scan func(dest ...any) error) error {
 		ff, serr := scanFile(scan)
 		if serr != nil {
 			return serr
@@ -123,10 +70,80 @@ func txFileOne(ctx context.Context, tx *store.DomainTx, query string, args []any
 	return f, found, nil
 }
 
+func txFileByID(ctx context.Context, tx *store.DomainTx, id string) (File, bool, error) {
+	var f File
+	found := false
+	err := tx.FileGet(ctx, id, func(scan func(dest ...any) error) error {
+		ff, serr := scanFile(scan)
+		if serr != nil {
+			return serr
+		}
+		f = ff
+		found = true
+		return nil
+	})
+	if err != nil {
+		return File{}, false, err
+	}
+	return f, found, nil
+}
+
+func txFileVersions(ctx context.Context, tx *store.DomainTx, logicalID string) ([]File, error) {
+	var out []File
+	err := tx.FileVersions(ctx, logicalID, func(scan func(dest ...any) error) error {
+		f, serr := scanFile(scan)
+		if serr != nil {
+			return serr
+		}
+		out = append(out, f)
+		return nil
+	})
+	return out, err
+}
+
+func txFileList(ctx context.Context, tx *store.DomainTx, includeDeleted bool, folder string, limit int) ([]File, error) {
+	var out []File
+	err := tx.FileList(ctx, includeDeleted, folder, limit, func(scan func(dest ...any) error) error {
+		f, serr := scanFile(scan)
+		if serr != nil {
+			return serr
+		}
+		out = append(out, f)
+		return nil
+	})
+	return out, err
+}
+
+func txFileListAll(ctx context.Context, tx *store.DomainTx, includeDeleted bool, folder string, limit int) ([]File, error) {
+	var out []File
+	err := tx.FileListAll(ctx, includeDeleted, folder, limit, func(scan func(dest ...any) error) error {
+		f, serr := scanFile(scan)
+		if serr != nil {
+			return serr
+		}
+		out = append(out, f)
+		return nil
+	})
+	return out, err
+}
+
+func txDAVFiles(ctx context.Context, tx *store.DomainTx, folder string, limit int) ([]File, error) {
+	var out []File
+	err := tx.DAVFilesInFolder(ctx, folder, limit, func(scan func(dest ...any) error) error {
+		f, serr := scanFile(scan)
+		if serr != nil {
+			return serr
+		}
+		out = append(out, f)
+		return nil
+	})
+	return out, err
+}
+
 func txBlobGet(ctx context.Context, tx *store.DomainTx, sha string) (Blob, bool, error) {
 	var b Blob
 	var last int64
-	found, err := tx.QueryRow(ctx, sqlBlobGet, []any{sha}, &b.SHA256, &b.Size, &b.RefCount, &b.CreatedAt, &last)
+	found, err := tx.BlobGet(ctx, sha, &b.SHA256, &b.Size, &b.RefCount, &b.CreatedAt, &last)
 	if err != nil || !found {
 		return Blob{}, false, err
 	}
@@ -137,19 +154,13 @@ func txBlobGet(ctx context.Context, tx *store.DomainTx, sha string) (Blob, bool,
 	return b, true, nil
 }
 
-func txInt64(ctx context.Context, tx *store.DomainTx, query string, args []any) (int64, error) {
-	var v int64
-	_, err := tx.QueryRow(ctx, query, args, &v)
-	return v, err
-}
-
 // usageBytesTx returns SUM(blobs.size) + SUM(open uploads.reserved_bytes).
 func usageBytesTx(ctx context.Context, tx *store.DomainTx) (blobBytes, reservedBytes int64, err error) {
-	blobBytes, err = txInt64(ctx, tx, sqlBlobSum, nil)
+	blobBytes, err = tx.BlobSum(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
-	reservedBytes, err = txInt64(ctx, tx, sqlUploadResSum, nil)
+	reservedBytes, err = tx.UploadOpenReservedSum(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -159,7 +170,7 @@ func usageBytesTx(ctx context.Context, tx *store.DomainTx) (blobBytes, reservedB
 // ensureFoldersTx inserts every ancestor folder of folder for ownerID.
 func ensureFoldersTx(ctx context.Context, tx *store.DomainTx, folder, ownerID string, now int64) error {
 	for _, f := range folderChain(folder) {
-		if _, err := tx.Exec(ctx, sqlFolderEnsure, f, ownerID, now); err != nil {
+		if _, err := tx.FolderEnsure(ctx, f, ownerID, now); err != nil {
 			return err
 		}
 	}
@@ -184,13 +195,13 @@ func insertBlobTx(ctx context.Context, tx *store.DomainTx, sha string, size int6
 	if size < 0 || blobBytes+reserved+size > storageMax || blobBytes+reserved+size < 0 {
 		return Blob{}, errCode("SV_FIL501", "storage_max_bytes capacity exceeded")
 	}
-	if _, err := tx.Exec(ctx, sqlBlobInsert, sha, size, now); err != nil {
+	if _, err := tx.BlobInsert(ctx, sha, size, now); err != nil {
 		return Blob{}, internalErr("files: insert blob failed")
 	}
 	return Blob{SHA256: sha, Size: size, RefCount: 0, CreatedAt: now}, nil
 }
 
 func refreshRefCountTx(ctx context.Context, tx *store.DomainTx, sha string, now int64) error {
-	_, err := tx.Exec(ctx, sqlBlobRefCount, sha, now, sha)
+	_, err := tx.BlobRefreshRefCount(ctx, sha, now)
 	return err
 }

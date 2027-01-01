@@ -52,7 +52,7 @@ func scanPost(scan func(dest ...any) error) (Post, error) {
 func txGetThread(ctx context.Context, tx *store.DomainTx, id string) (Thread, bool, error) {
 	var t Thread
 	var pinned int64
-	found, err := tx.QueryRow(ctx, sqlThreadGet, []any{id}, &t.ID, &t.Title, &t.CreatedBy, &pinned, &t.CreatedAt, &t.UpdatedAt)
+	found, err := tx.ThreadGet(ctx, id, &t.ID, &t.Title, &t.CreatedBy, &pinned, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil || !found {
 		return Thread{}, found, err
 	}
@@ -63,7 +63,7 @@ func txGetThread(ctx context.Context, tx *store.DomainTx, id string) (Thread, bo
 func txGetPost(ctx context.Context, tx *store.DomainTx, id string) (Post, bool, error) {
 	var p Post
 	var updated int64
-	found, err := tx.QueryRow(ctx, sqlPostGet, []any{id}, &p.ID, &p.ThreadID, &p.AuthorID, &p.Body, &p.CreatedAt, &updated)
+	found, err := tx.PostGet(ctx, id, &p.ID, &p.ThreadID, &p.AuthorID, &p.Body, &p.CreatedAt, &updated)
 	if err != nil || !found {
 		return Post{}, found, err
 	}
@@ -91,7 +91,7 @@ func (s *Service) queryThreads(ctx context.Context, limit int) ([]Thread, *error
 	}
 	out := []Thread{}
 	err := s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
-		return rx.Query(ctx, sqlThreadList, []any{n}, func(scan func(dest ...any) error) error {
+		return rx.ThreadList(ctx, n, func(scan func(dest ...any) error) error {
 			t, serr := scanThread(scan)
 			if serr != nil {
 				return serr
@@ -127,11 +127,11 @@ func (s *Service) createThread(ctx context.Context, authorID string, in CreateTh
 	now := s.nowUnix()
 	var out Thread
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		if _, ierr := tx.Exec(ctx, sqlThreadInsert, threadID, in.Title, authorID, now, now); ierr != nil {
+		if _, ierr := tx.ThreadInsert(ctx, threadID, in.Title, authorID, now); ierr != nil {
 			return ierr
 		}
 		if postID != "" {
-			if _, perr := tx.Exec(ctx, sqlPostInsert, postID, threadID, authorID, in.Body, now); perr != nil {
+			if _, perr := tx.PostInsert(ctx, postID, threadID, authorID, in.Body, now); perr != nil {
 				return perr
 			}
 		}
@@ -183,7 +183,7 @@ func (s *Service) getThread(ctx context.Context, id string) (*ThreadDetail, *err
 		t, pinned, found, gerr := func() (Thread, int64, bool, error) {
 			var t Thread
 			var pin int64
-			ok, qerr := rx.QueryRow(ctx, sqlThreadGet, []any{id}, &t.ID, &t.Title, &t.CreatedBy, &pin, &t.CreatedAt, &t.UpdatedAt)
+			ok, qerr := rx.ThreadGet(ctx, id, &t.ID, &t.Title, &t.CreatedBy, &pin, &t.CreatedAt, &t.UpdatedAt)
 			return t, pin, ok, qerr
 		}()
 		if gerr != nil {
@@ -194,7 +194,7 @@ func (s *Service) getThread(ctx context.Context, id string) (*ThreadDetail, *err
 		}
 		t.PinnedAt = ptr64(pinned)
 		detail.Thread = t
-		return rx.Query(ctx, sqlPostListByThread, []any{id}, func(scan func(dest ...any) error) error {
+		return rx.PostListByThread(ctx, id, func(scan func(dest ...any) error) error {
 			p, serr := scanPost(scan)
 			if serr != nil {
 				return serr
@@ -273,7 +273,7 @@ func (s *Service) updateThread(ctx context.Context, principalID, id string, in U
 		if pinPtr != nil {
 			pinArg = *pinPtr
 		}
-		if _, uerr := tx.Exec(ctx, sqlThreadUpdate, title, pinArg, now, id); uerr != nil {
+		if _, uerr := tx.ThreadUpdate(ctx, title, pinArg, now, id); uerr != nil {
 			return uerr
 		}
 		data := boardUpdatedData{Action: "thread.updated", ThreadID: id, AuthorID: principalID, Title: title}
@@ -332,10 +332,10 @@ func (s *Service) deleteThread(ctx context.Context, principalID, id string, cons
 		if !console && t.CreatedBy != principalID && !s.allowModerate(ctx, principalID) {
 			return boardDenied().WithDetail("only the thread author can delete this thread")
 		}
-		if _, perr := tx.Exec(ctx, sqlPostsOfThreadDelete, now, now, id); perr != nil {
+		if _, perr := tx.PostsOfThreadDelete(ctx, now, now, id); perr != nil {
 			return perr
 		}
-		if _, derr := tx.Exec(ctx, sqlThreadSoftDelete, now, now, id); derr != nil {
+		if _, derr := tx.ThreadSoftDelete(ctx, now, now, id); derr != nil {
 			return derr
 		}
 		_, eerr := s.ev.PublishTx(ctx, tx, events.PublishInput{
@@ -395,10 +395,10 @@ func (s *Service) CreatePost(ctx context.Context, principalID, threadID string, 
 		if re := rateLimit(ctx, tx, "board.post:"+principalID, RateLimitPosts, now); re != nil {
 			return re
 		}
-		if _, ierr := tx.Exec(ctx, sqlPostInsert, postID, threadID, principalID, in.Body, now); ierr != nil {
+		if _, ierr := tx.PostInsert(ctx, postID, threadID, principalID, in.Body, now); ierr != nil {
 			return ierr
 		}
-		if _, uerr := tx.Exec(ctx, sqlThreadTouch, now, threadID); uerr != nil {
+		if _, uerr := tx.ThreadTouch(ctx, now, threadID); uerr != nil {
 			return uerr
 		}
 		if _, eerr := s.ev.PublishTx(ctx, tx, events.PublishInput{
@@ -436,7 +436,7 @@ func (s *Service) deletePost(ctx context.Context, principalID, id string, consol
 		if !console && p.AuthorID != principalID && !s.allowModerate(ctx, principalID) {
 			return boardDenied().WithDetail("only the post author can delete this post")
 		}
-		if _, derr := tx.Exec(ctx, sqlPostSoftDelete, now, now, id); derr != nil {
+		if _, derr := tx.PostSoftDelete(ctx, now, now, id); derr != nil {
 			return derr
 		}
 		_, eerr := s.ev.PublishTx(ctx, tx, events.PublishInput{

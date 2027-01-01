@@ -128,7 +128,7 @@ func (s *Service) readState(ctx context.Context) (*State, bool, error) {
 	var found bool
 	err := s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
 		var rerr error
-		found, rerr = rx.QueryRow(ctx, sqlStateSelect, nil, &st.StreamEpoch, &st.MinRetainedSeq, &st.LastSeq, &st.UpdatedAt)
+		found, rerr = rx.EventStreamStateGet(ctx, &st.StreamEpoch, &st.MinRetainedSeq, &st.LastSeq, &st.UpdatedAt)
 		return rerr
 	})
 	if err != nil {
@@ -145,7 +145,7 @@ func (s *Service) readState(ctx context.Context) (*State, bool, error) {
 func (s *Service) ensureState(ctx context.Context) (*State, *errors.Error) {
 	var out State
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		found, rerr := tx.QueryRow(ctx, sqlStateSelect, nil, &out.StreamEpoch, &out.MinRetainedSeq, &out.LastSeq, &out.UpdatedAt)
+		found, rerr := tx.EventStreamStateGet(ctx, &out.StreamEpoch, &out.MinRetainedSeq, &out.LastSeq, &out.UpdatedAt)
 		if rerr != nil {
 			return rerr
 		}
@@ -157,7 +157,7 @@ func (s *Service) ensureState(ctx context.Context) (*State, *errors.Error) {
 			return gerr
 		}
 		now := s.nowUnix()
-		if _, eerr := tx.Exec(ctx, sqlStateInsert, epoch, now); eerr != nil {
+		if _, eerr := tx.EventStreamStateInsert(ctx, epoch, now); eerr != nil {
 			return eerr
 		}
 		out = State{StreamEpoch: epoch, MinRetainedSeq: 0, LastSeq: 0, UpdatedAt: now}
@@ -190,7 +190,7 @@ func (s *Service) PublishTx(ctx context.Context, tx *store.DomainTx, in PublishI
 	}
 	now := s.nowUnix()
 	var st State
-	found, qerr := tx.QueryRow(ctx, sqlStateSelect, nil, &st.StreamEpoch, &st.MinRetainedSeq, &st.LastSeq, &st.UpdatedAt)
+	found, qerr := tx.EventStreamStateGet(ctx, &st.StreamEpoch, &st.MinRetainedSeq, &st.LastSeq, &st.UpdatedAt)
 	if qerr != nil {
 		return nil, qerr
 	}
@@ -199,16 +199,16 @@ func (s *Service) PublishTx(ctx context.Context, tx *store.DomainTx, in PublishI
 		if gerr != nil {
 			return nil, gerr
 		}
-		if _, ierr := tx.Exec(ctx, sqlStateInsert, epoch, now); ierr != nil {
+		if _, ierr := tx.EventStreamStateInsert(ctx, epoch, now); ierr != nil {
 			return nil, ierr
 		}
 		st = State{StreamEpoch: epoch, UpdatedAt: now}
 	}
 	seq := st.LastSeq + 1
-	if _, ierr := tx.Exec(ctx, sqlEventInsert, seq, st.StreamEpoch, in.Type, string(vis), string(payload), now); ierr != nil {
+	if _, ierr := tx.EventAppend(ctx, seq, st.StreamEpoch, in.Type, string(vis), string(payload), now); ierr != nil {
 		return nil, ierr
 	}
-	if _, uerr := tx.Exec(ctx, sqlStateBumpLastSeq, seq, now); uerr != nil {
+	if _, uerr := tx.EventStreamStateBumpLastSeq(ctx, seq, now); uerr != nil {
 		return nil, uerr
 	}
 	tx.AfterCommit(s.broadcast)
@@ -387,7 +387,7 @@ func (s *Service) fetch(ctx context.Context, in QueryInput, limit int) (*QueryRe
 
 func collectRows(ctx context.Context, rx *store.DomainRead, after int64, n int) ([]Record, error) {
 	out := make([]Record, 0, n)
-	err := rx.Query(ctx, sqlEventsAfter, []any{after, n}, func(scan func(dest ...any) error) error {
+	err := rx.EventListAfter(ctx, after, n, func(scan func(dest ...any) error) error {
 		var r Record
 		var visJSON string
 		var payload string
@@ -413,7 +413,7 @@ func (s *Service) touchCursor(ctx context.Context, principalID string, nextSeq i
 	}
 	bg := context.WithoutCancel(ctx)
 	_ = s.st.WithDomainTx(bg, func(tx *store.DomainTx) error {
-		_, err := tx.Exec(bg, sqlCursorUpsert, principalID, nextSeq, epoch)
+		_, err := tx.EventCursorUpsert(bg, principalID, nextSeq, epoch)
 		return err
 	})
 }
@@ -425,7 +425,7 @@ func (s *Service) Cursor(ctx context.Context, principalID string) (int64, string
 	var found bool
 	err := s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
 		var qerr error
-		found, qerr = rx.QueryRow(ctx, sqlCursorSelect, []any{principalID}, &last, &epoch)
+		found, qerr = rx.EventCursorGet(ctx, principalID, &last, &epoch)
 		return qerr
 	})
 	return last, epoch, found, err
@@ -436,7 +436,7 @@ func (s *Service) Count(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
 		var qerr error
-		_, qerr = rx.QueryRow(ctx, sqlCountEvents, nil, &n)
+		_, qerr = rx.EventCountAll(ctx, &n)
 		return qerr
 	})
 	return n, err
@@ -474,7 +474,7 @@ func (s *Service) Prune(ctx context.Context) (*PruneResult, *errors.Error) {
 	var out PruneResult
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
 		var st State
-		found, rerr := tx.QueryRow(ctx, sqlStateSelect, nil, &st.StreamEpoch, &st.MinRetainedSeq, &st.LastSeq, &st.UpdatedAt)
+		found, rerr := tx.EventStreamStateGet(ctx, &st.StreamEpoch, &st.MinRetainedSeq, &st.LastSeq, &st.UpdatedAt)
 		if rerr != nil {
 			return rerr
 		}
@@ -485,7 +485,7 @@ func (s *Service) Prune(ctx context.Context) (*PruneResult, *errors.Error) {
 		var countLimit int64 // delete events with seq < countLimit (0 = no count prune)
 		if maxCount > 0 {
 			var boundary int64
-			has, berr := tx.QueryRow(ctx, sqlRetentionBoundary, []any{maxCount - 1}, &boundary)
+			has, berr := tx.EventRetentionBoundary(ctx, int64(maxCount-1), &boundary)
 			if berr != nil {
 				return berr
 			}
@@ -502,7 +502,7 @@ func (s *Service) Prune(ctx context.Context) (*PruneResult, *errors.Error) {
 			return nil
 		}
 		var maxDeleted int64
-		_, merr := tx.QueryRow(ctx, sqlPruneMaxSeq, []any{countLimit, countLimit, ageLimit, ageLimit}, &maxDeleted)
+		_, merr := tx.EventPruneMaxSeq(ctx, countLimit, ageLimit, &maxDeleted)
 		if merr != nil {
 			return merr
 		}
@@ -510,12 +510,12 @@ func (s *Service) Prune(ctx context.Context) (*PruneResult, *errors.Error) {
 			out = PruneResult{MinRetainedSeq: st.MinRetainedSeq, StreamEpoch: st.StreamEpoch}
 			return nil
 		}
-		deleted, derr := tx.Exec(ctx, sqlPruneDelete, countLimit, countLimit, ageLimit, ageLimit)
+		deleted, derr := tx.EventPruneDelete(ctx, countLimit, ageLimit)
 		if derr != nil {
 			return derr
 		}
 		var remaining int64
-		if _, cerr := tx.QueryRow(ctx, sqlCountEvents, nil, &remaining); cerr != nil {
+		if _, cerr := tx.EventCountAll(ctx, &remaining); cerr != nil {
 			return cerr
 		}
 		minRet := st.MinRetainedSeq
@@ -528,10 +528,10 @@ func (s *Service) Prune(ctx context.Context) (*PruneResult, *errors.Error) {
 			// cursors resync against the new stream.
 			epoch, _ = s.gen.New(platform.PrefixStreamEpoch)
 			minRet = st.LastSeq
-			if _, uerr := tx.Exec(ctx, sqlStateRotate, epoch, minRet, now); uerr != nil {
+			if _, uerr := tx.EventStreamStateRotate(ctx, epoch, minRet, now); uerr != nil {
 				return uerr
 			}
-		} else if _, uerr := tx.Exec(ctx, sqlStateSetMinRetained, minRet, now); uerr != nil {
+		} else if _, uerr := tx.EventStreamStateSetMinRetained(ctx, minRet, now); uerr != nil {
 			return uerr
 		}
 		tx.AfterCommit(s.broadcast)
@@ -556,7 +556,7 @@ func (s *Service) RotateEpoch(ctx context.Context) (string, *errors.Error) {
 	}
 	now := s.nowUnix()
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		_, uerr := tx.Exec(ctx, sqlStateRotate, epoch, st.LastSeq, now)
+		_, uerr := tx.EventStreamStateRotate(ctx, epoch, st.LastSeq, now)
 		return uerr
 	})
 	if err != nil {
@@ -576,7 +576,7 @@ func (s *Service) EventsOfType(ctx context.Context, typ string, limit int) ([]Ev
 	}
 	out := []Event{}
 	err := s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
-		return rx.Query(ctx, sqlEventsByType, []any{typ}, func(scan func(dest ...any) error) error {
+		return rx.EventListByType(ctx, typ, func(scan func(dest ...any) error) error {
 			var ev Event
 			var visJSON, payload string
 			var created int64
