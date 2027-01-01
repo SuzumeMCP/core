@@ -1,6 +1,6 @@
 # SuzumeMCP/server M1〜M4 実装設計・PR分割書
 
-更新日: 2026-12-31  
+更新日: 2027-01-01  
 状態: 確定（実装設計・正本ではない）  
 対象リポジトリ: `SuzumeMCP/server`（Go、Apache-2.0）  
 前提: 完全新規設計（`DTT-JP/mcphub` との後方互換なし）。正本は `server/docs/` の以下の 7 本（本メモは実装設計であり正本ではない）と Org 共通規約 `.github/docs/` の 2 本:
@@ -101,7 +101,7 @@ server/
 │       ├── dav/                # /dav/
 │       └── mcp/                # /mcp
 ├── data/                       # 実行時データ（既定 /var/lib/suzumemcp）: suzumemcp.db, blobs/, tmp/
-├── docs/                       # 正本 7 本 + openapi-console.yaml 等
+├── docs/                       # 正本 7 本 + openapi-console.yaml / openapi-api.yaml / mcp-profile.md 等
 └── .github/workflows/          # ci.yml（vet / test -race / build / arch check / docs verify）
 ```
 
@@ -192,7 +192,7 @@ L0 platform / config / errors / crypto / snp / ratelimit
 
 | # | 監査教訓（sMCPHub で起きた穴） | 防ぐパッケージ | 不変条件（実装ルール） | 検証（テスト/CI） | PR |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **`std.*` 接頭辞だけで自動承認**・定義変更後も再承認されない | `nodes`＋`snp/operations.go`＋`store.node_operations` | 自動承認は「ペアリング承認の瞬間」に限る。条件は ①`op_name` が公式 `operations.json` の 22 op に存在 ②`operation_hash`（JCS 正規化ハッシュ）が公式定義のハッシュと完全一致 の両方。`operation_hash` が変わったら必ず `pending` に戻し `approved_hash` を NULL に。実行時は `operation_hash == approved_hash` を必須（不一致は `NP_JOB502`） | 公式と 1 バイト違う定義→pending／未定義 `std.*`→pending／承認後ハッシュ改変→`NP_JOB502` | PR-11 |
+| 1 | **`std.*` 接頭辞だけで自動承認**・定義変更後も再承認されない | `nodes`＋`snp/operations.go`＋`store.node_operations` | 自動承認は「ペアリング承認直後の初回 manifest PUT 一発窓」に限る（ペアリング承認時点では manifest 未受信のため、承認は `nodes.auto_approve_pending=1` の窓を開き、承認直後の初回 `PUT /node/v0/manifest` が消費して 1→0 する。2 回目以降の manifest PUT は常に `pending`）。条件は ①`op_name` が公式 `operations.json` の 22 op に存在 ②`operation_hash`（JCS 正規化ハッシュ）が公式定義のハッシュと完全一致 の両方。承認状態の変更は `nodes.ApproveOperation` の単一経路のみが行う。`operation_hash` が変わったら必ず `pending` に戻し `approved_hash` を NULL に。実行時は `operation_hash == approved_hash` を必須（不一致は `NP_JOB502`） | 公式と 1 バイト違う定義→pending／未定義 `std.*`→pending／承認後ハッシュ改変→`NP_JOB502`／2 回目の manifest PUT は pending | PR-11 |
 | 2 | **起動時の一括承認 backfill** | `nodes.Init`＋`cmd/suzumemcp` | 起動処理は `approval_status` を一切書き換えない（migration を除く）。承認変更は `nodes.ApproveOperation`（Console またはペアリング承認）だけ。静的検査で `node_operations` への UPDATE を `nodes` パッケージに限定 | pending を仕込んで再起動→pending のまま。起動ログ・監査に承認記録が増えない | PR-11 |
 | 3 | **署名検証前に 1〜10 GiB をメモリ読込（未認証 OOM）** | `httpapi`（`MaxBytesReader`）＋`entry/nodev0` | 署名検証・認証**より前**に読むリクエストボディの上限は `pre_signature_body_max_bytes`（既定 64 KiB、上限 1 MiB）。`/node/v0/jobs/{id}/content`・`/live` と `/api/v0/uploads` パートは検証後にストリーミング（メモリに全量を貯めない）。`/node/v0/pair` も同じ上限。並行接続数と IP レート制限を併用 | 巨大 `Content-Length` の未署名 POST が割当増なしで `413 NP_TRN103`／ストリーミング経路で RSS 上限テスト | PR-10 |
 | 4 | **SNP 配信時に依頼者の権限・停止・承認を再評価しない** | `jobs`＋`authz` | `jobs.Deliver` は配信直前の同一 Tx 内で `authz.Evaluate()` を再実行（disabled / stops / signs / guardrails / grants / 主体 disabled / 承認有効性 / `operation_hash` / 表札）。不許可ならジョブを `cancelled`（理由記録）して配信しない。**冪等リプレイも再利用前に再評価** | 投入→主体無効化/停止/表札 forbidden/権限剥奪→`GET /jobs` が空。冪等キー再送も拒否 | PR-12 |
@@ -201,7 +201,7 @@ L0 platform / config / errors / crypto / snp / ratelimit
 | 7 | **E2EE 交渉・暗号化失敗時に平文へフォールバック** | `snp/e2ee.go`＋`jobs`（送受信 choke point） | `policy=require` では鍵欠落・交渉 blocked・暗号化失敗・平文応答のいずれでも**平文を送信も受理もしない**（`NP_CRP301/302/303/304` で失敗）。送信・受信は各 1 つの choke point を通り、そこ以外で平文バイト列を扱わない。`policy=off` 以外は `e2ee_supported=false` の相手に本番ジョブを流さない | 交渉失敗・鍵欠落・暗号化失敗の各ケースで平文が流れない（キャプチャ検証） | PR-10/12 |
 | 8 | **HTTP 署名の必須コンポーネント未強制** | `snp/httpsig.go`＋`snp/digest.go` | 必須集合を方向・本文有無で定義し、**欠落・重複・未知コンポーネントは拒否**。リクエスト必須: `@method`・`@authority`・`@path`・（クエリあれば `@query`）・（ボディがあれば `content-digest`）・`created`（±60 秒）・`nonce`（16 バイト以上・単発）・`keyid`・`alg`（`ecdsa-p256-sha256` のみ）・`tag`（`suzume-node`）。204 以外の応答にも `content-digest` を必須化。`Content-Digest`（RFC 9530 SHA-256）は「あれば照合」ではなく必須照合 | digest 省略リクエスト拒否／必須欠落・重複・alg 違い・tag 違い・nonce 再利用・時刻ずれの個別テスト | PR-10 |
 | 9 | **署名済みバンドルの kill switch が実行経路に未適用** | `snp/bundle.go`＋`nodes`＋`authz` | 起動時・`security_reload`・ペアリング/本番開始前に検証済みバンドル（`PinnedKeys[]` で Ed25519 検証、`SHA256SUMS.txt` 照合、`revoked_key_ids[]` 適用）を読み込み、`disabled[]` を `snp_kill_switch` へ反映。`authz.Evaluate` の最初で `disabled` 判定（`NP_AUT205` の `layer=disabled`）。検証不能なら fail-closed（本番処理・pairing を拒否）。`/.well-known/suzume-node` の `disabled[]` も同じ状態から出す | 無効化 op → `403 NP_AUT205`＋`layer=disabled`／署名不正・期限切れバンドルで起動拒否（または本番停止）／`security_reload` で即時反映 | PR-10/11 |
-| 10 | **Hub 秘密鍵が DB 平文保存・破損時に黙って再生成** | `crypto`（keyring）＋`cmd/suzumemcp` | 秘密鍵は KEK（`/etc/suzumemcp/master.key` 0600 または systemd credential）で **AES-256-GCM ラップ**して保存（AAD＝用途＋key_id＋kek_version）。行が存在して復号不能なら**起動を中止**（exit non-zero、再生成も上書きもしない）。鍵生成は `suzumemcp init`（明示コマンド）または `suzumemcp keygen` のみ。初回作成は 1 回だけで、既存行があれば失敗。監査 `server.key.created` | 暗号文 1 バイト改ざん→`serve` が起動失敗／`serve` を何度再起動しても key_id 不変／`init` 再実行は上書き拒否 | PR-03 |
+| 10 | **Hub 秘密鍵が DB 平文保存・破損時に黙って再生成** | `crypto`（keyring）＋`cmd/suzumemcp` | 秘密鍵は KEK（`/etc/suzumemcp/master.key` 0600 または systemd credential）で **AES-256-GCM ラップ**して保存（AAD＝用途＋key_id＋kek_version）。行が存在して復号不能なら**起動を中止**（exit non-zero、再生成も上書きもしない）。鍵生成は `suzumemcp init`（明示コマンド）または `suzumemcp keygen` のみ。初回作成は 1 回だけで、既存行があれば失敗。`init` は初期 3 鍵（`snp_server_ed25519` / `snp_server_p256` / `e2ee_p256`）を生成し監査 `server.key.created` を 3 件記録する。`serve` は鍵の存在と復号可否を検証するだけで、欠落時は起動拒否（生成しない） | 暗号文 1 バイト改ざん→`serve` が起動失敗／`serve` を何度再起動しても key_id 不変／`init` 再実行は上書き拒否／鍵欠落で `serve` が起動拒否 | PR-03 |
 | 11 | **アップロード/イベントの総量上限なし** | `jobs`＋`files`＋`store` | ジョブ単位で `content_total_bytes ≤ content_max_bytes`（既定 1 GiB、`limits` で設定）、`events_total_bytes ≤ events_max_bytes_per_job`、`event_count ≤ max_events_per_job`、保持期間あり。`/content` 1 チャンク ≤ `chunk_max_bytes`（既定 8 MiB、`Range` 長も同じ上限）。書き込みはファイルへストリーミングしメモリに全量を読まない。超過は `NP_TRN103`／容量は `NP_DAT605` | 総量超過で `413`/`507`／イベント連打で上限到達後拒否／RSS 増加なし | PR-12/13 |
 | 12 | **admin 向け raw SNP ジョブが権限・承認境界を迂回** | `jobs.Enqueue`＋`entry/console`＋`authz` | ジョブ投入は `jobs.Enqueue` の 1 経路のみ（Console API・MCP・Node 起点のすべてが同一）。`Enqueue` 内で必ず ①`authz.Evaluate` ②承認要否判定と `approvals` 生成／ハッシュ束縛 ③引数 JSON Schema 検証 ④排他ロック ⑤冪等キー を行う。raw な `INSERT INTO jobs` は `jobs` パッケージ以外に無い（静的検査） | Console 経由でも停止・権限なし・未承認 op・引数不正が同じコードで拒否される／SQL 検査 | PR-12 |
 
@@ -269,7 +269,7 @@ L0 platform / config / errors / crypto / snp / ratelimit
 CREATE TABLE server_keys (
   key_id          TEXT PRIMARY KEY,          -- 'sha256:' + hex(PEM/SPKI bytes)
   purpose         TEXT NOT NULL CHECK (purpose IN
-                    ('snp_pinned_contract','snp_server_ed25519','e2ee_p256','server_release_pin')),
+                    ('snp_pinned_contract','snp_server_ed25519','snp_server_p256','e2ee_p256','server_release_pin')),
   alg             TEXT NOT NULL CHECK (alg IN ('Ed25519','ECDSA_P256')),
   public_key      BLOB NOT NULL,             -- SPKI DER / PEM 公開鍵
   private_key_enc BLOB,                      -- AES-256-GCM(KEK, PKCS#8, AAD=purpose|key_id|kek_ver)。pin 専用は NULL
@@ -301,9 +301,20 @@ CREATE TABLE server_secrets (
   created_at  INTEGER NOT NULL,
   rotated_at  INTEGER
 );
+
+CREATE TABLE server_state (
+  key        TEXT PRIMARY KEY,               -- 'instance_id' / 'stream_epoch' / 'board_schema_version' 等の単一行メタ
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 ```
 
 不変条件: KEK は DB の外（`/etc/suzumemcp/master.key` 0600 または systemd credential）。`serve` は鍵が無ければ**作らない**（`suzumemcp init` のみが初回生成）。行があり復号不能なら起動中止。`revoked_key_ids` はバンドル適用と CLI 失効の両方を追記専用で記録。
+
+- **初期 3 鍵（Q1 確定）**: `suzumemcp init` は初回のみ `snp_server_ed25519`（Ed25519）・`snp_server_p256`（ECDSA P-256・SNP HTTP 署名の `server_key`）・`e2ee_p256`（HPKE P-256）の 3 鍵を `server_keys` に生成する（`server_secrets` も同時に生成）。鍵ごとに監査 `server.key.created` を記録し、合計 3 件になる。再実行時は既存行を上書きせずエラー。
+- **`serve` は存在検証のみ（fail-closed）**: 起動時に上記 3 鍵の `active` 行が存在し KEK で復号できることを検証する。1 つでも欠落・復号不能なら起動を拒否し、起動時に鍵を生成しない。
+- **SNP 署名鍵の置き場**: SNP `v0.2.0` の ECDSA P-256 署名鍵は `server_keys.purpose='snp_server_p256'` に置く。旧 `snp_server_keys` テーブルは作らない（廃止）。
+- **`server_state`**: `instance_id`・`stream_epoch`・`board_schema_version` 等の単一行メタを置く（§2.2）。0001 で作成する。
 
 #### 2.3.2 OAuth（M2 / PR-06・PR-08）
 
@@ -329,7 +340,7 @@ CREATE TABLE oauth_clients (
   approved_at                 INTEGER,
   approved_by                 TEXT,
   denied_at                   INTEGER,
-  last_used_at                INTEGER,
+  last_used_at                INTEGER,                 -- 既定 NULL。成功した /token で更新（DCR 未使用 TTL 掃除に使用）
   CHECK (is_trusted_console = 0 OR registration_method = 'pre_registered')
 );
 CREATE INDEX ix_oauth_clients_status ON oauth_clients(registration_status, expires_at);
@@ -397,14 +408,15 @@ CREATE TABLE tokens (
   parent_token_id TEXT REFERENCES tokens(id),
   client_id      TEXT,
   principal_id   TEXT NOT NULL REFERENCES principals(id),
-  audience       TEXT NOT NULL CHECK (audience IN ('mcp','api','board','console')),
+  audience       TEXT NOT NULL CHECK (audience IN ('mcp','api','board','console','dav')),
   scope          TEXT NOT NULL DEFAULT '',
   cnf_jkt        TEXT,                                 -- DPoP/端末鍵 JWK thumbprint（sender-constrained）
   issued_at      INTEGER NOT NULL,
   expires_at     INTEGER NOT NULL,
   used_at        INTEGER,                              -- RT 再利用検知（1 回でも使えば non-NULL）
   revoked_at     INTEGER,
-  revoked_reason TEXT
+  revoked_reason TEXT,
+  label          TEXT                                  -- 管理画面の識別名（WebDAV アプリパスワード等）。既定 NULL
 );
 CREATE INDEX ix_tokens_family ON tokens(family_id);
 CREATE INDEX ix_tokens_principal ON tokens(principal_id, audience);
@@ -449,6 +461,9 @@ CREATE TABLE cimd_cache (
 ```
 
 不変条件: 8 桁コードは数字 `0-9` の 8 桁固定・CSPRNG・HMAC のみ保存・TTL 600 秒・単回。`lookup` は認証済み Console セッション必須、応答必須項目（`request_id, client_id, client_name, redirect_uri, redirect_host, resource, registration_method, scope, created_at, expires_at, remaining_sec, phishing_warning`）。`registration_method != 'pre_registered'` のクライアントには `aud=console` を発行しない。console audience の拒否は 3 分岐で一意に定める: ① **DCR 登録（`/register`）** で `console` の `resource` / `scope` を要求 → **`400 SV_OAU106`**（JSON 応答）、② **CIMD 文書を取得・検証時**（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope がある → **`400 SV_OAU109`**（JSON 応答、リダイレクト禁止）、③ **`/authorize`** で DCR / CIMD が `resource=console` を要求 → **`400 SV_OAU106`**（`/authorize` の `resource=console` を JSON 直応答 `400 SV_OAU106` とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い、`redirect_uri` へのエラー送出を避ける意図的な設計であるため）。未承認 DCR は `/authorize` → `403 SV_OAU203`、`/token` → `401 SV_OAU205`、24 時間で自動削除。
+
+- **承認済み DCR の未使用 TTL（Q8 確定）**: `oauth_clients.last_used_at`（既定 NULL）が NULL のまま `approved_at + oauth_dcr_unused_ttl_sec`（既定 `2592000` = 30 日）を過ぎた `registration_method='dcr'` かつ `registration_status='approved'` のクライアントは定期掃除（`core.Sweep`）で削除する。`last_used_at` は `/token` 成功時に更新する（CIMD・事前登録クライアントには適用しない）。
+- **`tokens` の `'dav'` と `label`（Q2 確定）**: `tokens.audience` は `'dav'`（RO WebDAV アプリパスワード専用。`token_type='static_bearer'`・`scope='dav.read'`・`family_id` なし）を含む 5 値。`token_families.audience` は従来どおり 4 値（`'mcp'`/`'api'`/`'board'`/`'console'`）のまま。`tokens.label TEXT`（任意・既定 NULL）は管理画面でアプリパスワード等を識別するための名前。
 
 #### 2.3.3 Console 認証（M2 / PR-07・PR-09）
 
@@ -579,6 +594,8 @@ BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;
 
 `reauth` 分類: **単発（`single_use`＋`target_id` 必須）** = `oauth.decide`（8 桁決裁・DCR 承認/却下）、`keys.manage`、`stops.release`、`admin.credential.manage`。**同一 `action_scope` で 300 秒再利用可（`scope_reusable`）** = `grants.write`、`guardrails.write`、`settings.write`、`features.write`、`mcp_aliases.write`、`manifest.approve`、`files.force_delete`、`nodes.revoke`、`principals.wake`、`screenshots.delete`。`console-web` の Cookie は `__Host-suzume_session`（`HttpOnly; Secure; SameSite=Strict; Path=/`）＋CSRF/`Origin`/`Sec-Fetch-Site` 検証、UA ハッシュ＋初回 IP の変化で再認証。
 
+単発スコープの `target_id`（Q8 確定）: `keys.manage` は新規登録のため `"new"`（`POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`）、`admin.credential.manage` は対象 credential の `{id}`（`DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`）。`GET /console/v0/auth/credentials` は読み取りのためセッションのみ（reauth 不要）。
+
 #### 2.3.4 SNP Nodes（M3 / PR-10〜PR-12）
 
 ```sql
@@ -598,7 +615,12 @@ CREATE TABLE node_pairings (
   revealed_at       INTEGER,
   decided_at        INTEGER,
   decided_by        TEXT,
-  node_id           TEXT
+  node_id           TEXT,
+  name              TEXT,                               -- POST /pair の name（承認時に nodes.name へ）
+  platform          TEXT,                               -- POST /pair の platform
+  software          TEXT,                               -- POST /pair の software
+  host              TEXT,                               -- POST /pair の host
+  tags_json         TEXT                                -- POST /pair の tags（JSON array）
 );
 CREATE INDEX ix_pairings_status ON node_pairings(status, expires_at);
 
@@ -632,7 +654,8 @@ CREATE TABLE nodes (
   paired_at                  INTEGER NOT NULL,
   approved_by                TEXT,
   revoked_at                 INTEGER,
-  revoke_reason              TEXT
+  revoke_reason              TEXT,
+  auto_approve_pending       INTEGER NOT NULL DEFAULT 0   -- ペアリング承認直後の初回 manifest PUT 一発窓（承認で 1、初回 PUT で消費し 0。2 回目以降は常に pending）
 );
 
 CREATE TABLE node_keys (
@@ -654,7 +677,9 @@ CREATE TABLE node_e2ee (
   kid                   TEXT,                           -- SHA-256(public_key)
   suite                 TEXT NOT NULL DEFAULT 'DHKEM_P256_HKDF_SHA256/HKDF_SHA256/AES_256_GCM',
   policy                TEXT NOT NULL CHECK (policy IN ('off','prefer','require')),
+  supported             INTEGER NOT NULL DEFAULT 0,     -- Node の supported 宣言（negotiation 用）
   previous_kid          TEXT,
+  previous_key          BLOB,                           -- 旧 e2ee_key 非圧縮点（previous_key_expires_at までの復号用）
   previous_key_expires_at INTEGER,                      -- 300 秒猶予
   updated_at            INTEGER NOT NULL
 );
@@ -738,6 +763,15 @@ CREATE TABLE node_requests (
   answered_by   TEXT
 );
 
+CREATE TABLE node_events (
+  node_id      TEXT NOT NULL REFERENCES nodes(node_id),
+  event_id     TEXT NOT NULL,
+  type         TEXT NOT NULL CHECK (type IN ('state_changed','activity','log')),
+  payload_json TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (node_id, event_id)
+);
+
 CREATE TABLE snp_kill_switch (
   op_name             TEXT PRIMARY KEY,
   disabled            INTEGER NOT NULL DEFAULT 0,
@@ -757,6 +791,8 @@ CREATE TABLE snp_bundle_state (
   next_server_key_id TEXT
 );
 ```
+
+※ `node_events` は `POST /node/v0/events`（SNP §10 の非ジョブ通知）を `(node_id, event_id)` で冪等に保存する表。`nodes.auto_approve_pending` はペアリング承認で 1 になり、承認直後の初回 `PUT /node/v0/manifest` だけを自動承認の窓として消費する（§1.5 #1）。どちらも PR-11（manifest 承認）で追加される（migration ファイルは追加分を分けてよい）。
 
 #### 2.3.5 認可・設定・承認（M3 / PR-08・PR-11）
 
@@ -950,6 +986,8 @@ CREATE TABLE idempotency_keys (
 );
 CREATE INDEX ix_idem_expires ON idempotency_keys(expires_at);
 ```
+
+冪等の統一（Q6 確定）: job を伴わない MCP 変更系ツール（`mail_send`・`file_write`・`file_edit`・`file_share_create`・`board_post_create` 等）の冪等も、別テーブル `mcp_idempotency` は作らずこの `idempotency_keys` に統合する（`endpoint='mcp:<tool>'`、`key`=`idempotency_key`、応答は `response_json_enc` に AES-256-GCM(KEK) で暗号化保存）。TTL・同一キー＋別引数の `SV_REQ401`・ヒット時の認可再評価・機微応答の非キャッシュは job 系と共通。
 
 ライブ制約: `fps` は `1..10`。Server → 旧 Node（`protocol_minor < 3`）は `min(requested, 10)`、将来 `v0.3.0` で `min(requested, 20)` へ。入力境界の範囲外（`0`, `-1`, 上限超）はクランプせず `400`（`SV_REQ102`／`MC_TOL101`）。`liveHighFPSThreshold` 相当の死にコードは持たない。
 
@@ -1151,6 +1189,7 @@ CREATE TABLE rate_counters (
 | --- | --- | --- |
 | `oauth_authorize_requests` | TTL 600 秒 | `expires_at < now` → `status='expired'`（監査用に 24h 保持後 DELETE） |
 | `oauth_clients`（pending） | 24 時間 | `registration_status='pending_approval' AND expires_at < now` → DELETE |
+| `oauth_clients`（承認済み DCR 未使用） | 30 日（`oauth_dcr_unused_ttl_sec` 既定 `2592000`） | `registration_method='dcr' AND registration_status='approved' AND last_used_at IS NULL AND approved_at + oauth_dcr_unused_ttl_sec < now` → DELETE（`/token` 成功で `last_used_at` 更新） |
 | `oauth_auth_codes` | 短命（既定 60 秒） | `expires_at + 600 < now` → DELETE |
 | `tokens` / `token_families` | AT/RT 期限・絶対上限 | 期限切れ・失効は 30 日保持後 DELETE（監査は `audit_logs`） |
 | `nonces` / `dpop_nonces` | 180 秒窓 / 短命 | `expires_at < now` → DELETE |
@@ -1218,7 +1257,7 @@ CREATE TABLE rate_counters (
 - **依存**: PR-01
 - **含めるもの**:
   - `internal/config`: `config.toml`（TOML をパースする最小実装または採用ライブラリ。キーは明示定義のみ、未知キーは `CO_CFG101`）、環境変数 `SUZUMEMCP_*`、フラグ > 環境変数 > ファイル > 既定の優先順、値検証（範囲・enum）
-  - 設定キー（正本の `profile-schema` の `config_key` と一致）: `experimental.enabled`、`oauth.dcr_mode`（既定 `disabled`）、`oauth.dcr_pending_ttl_sec`（86400）、`oauth.cimd_enabled`（true）、`oauth.access_token_ttl_sec`（3600）、`oauth.auth_code_ttl_sec`（60）、`oauth.code_ttl_sec`（600）、`console.access_token_ttl_sec`（600, 300..900）、`console.session_idle_ttl_sec`（43200）、`console.session_max_ttl_sec`（86400, ≤604800）、`console.reauth_ttl_sec`（300, 60..300）、`console.mfa`（webauthn）、`console.allowed_origins`、`mcp.static_bearer_enabled`（true）、`mcp.ai_tools_enabled`（false）、`api.events_long_poll_sec`（30, max 60）、`api.uploads_enabled`（true）、`files.share_enabled`、`files.webdav_enabled`、`limits.storage_max_bytes`、`limits.content_max_bytes`（1073741824）、`limits.chunk_max_bytes`（8388608）、`pre_signature_body_max_bytes`（65536）、`public_url`、`trusted_proxies[]`、`data_dir`、`master_key_path`
+  - 設定キー（正本の `profile-schema` の `config_key` と一致）: `experimental.enabled`、`oauth.dcr_mode`（既定 `disabled`）、`oauth.dcr_pending_ttl_sec`（86400）、`oauth.cimd_enabled`（true）、`oauth.access_token_ttl_sec`（3600）、`oauth.auth_code_ttl_sec`（60）、`oauth.code_ttl_sec`（600）、`console.access_token_ttl_sec`（600, 300..900）、`console.session_idle_ttl_sec`（43200）、`console.session_max_ttl_sec`（86400, ≤604800）、`console.reauth_ttl_sec`（300, 60..300）、`console.mfa`（webauthn）、`console.allowed_origins`、`mcp.static_bearer_enabled`（true）、`mcp.ai_tools_enabled`（false）、`api.events_long_poll_sec`（30, max 60）、`api.uploads_enabled`（true）、`files.share_enabled`、`files.webdav_enabled`、`limits.storage_max_bytes`、`limits.content_max_bytes`（1073741824）、`limits.chunk_max_bytes`（8388608）、`pre_signature_body_max_bytes`（65536）、`public_url`、`trusted_proxies[]`、`data_dir`、`master_key_path`、`[server]` セクションの `listen`（既定 `"127.0.0.1:8080"`・ループバック待ち受け）、`tls_cert`、`tls_key`（`tls_cert`/`tls_key` を省略した場合はリバプロ終端前提の平文待ち受け。`/dav/` の HTTPS 判定は直接 TLS または `trusted_proxies` からの `X-Forwarded-Proto: https` による）、`oauth_dcr_unused_ttl_sec`（2592000 = 30 日）
   - **2 段階ゲート API**: `FeatureView.IsEnabled(key)`。`experimental.enabled=false` のとき、個別トグル（`experimental_features{}`）が全て false に強制される（個別値は保存するが実効 false）。マスター ON のときだけ個別トグルを 1 つずつ有効化可能。`dev.*` op と実験的 Profile/feature の判定は全てこの 1 か所
   - `public_url` の正規化（`https://host`、末尾スラッシュなし）と `trusted_proxies` CIDR 検証
 - **含めないもの**: DB 永続化（設定ファイル＋`config_docs` に置く実行時 docs は PR-03 以降）、HTTP ルーティング
@@ -1228,6 +1267,7 @@ CREATE TABLE rate_counters (
   - [ ] マスター ON: 個別 ON のみ実効 true（テスト）
   - [ ] 環境変数・フラグの優先順テスト
   - [ ] `trusted_proxies` 未設定時は `X-Forwarded-For` を一切信頼しない
+  - [ ] `[server] listen` の既定は `127.0.0.1:8080`、`tls_cert`/`tls_key` 省略時は平文待ち受けとして検証される
 
 #### PR-03: SQLite ストア・migration 基盤・鍵保管（KEK ラップ）
 
@@ -1238,14 +1278,15 @@ CREATE TABLE rate_counters (
   - `internal/store`: `Open(data_dir, opts)`（WAL/PRAGMA/書き込み 1 接続＋読み取りプール）、`WithTx`、`WithImmediateTx`、制約違反→ドメインエラー変換
   - migration ランナー（embed・`schema_migrations`・checksum 照合・適用前バックアップ・前方のみ）
   - `0001_init.sql`: §2.3.1（`server_keys`・`revoked_key_ids`・`server_secrets`）＋ `schema_migrations`・`server_state`・`audit_logs`（トリガ含む）・`config_docs`（空）・`principals`（骨格）
-  - `internal/crypto`: KEK 読込（ファイル 0600 または systemd credential）、AES-256-GCM ラップ/アンラップ（AAD 束縛）、`server_keys` の作成/読込 API、`suzumemcp init`（初回鍵生成の明示コマンド）と `serve` の起動時検証（復号不能・欠落で中止）
+  - `internal/crypto`: KEK 読込（ファイル 0600 または systemd credential）、AES-256-GCM ラップ/アンラップ（AAD 束縛）、`server_keys` の作成/読込 API、`suzumemcp init`（初回鍵生成の明示コマンド。初期 3 鍵 `snp_server_ed25519`・`snp_server_p256`・`e2ee_p256` を 1 回だけ生成し監査 `server.key.created` を 3 件記録）と `serve` の起動時検証（復号不能・欠落で中止。生成しない）
   - `cmd/suzumemcp`: `migrate` サブコマンド、`init` サブコマンド、`serve` は起動時に migrate＋鍵検証してから listen
   - `internal/audit`: 追記専用書き込み API（redaction ヘルパ）
 - **含めないもの**: OAuth/Console/Node のドメインテーブル（各 PR の migration で追加）
 - **受け入れ条件**:
   - [ ] 空 DB → 最新、直前 fixture → 最新、途中失敗ロールバック、checksum 改ざん拒否のテスト
   - [ ] `audit_logs` の UPDATE/DELETE が SQLite に拒否される
-  - [ ] `suzumemcp init` で `snp_server_ed25519`・`e2ee_p256` と `server_secrets` が 1 回だけ生成される。再実行しても既存行は変わらずエラー
+  - [ ] `suzumemcp init` で初期 3 鍵（`snp_server_ed25519`・`snp_server_p256`・`e2ee_p256`）と `server_secrets` が 1 回だけ生成され、監査 `server.key.created` が 3 件記録される。再実行しても既存行は変わらずエラー
+  - [ ] `serve` は鍵が欠落していれば起動拒否し、起動時に鍵を生成しない（`snp_server_keys` テーブルは持たない）
   - [ ] `private_key_enc` を 1 バイト改ざんした DB で `serve` が非ゼロ終了（黙って再生成しない）
   - [ ] 再起動を 3 回しても `key_id` が不変
   - [ ] 並行書き込みテストで `SQLITE_BUSY` がタイムアウト内に解消
@@ -1355,6 +1396,7 @@ CREATE TABLE rate_counters (
   - [ ] Ed25519 端末鍵・DER 署名・`tag: "suzume-node"` を拒否
   - [ ] Cookie セッションで CSRF 欠落・`Origin` 不一致・`Sec-Fetch-Site: cross-site` → `403 CO_AUT203`；UA 変化で再認証
   - [ ] `reauth` 単発: 同一 `target_id` の 2 回目消費は `403 CO_AUT202`、別 `target_id` も `CO_AUT202`。`scope_reusable` は同一 scope で 300 秒内複数回可・scope 違い拒否・期限切れ拒否
+  - [ ] `DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable` は `admin.credential.manage`（`target_id`=credential `{id}`）、`POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}` は `keys.manage`（`target_id`=`"new"`）の単発 reauth 必須（reauth 無し・別 target・再利用は `403 CO_AUT202`）
   - [ ] 最後の MFA 要素の削除が `409 CO_RES402`
 
 #### PR-08: Console OAuth 管理 API（8 桁コード 2 ステップ・フィッシング警告・DCR 承認・クライアント/主体/トークン）
@@ -1524,7 +1566,7 @@ CREATE TABLE rate_counters (
   - `internal/board`: スレッド・投稿・メール・添付の CRUD ドメイン、権限（`BO_AUT201` 等）、`mail.received`・`board.updated` 発火、`schema.changed` 発火 API（schema_version 更新は Console 設定変更時）、`GET /board/v0/schema`
   - `entry/api`: `GET /api/v0/events`（主体トークン / OAuth Bearer / DPoP `aud=api`、`briefing(after=...)` と完全同一スキーマ・カーソル）
   - `entry/board`: `GET/POST /board/v0/threads`、`GET/PATCH/DELETE /board/v0/threads/{id}`、`POST /board/v0/threads/{id}/posts`、`DELETE /board/v0/posts/{id}`、`GET/POST /board/v0/mail`、`GET/DELETE /board/v0/mail/{id}`、`POST /board/v0/attachments`、`GET/DELETE /board/v0/attachments/{id}`、`GET /board/v0/schema`（全 `/board/v0` 応答に `X-Suzume-Schema-Version`）
-  - `entry/console`: `GET /console/v0/events`（SSE のみ、WebSocket なし）、`mail*`、`board/threads*`、`board/posts*`、`overview`・`dashboard`・`badges`（簡易集計）
+  - `entry/console`: `GET /console/v0/events`（SSE のみ、WebSocket なし）、`mail*`、`board/threads*`、`board/posts*`、`GET /console/v0/board/schema`・`PUT /console/v0/board/schema`（`PUT` は `reauth` `settings.write`、`schema.changed` 発火）、`overview`・`dashboard`・`badges`（簡易集計）
   - `internal/entry/mcp` 用に `briefing(after=...)` と同一の差分関数を `core` に公開
 - **含めないもの**: `/f/{token}`・`/dav/`（PR-15）、MCP JSON-RPC 本体（PR-16）、wake webhook/node 配送（M5）
 - **受け入れ条件**:
@@ -1550,12 +1592,12 @@ CREATE TABLE rate_counters (
     - 画像・動画・音声・厳格許可テキストのみ `inline`（`Accept-Ranges: bytes`）。`.html`/`.xhtml`/`.svg`/`.xml`/`.js`/`.css`/バイナリは `attachment` 強制（`filename*=UTF-8''...`、CRLF 除去）。`?dl=1` で常に `attachment`
   - `entry/dav` + `files` の読み取り:
     - `OPTIONS` は `DAV: 1`、`PROPFIND`/`GET`/`HEAD` のみ。`PROPPATCH`/`LOCK`/`UNLOCK`/書込系は `405 SV_DAV301`＋`Allow`
-    - Basic Auth は**スコープ限定アプリパスワードのみ**（定数時間比較、OAuth Bearer/Console セッション流用禁止、HTTPS 必須、`(IP)` と `(username, IP)` 両軸レート制限 `auth_failures`/`rate_counters`）
+    - Basic Auth は**スコープ限定アプリパスワードのみ**（定数時間比較、OAuth Bearer/Console セッション流用禁止、HTTPS 必須、`(IP)` と `(username, IP)` 両軸レート制限 `auth_failures`/`rate_counters`）。HTTPS 判定は直接 TLS（`[server]` の `tls_cert`/`tls_key`）または `trusted_proxies` からの `X-Forwarded-Proto: https` による（`serve` の既定は `[server] listen = "127.0.0.1:8080"` のリバプロ終端前提平文待ち受け）
     - `server_file.*` / `node_file.*` 権限で自動フィルタ（権限なし Node・`deny_paths` は列挙に出さない）。`PROPFIND Depth: infinity` は `403`、ボディ上限 64 KiB、`encoding/xml` の厳格設定で XXE/DTD 無効（`Entity` 空、UTF-8 のみ）
     - 権限外直アクセスは **`403 SV_DAV201`**。`detail` に実パス・`deny_paths` ルール・内部 `node_id` を含めない。親 `PROPFIND` 列挙にも出さない。メール添付の例外閲覧ファイルは `/dav/` に非露出
     - オフライン・高遅延 Node は短期タイムアウト＋一覧キャッシュ。`desktop.ini`/`._*` 配慮。HTML/SVG 直開き時は `nosniff`＋`CSP: sandbox`＋`attachment`
     - セキュリティヘッダ `X-Content-Type-Options: nosniff`・`Content-Security-Policy: sandbox`
-  - Console にアプリパスワード管理（`scope` 限定、`/dav/` 用）の最小 API（`principal` トークン種別 `static_bearer` の scope 限定 issuance を利用）
+  - Console にアプリパスワード管理（`scope` 限定、`/dav/` 用）の最小 API: `GET /console/v0/dav/app-passwords`・`POST /console/v0/dav/app-passwords`・`DELETE /console/v0/dav/app-passwords/{id}`（`principal` トークン種別 `static_bearer`・`audience='dav'`・`scope='dav.read'` の限定 issuance を利用。平文パスワードは発行応答に 1 回だけ返し監査ログに残さない）
 - **含めないもの**: `/f/` の MCP ツール（PR-16 で `file_share_*` を公開）、S3/R2 外部ストレージ
 - **受け入れ条件**:
   - [ ] 不存在・期限切れ・失効・上限到達が外部からは全て同一の `404`（本文バイト一致）

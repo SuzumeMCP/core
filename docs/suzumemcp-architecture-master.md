@@ -1,6 +1,6 @@
 # SuzumeMCP 全体設計・規約（親文書）
 
-更新日: 2026-12-31  
+更新日: 2027-01-01  
 状態: 確定仕様  
 前提: **`DTT-JP/mcphub` との後方互換性は一切持たない完全新規設計**。  
 正本群（すべて `server/docs/` に配置）:
@@ -10,6 +10,7 @@
 - `suzumemcp-profile-schema-draft.json`（`/.well-known/suzume-mcp` 索引・4 Profile `profile.json` サンプル）
 - `snp-fps-roadmap-note.md`（リモート FPS 公的方針: 当面 10 fps・将来 minor で 20 fps）
 - `suzumemcp-compatibility.md`（互換性ルール・プロトコル別方針・`GET /api/v0/meta`・`schema.changed`）
+- 外出し仕様: `openapi-console.yaml`（Console API＋SSE イベント定義）・`openapi-api.yaml`（`/api/v0`）・`mcp-profile.md`（MCP ツールスキーマ＋呼び出し規約）
 
 ---
 
@@ -56,6 +57,7 @@
 - **`reauth`（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth`）**:
   - **単発消費＋`target_id` バインド必須**: `oauth.decide`（8 桁コード決裁・DCR クライアント承認/却下）, `keys.manage`, `stops.release`, `admin.credential.manage`。
   - **同一 `action_scope` で 300 秒再利用可**: `grants.write`, `guardrails.write`, `settings.write`, `features.write`, `mcp_aliases.write`, `manifest.approve`, `files.force_delete`, `nodes.revoke`, `principals.wake`, `screenshots.delete`。
+  - **単発スコープの `target_id`**: `keys.manage` は `"new"`（`POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`）、`admin.credential.manage` は credential `{id}`（`DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`）。`GET /console/v0/auth/credentials` はセッションのみ。
 
 ---
 

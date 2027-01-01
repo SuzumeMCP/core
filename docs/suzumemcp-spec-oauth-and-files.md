@@ -1,6 +1,6 @@
 # SuzumeMCP 仕様 正本（OAuth・Console 認証・ファイル系）
 
-更新日: 2026-12-31  
+更新日: 2027-01-01  
 状態: 確定仕様
 
 ## 1. OAuth & トークン
@@ -9,10 +9,10 @@
 - **トークン形式（Opaque 統一）**:
   - Access Token / Refresh Token はすべて **Opaque トークン**（CSPRNG 256 bit・DB には SHA-256 ハッシュのみ保存）。
   - 単一 Server コア構成で毎リクエスト `stops` / `grants` / `guardrails` を評価するため、JWT は使わず、公開鍵配布エンドポイント（JWKS）も提供しない。
-  - DB `tokens` テーブル必須列: `audience`（`mcp` / `api` / `board` / `console`）、`family_id`、`parent_token_id`、`cnf_jkt`（DPoP / 鍵紐付け）、`used_at`（RT 再利用検知）。
+  - DB `tokens` テーブル必須列: `audience`（`mcp` / `api` / `board` / `console` / `dav`）、`family_id`、`parent_token_id`、`cnf_jkt`（DPoP / 鍵紐付け）、`used_at`（RT 再利用検知）、`label`（任意・管理画面での識別名。既定 NULL）。`audience='dav'` は RO WebDAV のスコープ限定アプリパスワード専用（`token_type='static_bearer'`・`scope='dav.read'`・`family_id` なし）。`token_families.audience` は従来どおり `mcp` / `api` / `board` / `console` の 4 値。
 - **2 方式に両対応**:
   - **事前登録方式（`client_id` + `client_secret`）**: Console API 経由で発行。`client_secret` はハッシュのみ保存。
-  - **自動設定方式（DCR `/register`・CIMD）**: PKCE `S256` 必須（`plain` 拒否）。`dcr_mode: "disabled" | "approval_required" | "open" | "initial_access_token"`（既定 `"disabled"`）＋レート制限・上限・未使用クライアント TTL 自動掃除。CIMD は HTTPS 必須・接続直前 IP 検証による SSRF 多層防御・リダイレクト拒否。**登録方式の位置づけ（MCP `2026-07-28` 追従）**: **CIMD を推奨**し、**DCR `/register` は非推奨（互換用）**として維持する（`dcr_mode` 4 値と動作は上記のとおり）。認可サーバーメタデータ `/.well-known/oauth-authorization-server` に **`"client_id_metadata_document_supported": true`** を明記する。
+  - **自動設定方式（DCR `/register`・CIMD）**: PKCE `S256` 必須（`plain` 拒否）。`dcr_mode: "disabled" | "approval_required" | "open" | "initial_access_token"`（既定 `"disabled"`）＋レート制限・上限・未使用クライアント TTL 自動掃除（`oauth_clients.last_used_at` 既定 NULL を `/token` 成功時に更新し、承認済み DCR クライアントが `last_used_at IS NULL` のまま `oauth_dcr_unused_ttl_sec` 既定 `2592000` 秒 = 30 日を超えたら定期掃除で削除する。CIMD・事前登録には適用しない）。CIMD は HTTPS 必須・接続直前 IP 検証による SSRF 多層防御・リダイレクト拒否。**登録方式の位置づけ（MCP `2026-07-28` 追従）**: **CIMD を推奨**し、**DCR `/register` は非推奨（互換用）**として維持する（`dcr_mode` 4 値と動作は上記のとおり）。認可サーバーメタデータ `/.well-known/oauth-authorization-server` に **`"client_id_metadata_document_supported": true`** を明記する。
   - **DCR / CIMD クライアントには `aud=console` を絶対に発行しない**: `aud=console` の OAuth 発行は**事前登録（`pre_registered`）の信頼済み Console クライアント**（`console-web` / `console-android`）に限定する。拒否は次の 3 分岐で一意に定める: ① **DCR 登録（`/register`）** で `console` の `resource` / `scope` を要求 → **`400 SV_OAU106`**（JSON 応答）、② **CIMD 文書を取得・検証時**（`/authorize` の `client_id` URL 解決時）に文書内に `console` 系 scope がある → **`400 SV_OAU109`**（JSON 応答、リダイレクト禁止）、③ **`/authorize`** で DCR / CIMD が `resource=console` を要求 → **`400 SV_OAU106`**。（`/authorize` の `resource=console` を JSON 直応答 `400 SV_OAU106` とするのは、RFC 6749 §4.1.2.1 が検証済み `redirect_uri` へのエラーリダイレクトを原則とするのに対し、本仕様では認可コード発行前の禁止リソース要求（境界違反）として扱い、`redirect_uri` へのエラー送出を避ける意図的な設計であるため）
 - **DCR `approval_required` の承認フロー**:
   - `/register` は `dcr_mode: "approval_required"` のとき、`201 Created` で `client_id` / `client_secret` / `client_id_issued_at` に加え **`registration_status: "pending_approval"`** を返す。**承認前は利用不可**（`/authorize` → `403 SV_OAU203`、`/token` → `401 SV_OAU205`）。
@@ -72,6 +72,7 @@
   - 入力: `{ action_scope, target_id?, challenge_id?, mfa_proof }` → 出力: 短命 `reauth_token`（CSPRNG 256 bit・DB はハッシュ保存・`Cache-Control: no-store`）。
   - **単発消費＋`target_id` バインド必須**: `oauth.decide`（8 桁コード決裁および **DCR クライアント承認/却下**、`target_id` = `request_id` または `client_id`）、`keys.manage`（鍵/MFA 登録・削除）、`stops.release`（緊急停止解除）、`admin.credential.manage`。
   - **同一 `action_scope` で 300 秒再利用可**: `grants.write`、`guardrails.write`、`settings.write`、`features.write`、`mcp_aliases.write`、`manifest.approve`、`files.force_delete`、`nodes.revoke`、`principals.wake`、`screenshots.delete`。
+  - **単発スコープの `target_id`（Q8 確定）**: `keys.manage` は新規登録なので `"new"`（`POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`）、`admin.credential.manage` は対象 credential の `{id}`（`DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`）。`GET /console/v0/auth/credentials` はセッションのみで reauth 不要。
 - **MFA 紛失時リカバリ & ロックアウト防止**:
   - **使い捨てリカバリコードは不要**（サーバー SSH 経由のローカル `suzumectl admin recover --principal <id>` で復旧。全既存セッション/RT を強制失効し、監査ログに `recovery_via_cli` を記録）。実行権限は §1 末尾のとおり `suzumemcp` OS ユーザー／root 限定。
   - 最後の Console 資格情報・最後の MFA 要素の削除/停止は `CO_RES402`（409）で拒否。
@@ -123,7 +124,8 @@
 - **`/f/` 機能 OFF 時は Server 側機能無効として `SV_AUT204`（`FEATURE_DISABLED`, `layer: disabled`, HTTP 403）** を返す（`NP_AUT205` は使わない）。
 
 ### RO WebDAV（`/dav/`・読み取り専用）
-- TLS (HTTPS) 必須。Basic Auth は専用アプリパスワード限定（定数時間比較、OAuth Bearer / Console セッション流用禁止）。`(IP)` と `(username, IP)` の両軸レート制限。
+- TLS (HTTPS) 必須。`serve` は既定で `[server] listen = "127.0.0.1:8080"` のループバック平文待ち受け（リバプロ終端前提、`tls_cert`/`tls_key` 指定時は直接 TLS）で、`/dav/` の HTTPS 判定は直接 TLS または `trusted_proxies` からの `X-Forwarded-Proto: https` による。Basic Auth は専用アプリパスワード限定（定数時間比較、OAuth Bearer / Console セッション流用禁止）。`(IP)` と `(username, IP)` の両軸レート制限。
+- アプリパスワードは Console API `GET /console/v0/dav/app-passwords`・`POST /console/v0/dav/app-passwords`・`DELETE /console/v0/dav/app-passwords/{id}` で管理し、`tokens` に `audience='dav'`・`scope='dav.read'`・`token_type='static_bearer'`・`label` 付きで保存する（平文パスワードは発行応答に 1 回だけ返し、監査ログに残さない）。
 - `OPTIONS` は `DAV: 1`、書込系・`PROPPATCH`/`LOCK`/`UNLOCK` は `405`（`SV_DAV301`、`Allow` 付与）。`PROPFIND Depth: infinity` は `403`。`PROPFIND` ボディ上限 64 KiB・外部エンティティ/DTD 無効化（XXE 対策）。
 - 権限フィルタ外パスへの直接アクセスは **`403`（`SV_DAV201`）**。ただし **`detail` に実パス・`deny_paths` ルール・内部 `node_id` を含めず、親 `PROPFIND` 列挙にも一切出さない**。
 - **メール添付の例外閲覧ファイルは `/dav/` には非露出**。

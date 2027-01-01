@@ -1,6 +1,6 @@
 # SuzumeMCP 完全版 機能一覧・エンドポイント一覧（v0.1）
 
-更新日: 2026-12-31  
+更新日: 2027-01-01  
 状態: 確定仕様  
 前提: 既存 MCPHub との後方互換性は考慮しない完全新規設計。Node 側プロトコルは **Suzume Node Protocol (SNP) `v0.2.0`**（`/node/v0`、当面 `live_options.fps` 上限 10）に準拠し、将来の minor 更新（`v0.3.0` 予定）で上限 20 fps へ引き上げる方針（`snp-fps-roadmap-note.md`）。
 
@@ -66,7 +66,7 @@
 | GET | `/.well-known/oauth-protected-resource/api` | public | `/api/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/oauth-protected-resource/board` | public | `/board/v0` 向け OAuth 保護リソースメタデータ（Audience 分離） |
 | GET | `/.well-known/oauth-authorization-server` | public | OAuth 認可サーバーメタデータ（RFC 9207 `iss`・**`"client_id_metadata_document_supported": true`** 含む） |
-| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録（**MCP `2026-07-28` で非推奨（互換用）。推奨は CIMD**）。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU203`・`/token` は `401 SV_OAU205`。未承認 24 時間で自動削除**。**DCR 登録（`/register`）で `console` の `resource` / `scope` を要求する登録は `400 SV_OAU106`（JSON 応答）で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化 |
+| POST | `/register` | public（`dcr_mode` 制御） | OAuth DCR 動的クライアント登録（**MCP `2026-07-28` で非推奨（互換用）。推奨は CIMD**）。`dcr_mode`: `disabled` / `approval_required` / `open` / `initial_access_token`。**`approval_required` では `201` に `registration_status: "pending_approval"` を付け、承認までは `/authorize` は `403 SV_OAU203`・`/token` は `401 SV_OAU205`。未承認 24 時間で自動削除**。**DCR 登録（`/register`）で `console` の `resource` / `scope` を要求する登録は `400 SV_OAU106`（JSON 応答）で拒否**。レート制限・最大登録件数・未使用クライアント TTL 自動掃除を必須化（承認済み DCR クライアントが `last_used_at IS NULL` のまま `oauth_dcr_unused_ttl_sec` 既定 30 日 = `2592000` を過ぎたら定期掃除で削除。`last_used_at` は `/token` 成功時に更新） |
 | GET | `/authorize` | public | OAuth 認可リクエスト受付。**8 桁コード（数字 `0-9`・CSPRNG・TTL 600 秒・単回）のみを表示して待機**（承認前は認可コード・トークンを発行しない。PKCE `S256` 必須・`plain` 拒否、`redirect_uri` 完全一致、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。待機セッション Cookie `suzume_oauth_wait`（`HttpOnly; Secure; SameSite=Lax; Path=/authorize; Max-Age=600`、DB はハッシュ保存）を発行し、待機画面と承認結果を紐付ける。**`/authorize` で DCR / CIMD クライアントが `resource=console` を要求した場合は `400 SV_OAU106`（JSON 応答）で拒否** |
 | GET | `/authorize/status` | public（待機セッション Cookie 必須） | 待機画面のポーリング。`?request_id=<opaque_id>`＋一致した `suzume_oauth_wait` Cookie のときだけ `pending` / `approved` / `denied` / `expired` を返す（不一致・欠落は `404 SV_OAU301`）。結果配信は 1 回限りで Cookie 失効 |
 | POST | `/token` | クライアント認証 / PKCE / DPoP | Opaque トークン発行・リフレッシュトークンローテーション（**再利用検知時は 0 秒グレースでファミリー全体を即失効**、`SV_OAU101`） |
@@ -115,11 +115,11 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 ※ 備考: SNP `v0.2.0` 仕様上の `/node/v0/streams` は v0.2 以降の予約枠。
 
 ### 2.4 管理者入口（`/console/v0` — Suzume Console API）
-人間の管理者（Console: WebUI / CLI / 将来のネイティブアプリ）専用。OpenAPI（`openapi-console.yaml`）＋ SSE イベントスキーマとして分離公開する。AI 主体のトークンではアクセス不可。Console は Web / CLI に加え将来 Android / iOS などのネイティブアプリを作る予定で、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。リアルタイム配信は**必要になるまで SSE のみ**（`/console/v0/events`）。Console クライアントは接続時に `GET /api/v0/meta` で Server の `api_version`・`features` を確認する。詳細は `suzumemcp-compatibility.md`。
+人間の管理者（Console: WebUI / CLI / 将来のネイティブアプリ）専用。OpenAPI（`docs/openapi-console.yaml`、SSE イベント定義を含む）として分離公開する。AI 主体のトークンではアクセス不可。Console は Web / CLI に加え将来 Android / iOS などのネイティブアプリを作る予定で、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。リアルタイム配信は**必要になるまで SSE のみ**（`/console/v0/events`）。Console クライアントは接続時に `GET /api/v0/meta` で Server の `api_version`・`features` を確認する。詳細は `suzumemcp-compatibility.md`。
 
 **再認証（`reauth`）必須範囲（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth` ヘッダ、既定 TTL 300 秒）**:
-- **単発消費＋`target_id` バインド必須**: `POST /console/v0/oauth/code/decide`（`oauth.decide`、`target_id`=`request_id`）、**DCR 承認/却下 `POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（`oauth.decide`、`target_id`=`client_id`）**、端末鍵・MFA 登録/削除（`keys.manage`）、`stops` 解除（`stops.release`）、Console 資格情報管理（`admin.credential.manage`）。
-- **同一 `action_scope` で 300 秒再利用可**: `grants` / `guardrails` / `settings` / `features` / `mcp-aliases` 変更、`manifest/operations`・`manifest/docs` 承認、`/console/v0/files` 強制削除、Node 失効/削除（`DELETE /console/v0/nodes/{id}`）、WakeUP 設定変更（`PUT /console/v0/principals/{id}/wake`）、画面ログ即時削除（`DELETE /console/v0/screenshots/{id}`）。
+- **単発消費＋`target_id` バインド必須**: `POST /console/v0/oauth/code/decide`（`oauth.decide`、`target_id`=`request_id`）、**DCR 承認/却下 `POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（`oauth.decide`、`target_id`=`client_id`）**、端末鍵・MFA 登録（`keys.manage`、`target_id`=`"new"`）: `POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`、`stops` 解除（`DELETE /console/v0/stops/{id}`、`stops.release`、`target_id`=`{id}`）、Console 資格情報管理（`admin.credential.manage`、`target_id`=credential `{id}`）: `DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`。
+- **同一 `action_scope` で 300 秒再利用可**: `grants` / `guardrails` / `settings`（`PUT /console/v0/settings`・`PUT /console/v0/board/schema`）/ `features` / `mcp-aliases` 変更、`manifest/operations`・`manifest/docs` 承認、`/console/v0/files` 強制削除、Node 失効/削除（`DELETE /console/v0/nodes/{id}`）、WakeUP 設定変更（`PUT /console/v0/principals/{id}/wake`）、画面ログ即時削除（`DELETE /console/v0/screenshots/{id}`）。
 
 | 分類 | Method | Path | 役割 |
 | :--- | :--- | :--- | :--- |
@@ -127,6 +127,13 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | 認証 | POST | `/console/v0/auth/logout` | ログアウト（セッション即時失効） |
 | 認証 | POST | `/console/v0/auth/reauth` | 高権限操作前の再認証（`reauth_token` 発行・単発/300s 分離） |
 | 認証 | GET | `/console/v0/auth/me` | ログイン中管理者の情報・登録済み認証要素概要 |
+| 認証 | GET | `/console/v0/auth/credentials` | 登録済み資格情報（WebAuthn / TOTP / 端末鍵）の一覧。秘密・公開鍵は返さない。セッション必須・reauth 不要 |
+| 認証 | DELETE | `/console/v0/auth/credentials/{id}` | 資格情報の削除（`reauth` 単発 `admin.credential.manage`・`target_id`=credential `{id}`）。最後の資格情報・最後の MFA 要素は `409 CO_RES402`、不存在は `404 CO_RES301` |
+| 認証 | POST | `/console/v0/auth/credentials/{id}/disable` | 資格情報の無効化（同上の `reauth`・`target_id`=credential `{id}`）。最後の資格情報・最後の MFA 要素は `409 CO_RES402` |
+| 認証 | POST | `/console/v0/auth/webauthn/register/begin` | WebAuthn/Passkey 登録開始（`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。`challenge_id` と `publicKey` オプションを返す（`Cache-Control: no-store`） |
+| 認証 | POST | `/console/v0/auth/webauthn/register/finish` | WebAuthn/Passkey 登録完了（同上の `reauth`・`target_id`=`"new"`）。`{challenge_id, credential, name?}` を受け資格情報を作成 |
+| 認証 | POST | `/console/v0/auth/totp/enroll/begin` | TOTP 登録開始（`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。`challenge_id`・`secret`・`otpauth_uri` を返す（`Cache-Control: no-store`） |
+| 認証 | POST | `/console/v0/auth/totp/enroll/finish` | TOTP 登録完了（同上の `reauth`・`target_id`=`"new"`）。`{challenge_id, code}` を検証して有効化 |
 | 監視・SSE | GET | `/console/v0/overview` | 全体サマリー |
 | 監視・SSE | GET | `/console/v0/dashboard` | ダッシュボード情報 |
 | 監視・SSE | GET | `/console/v0/badges` | 未承認・停止等のバッジ件数 |
@@ -153,6 +160,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | OAuth 管理 | GET | `/console/v0/oauth/dcr/{client_id}` | 未承認 DCR クライアント詳細（登録メタデータ＋警告） |
 | OAuth 管理 | POST | `/console/v0/oauth/dcr/{client_id}/approve` | DCR クライアント承認（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`・`target_id`=`client_id`。承認前は `/authorize` が `403 SV_OAU203`） |
 | OAuth 管理 | POST | `/console/v0/oauth/dcr/{client_id}/deny` | DCR クライアント却下（同上の認証＋`reauth`。登録は即時削除） |
+| OAuth 管理 | POST | `/console/v0/oauth/clients` | 事前登録 OAuth クライアント作成（secret は発行応答に 1 回だけ返す） |
 | OAuth 管理 | GET | `/console/v0/oauth/clients` | OAuth クライアント一覧 |
 | OAuth 管理 | GET | `/console/v0/oauth/clients/{id}` | OAuth クライアント詳細 |
 | OAuth 管理 | PUT | `/console/v0/oauth/clients/{id}` | OAuth クライアント更新・secret ローテーション |
@@ -210,6 +218,8 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | 連絡・掲示板 | PUT | `/console/v0/board/threads/{id}` | スレッド編集（ピン留め等） |
 | 連絡・掲示板 | DELETE | `/console/v0/board/threads/{id}` | スレッド削除 |
 | 連絡・掲示板 | DELETE | `/console/v0/board/posts/{id}` | 投稿削除 |
+| 連絡・掲示板 | GET | `/console/v0/board/schema` | Board スキーマ（`schema` / `schema_version` / `previous_schema_version` / `changes[]` / `compat` / `updated_at` / `history[]`）。`X-Suzume-Schema-Version` ヘッダ付与 |
+| 連絡・掲示板 | PUT | `/console/v0/board/schema` | Board スキーマ更新（`reauth` `settings.write`）。`{schema_version, compat, changes[]}` を受け、同一 Tx で `schema.changed` を 1 件発火（事実のみ・命令文は拒否） |
 | ファイル・CAS | GET | `/console/v0/files/stats` | 容量・重複排除クォータ統計（静的優先） |
 | ファイル・CAS | GET | `/console/v0/files` | CAS ファイル一覧 |
 | ファイル・CAS | GET | `/console/v0/files/{id}` | CAS ファイル詳細 |
@@ -220,6 +230,9 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | ファイル・CAS | DELETE | `/console/v0/shares/{id}` | 共有リンク失効 |
 | ファイル・CAS | GET | `/console/v0/uploads` | 未完了分割アップロード一覧 |
 | ファイル・CAS | DELETE | `/console/v0/uploads/{id}` | 未完了分割アップロード削除 |
+| ファイル・CAS | GET | `/console/v0/dav/app-passwords` | RO WebDAV アプリパスワード一覧（任意 `?principal_id=` で絞り込み）。平文パスワードは返さない |
+| ファイル・CAS | POST | `/console/v0/dav/app-passwords` | RO WebDAV アプリパスワード発行（`{principal_id?, label?, expires_in_sec?}`。`audience="dav"`・`scope="dav.read"` の `static_bearer`。平文パスワードはこの応答に 1 回だけ返す・`201`・`Cache-Control: no-store`） |
+| ファイル・CAS | DELETE | `/console/v0/dav/app-passwords/{id}` | RO WebDAV アプリパスワード失効（即時無効） |
 | ジョブ管理 | GET | `/console/v0/jobs` | ジョブ一覧 |
 | ジョブ管理 | GET | `/console/v0/jobs/{id}` | ジョブ詳細 |
 | ジョブ管理 | POST | `/console/v0/jobs/{id}/cancel` | ジョブ強制キャンセル |
@@ -238,7 +251,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | Method | Path | 認証 | 役割・要件 |
 | :--- | :--- | :--- | :--- |
 | GET | `/api/v0/meta` | public | Server バージョン・`api_version`（破壊的変更日 `"YYYY-MM-DD"`）・`profiles`・`features`（ドット区切りフラットマップの実効値）・`limits`・`time`。`Cache-Control: no-store`・認証不要。Console は接続時にここで API 版と機能を確認する（JSON 形は `suzumemcp-compatibility.md` §4） |
-| GET | `/api/v0/events` | 主体トークン / OAuth Bearer（`aud=api`） | **`wake_policy: "poll"` 用**および AI 側フック用の差分イベント取得（`briefing(after=<seq>)` と完全同一スキーマ・カーソル、`stream_epoch` / `limit` / `has_more` / `next_seq` / `resync_required`）。ロングポーリング最大待機は Cloudflare Tunnel 100 秒未満（例: 30〜60 秒） |
+| GET | `/api/v0/events` | 主体トークン / OAuth Bearer（`aud=api`） | **`wake_policy: "poll"` 用**および AI 側フック用の差分イベント取得（`briefing(after=<seq>)` と完全同一スキーマ・カーソル、`stream_epoch` / `limit` / `has_more` / `next_seq` / `resync_required`）。ロングポーリング最大待機は Cloudflare Tunnel 100 秒未満（例: 30〜60 秒）。任意で `wait`（0〜`api.events_long_poll_sec` 秒）を指定でき、省略時は `after` 指定なら長ポーリング・未指定なら即返却 |
 | POST | `/api/v0/uploads` | OAuth Bearer（`aud=api`） / 主体トークン | 分割アップロード開始（Cloudflare Tunnel 100 MB 上限回避） |
 | PUT | `/api/v0/uploads/{id}/parts/{n}` | OAuth Bearer（`aud=api`） / 主体トークン | チャンク送信（100 MB 未満） |
 | POST | `/api/v0/uploads/{id}/complete` | OAuth Bearer（`aud=api`） / 主体トークン | 結合して CAS へ格納 |
@@ -383,7 +396,7 @@ Board の読み手は **AI と AI が作ったフックコード**だけで、�
 ---
 
 ## 4. 外出し仕様・次フェーズ
-- **仕様ファイル分離**: `openapi-console.yaml`（＋ SSE イベント定義）、`mcp-profile`（ツールスキーマ＋呼び出し規約）、`openapi-api.yaml`（`/api/v0` 最小分）を分離管理（当面は `server/docs/` に同居、成熟後に必要なら別リポ化）。
+- **仕様ファイル分離（`server/docs/` に配置済み）**: `docs/openapi-console.yaml`（Console API＋SSE イベント定義）、`docs/mcp-profile.md`（MCP ツールスキーマ＋呼び出し規約、`tools/list` golden 準拠）、`docs/openapi-api.yaml`（`/api/v0` 最小分）。3 ファイルは `docs/gen-spec-exports.py` で実装（ルート登録・`tools/list` golden）と正本から再生成できる。成熟後に必要なら別リポ化。
 - **SNP 側拡張（必要になった時のみ）**:
   - `dev.mcp.list` / `dev.mcp.call`（公式 SNP to MCP 実験枠）
   - 巨大ファイルの差分編集が必要になった場合の `dev.fs.edit`
