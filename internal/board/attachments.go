@@ -19,7 +19,7 @@ import (
 func txGetAttachment(ctx context.Context, tx *store.DomainTx, id string) (Attachment, bool, error) {
 	var a Attachment
 	var msgID, postID string
-	found, err := tx.QueryRow(ctx, sqlAttachmentGet, []any{id}, &a.ID, &a.OwnerID, &a.BlobSHA256, &a.Filename,
+	found, err := tx.AttachmentGet(ctx, id, &a.ID, &a.OwnerID, &a.BlobSHA256, &a.Filename,
 		&a.MimeType, &a.Size, &msgID, &postID, &a.CreatedAt)
 	if err != nil || !found {
 		return Attachment{}, found, err
@@ -36,7 +36,7 @@ func txGetAttachment(ctx context.Context, tx *store.DomainTx, id string) (Attach
 func readAttachment(ctx context.Context, rx *store.DomainRead, id string) (Attachment, bool, error) {
 	var a Attachment
 	var msgID, postID string
-	found, err := rx.QueryRow(ctx, sqlAttachmentGet, []any{id}, &a.ID, &a.OwnerID, &a.BlobSHA256, &a.Filename,
+	found, err := rx.AttachmentGet(ctx, id, &a.ID, &a.OwnerID, &a.BlobSHA256, &a.Filename,
 		&a.MimeType, &a.Size, &msgID, &postID, &a.CreatedAt)
 	if err != nil || !found {
 		return Attachment{}, found, err
@@ -147,10 +147,10 @@ func (s *Service) UploadAttachment(ctx context.Context, principalID string, in U
 				return resourceNotFound().WithLocation("post_id")
 			}
 		}
-		if _, berr := tx.Exec(ctx, sqlBlobEnsure, sha, size, now); berr != nil {
+		if _, berr := tx.BlobEnsure(ctx, sha, size, now); berr != nil {
 			return berr
 		}
-		if _, ierr := tx.Exec(ctx, sqlAttachmentInsert, attID, principalID, sha, filename, mimeType, size,
+		if _, ierr := tx.AttachmentInsert(ctx, attID, principalID, sha, filename, mimeType, size,
 			nullIfEmpty(deref(in.MessageID)), nullIfEmpty(deref(in.PostID)), now); ierr != nil {
 			return ierr
 		}
@@ -349,10 +349,10 @@ func (s *Service) DeleteAttachment(ctx context.Context, principalID, id string) 
 		if a.OwnerID != principalID && !s.allowModerate(ctx, principalID) {
 			return boardDenied().WithDetail("attachment belongs to another principal")
 		}
-		if _, derr := tx.Exec(ctx, sqlAttachmentSoftDelete, now, id); derr != nil {
+		if _, derr := tx.AttachmentSoftDelete(ctx, now, id); derr != nil {
 			return derr
 		}
-		if _, berr := tx.Exec(ctx, sqlBlobRelease, a.BlobSHA256); berr != nil {
+		if _, berr := tx.BlobRelease(ctx, a.BlobSHA256); berr != nil {
 			return berr
 		}
 		_, eerr := s.ev.PublishTx(ctx, tx, events.PublishInput{

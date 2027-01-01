@@ -43,7 +43,7 @@ func TestJobSweepRetention(t *testing.T) {
 	jobOldQueued := fmt.Sprintf("job_%026d", 6)
 
 	// Seed principals, a node, jobs with their dependent rows, locks and
-	// idempotency keys through the job tables' own transaction handle.
+	// idempotency keys through the store repository methods.
 	type jobSeed struct {
 		id         string
 		state      string
@@ -60,54 +60,58 @@ func TestJobSweepRetention(t *testing.T) {
 		{id: jobAckOverdue, state: "delivered", created: now - day, ackUntil: now - 1, leaseUntil: now + 30},
 		{id: jobOldQueued, state: "queued", created: now - 10*day},
 	}
+	for _, p := range []store.Principal{
+		{ID: "ai_sweep", Kind: "ai", Name: "ai_sweep", Status: "active", CreatedAt: 1, UpdatedAt: 1},
+		{ID: "node_sweep", Kind: "node", Name: "node_sweep", Status: "active", CreatedAt: 1, UpdatedAt: 1},
+	} {
+		if err := st.CreatePrincipal(ctx, p); err != nil {
+			t.Fatalf("CreatePrincipal %s: %v", p.ID, err)
+		}
+	}
 	if err := st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		for _, q := range []string{
-			`INSERT INTO principals (id, kind, name, status, created_at, updated_at) VALUES ('ai_sweep', 'ai', 'ai_sweep', 'active', 1, 1)`,
-			`INSERT INTO principals (id, kind, name, status, created_at, updated_at) VALUES ('node_sweep', 'node', 'node_sweep', 'active', 1, 1)`,
-			`INSERT INTO nodes (node_id, name, verified_protocol_major, verified_protocol_minor, verified_protocol_patch, status, paired_at)
-				VALUES ('node_sweep', 'node_sweep', 0, 2, 0, 'active', 1)`,
-		} {
-			if _, err := tx.Exec(ctx, q); err != nil {
-				return err
-			}
+		if _, err := tx.NodeInsert(ctx, "node_sweep", "node_sweep", "", 0, 2, 0, "active", 0, 1); err != nil {
+			return err
 		}
 		for _, j := range jobs {
-			if _, err := tx.Exec(ctx, sqlInsertJob, j.id, "ai_sweep", "node_sweep", nil, "std.shell.exec",
-				"oph", `{"command":"echo hi","cwd":"C:/work"}`, "ah", 60, 30, 0, nil, nil, "", nil, nil, j.created); err != nil {
+			if _, err := tx.JobInsert(ctx, store.JobInsertParams{
+				ID: j.id, PrincipalID: "ai_sweep", NodeID: "node_sweep", Operation: "std.shell.exec",
+				OperationHash: "oph", ArgsJSON: `{"command":"echo hi","cwd":"C:/work"}`, ArgsHash: "ah",
+				TimeoutSec: 60, AckWithinSec: 30, CreatedAt: j.created,
+			}); err != nil {
 				return err
 			}
-			var finished, lease, ack any
-			if j.finished > 0 {
-				finished = j.finished
-			}
-			if j.leaseUntil > 0 {
-				lease = j.leaseUntil
-			}
-			if j.ackUntil > 0 {
-				ack = j.ackUntil
-			}
-			if _, err := tx.Exec(ctx,
-				`UPDATE jobs SET state = ?, finished_at = ?, lease_expires_at = ?, ack_deadline_at = ? WHERE id = ?`,
-				j.state, finished, lease, ack, j.id); err != nil {
-				return err
+			switch j.state {
+			case "succeeded":
+				if _, err := tx.JobMarkResult(ctx, "succeeded", "succeeded", `{}`, nil, j.finished, -1, -1, j.id); err != nil {
+					return err
+				}
+			case "unknown":
+				if _, err := tx.JobMarkUnknown(ctx, j.finished, j.id); err != nil {
+					return err
+				}
+			case "delivered":
+				if _, err := tx.JobMarkDelivered(ctx, j.created, j.ackUntil, j.leaseUntil, j.id); err != nil {
+					return err
+				}
+			case "running":
+				if _, err := tx.JobMarkDelivered(ctx, j.created, j.created+3600, j.leaseUntil, j.id); err != nil {
+					return err
+				}
+				if _, err := tx.JobMarkAcked(ctx, j.created, j.created, j.leaseUntil, j.id); err != nil {
+					return err
+				}
 			}
 		}
 		// Dependent rows of the old finished job (all must go via CASCADE) and
 		// of the recent finished job (all must stay).
 		for _, jid := range []string{jobOldSucceeded, jobRecentSucceeded} {
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO job_events (job_id, seq, type, encoding, data, created_at) VALUES (?, 1, 'output', 'utf8', ?, ?)`,
-				jid, []byte("hi"), now-8*day); err != nil {
+			if _, err := tx.JobEventInsert(ctx, jid, 1, "output", nil, "utf8", nil, []byte("hi"), nil, now-8*day); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO job_content_chunks (job_id, direction, chunk_no, offset, length, sha256, received_at)
-					VALUES (?, 'download', 1, 0, 2, 'sha', ?)`, jid, now-8*day); err != nil {
+			if _, err := tx.JobChunkInsert(ctx, jid, "download", 1, 0, 2, "sha", nil, now-8*day); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO job_live_sessions (job_id, fps, tokens, last_refill_at, started_at, ended_at)
-					VALUES (?, 5, 1, ?, ?, ?)`, jid, now-8*day, now-8*day, now-8*day); err != nil {
+			if _, err := tx.JobLiveInsert(ctx, jid, 5, nil, 1, now-8*day, now-8*day); err != nil {
 				return err
 			}
 		}
@@ -121,21 +125,15 @@ func TestJobSweepRetention(t *testing.T) {
 			{"grp|recent", jobRecentSucceeded, now - 1},
 			{"grp|running", jobStillRunning, now - 1},
 		} {
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO exclusive_locks (lock_key, job_id, acquired_at, lease_expires_at) VALUES (?, ?, ?, ?)`,
-				l.key, l.job, now-10*day, l.until); err != nil {
+			if _, err := tx.JobLockTake(ctx, l.key, l.job, now-10*day, l.until); err != nil {
 				return err
 			}
 		}
 		// Idempotency keys: expired and fresh.
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO idempotency_keys (principal_id, key, endpoint, request_hash, created_at, expires_at)
-				VALUES ('ai_sweep', 'k_old', 'mcp:file_write', 'rh', ?, ?)`, now-2*day, now-1); err != nil {
+		if _, err := tx.JobIdemInsert(ctx, "ai_sweep", "k_old", "mcp:file_write", "rh", 0, now-2*day, now-1); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO idempotency_keys (principal_id, key, endpoint, request_hash, created_at, expires_at)
-				VALUES ('ai_sweep', 'k_fresh', 'mcp:file_write', 'rh', ?, ?)`, now, now+3600); err != nil {
+		if _, err := tx.JobIdemInsert(ctx, "ai_sweep", "k_fresh", "mcp:file_write", "rh", 0, now, now+3600); err != nil {
 			return err
 		}
 		return nil
@@ -180,71 +178,146 @@ func TestJobSweepRetention(t *testing.T) {
 		t.Errorf("LocksDeleted = %d, want 1", res.LocksDeleted)
 	}
 
-	count := func(query string, args ...any) int {
+	jobByID := func(id string) (Job, bool) {
 		t.Helper()
-		var n int
+		var j Job
+		var found bool
 		if err := st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
-			_, qerr := rx.QueryRow(ctx, query, args, &n)
+			return rx.JobGetRow(ctx, id, func(scan func(dest ...any) error) error {
+				jj, serr := scanJob(scan)
+				if serr != nil {
+					return serr
+				}
+				j = jj
+				found = true
+				return nil
+			})
+		}); err != nil {
+			t.Fatalf("JobGetRow %s: %v", id, err)
+		}
+		return j, found
+	}
+	countEvents := func(jobID string) int64 {
+		t.Helper()
+		var n int64
+		if err := st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
+			var qerr error
+			n, qerr = rx.JobEventCount(ctx, jobID)
 			return qerr
 		}); err != nil {
-			t.Fatalf("count query: %v", err)
+			t.Fatalf("JobEventCount: %v", err)
 		}
 		return n
 	}
-	// Old finished jobs and all their dependent rows are gone.
-	if n := count(`SELECT COUNT(*) FROM jobs WHERE id IN (?, ?)`, jobOldSucceeded, jobOldUnknown); n != 0 {
-		t.Errorf("old finished jobs were not deleted: %d remain", n)
+	countChunks := func(jobID string) int64 {
+		t.Helper()
+		var n int64
+		if err := st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
+			var qerr error
+			n, qerr = rx.JobContentChunkCount(ctx, jobID)
+			return qerr
+		}); err != nil {
+			t.Fatalf("JobContentChunkCount: %v", err)
+		}
+		return n
 	}
-	if n := count(`SELECT COUNT(*) FROM job_events WHERE job_id = ?`, jobOldSucceeded); n != 0 {
+	countLive := func(jobID string) int64 {
+		t.Helper()
+		var n int64
+		if err := st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
+			var qerr error
+			n, qerr = rx.JobLiveSessionCount(ctx, jobID)
+			return qerr
+		}); err != nil {
+			t.Fatalf("JobLiveSessionCount: %v", err)
+		}
+		return n
+	}
+	lockExists := func(lockKey string) bool {
+		t.Helper()
+		foundLock := false
+		if err := st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
+			var holder string
+			ok, qerr := rx.JobLockGet(ctx, lockKey, &holder)
+			foundLock = ok
+			return qerr
+		}); err != nil {
+			t.Fatalf("JobLockGet: %v", err)
+		}
+		return foundLock
+	}
+	idemExists := func(key string) bool {
+		t.Helper()
+		foundKey := false
+		if err := st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
+			ok, qerr := rx.JobIdemKeyExists(ctx, key)
+			foundKey = ok
+			return qerr
+		}); err != nil {
+			t.Fatalf("JobIdemKeyExists: %v", err)
+		}
+		return foundKey
+	}
+	// Old finished jobs and all their dependent rows are gone.
+	if _, ok := jobByID(jobOldSucceeded); ok {
+		t.Errorf("old finished job was not deleted")
+	}
+	if _, ok := jobByID(jobOldUnknown); ok {
+		t.Errorf("old unknown job was not deleted")
+	}
+	if n := countEvents(jobOldSucceeded); n != 0 {
 		t.Errorf("job_events of the deleted job were not cascaded")
 	}
-	if n := count(`SELECT COUNT(*) FROM job_content_chunks WHERE job_id = ?`, jobOldSucceeded); n != 0 {
+	if n := countChunks(jobOldSucceeded); n != 0 {
 		t.Errorf("job_content_chunks of the deleted job were not cascaded")
 	}
-	if n := count(`SELECT COUNT(*) FROM job_live_sessions WHERE job_id = ?`, jobOldSucceeded); n != 0 {
+	if n := countLive(jobOldSucceeded); n != 0 {
 		t.Errorf("job_live_sessions of the deleted job were not cascaded")
 	}
-	if n := count(`SELECT COUNT(*) FROM exclusive_locks WHERE lock_key = 'grp|old'`); n != 0 {
+	if lockExists("grp|old") {
 		t.Errorf("lock of the deleted job remains")
 	}
 	if _, err := os.Stat(oldContent); !os.IsNotExist(err) {
 		t.Errorf("content file of the deleted job still exists: %v", err)
 	}
 	// In-window and unfinished jobs stay with their dependent rows.
-	if n := count(`SELECT COUNT(*) FROM jobs WHERE id IN (?, ?)`, jobRecentSucceeded, jobOldQueued); n != 2 {
-		t.Errorf("in-window / unfinished jobs must stay, got %d", n)
+	if _, ok := jobByID(jobRecentSucceeded); !ok {
+		t.Errorf("in-window job must stay")
 	}
-	if n := count(`SELECT COUNT(*) FROM job_events WHERE job_id = ?`, jobRecentSucceeded); n != 1 {
+	if _, ok := jobByID(jobOldQueued); !ok {
+		t.Errorf("unfinished queued job must stay")
+	}
+	if n := countEvents(jobRecentSucceeded); n != 1 {
 		t.Errorf("job_events of the in-window job were deleted")
 	}
-	if n := count(`SELECT COUNT(*) FROM job_content_chunks WHERE job_id = ?`, jobRecentSucceeded); n != 1 {
+	if n := countChunks(jobRecentSucceeded); n != 1 {
 		t.Errorf("job_content_chunks of the in-window job were deleted")
 	}
-	if n := count(`SELECT COUNT(*) FROM job_live_sessions WHERE job_id = ?`, jobRecentSucceeded); n != 1 {
+	if n := countLive(jobRecentSucceeded); n != 1 {
 		t.Errorf("job_live_sessions of the in-window job were deleted")
 	}
-	if n := count(`SELECT COUNT(*) FROM exclusive_locks WHERE lock_key = 'grp|recent'`); n != 0 {
+	if lockExists("grp|recent") {
 		t.Errorf("expired lock was not deleted")
 	}
 	if _, err := os.Stat(recentContent); err != nil {
 		t.Errorf("content file of the in-window job must stay: %v", err)
 	}
 	// Lease expiry: running job -> unknown, lock released.
-	if n := count(`SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'unknown' AND finished_at = ?`, jobStillRunning, now); n != 1 {
-		t.Errorf("lease-expired job was not marked unknown")
+	if j, ok := jobByID(jobStillRunning); !ok || j.State != "unknown" || j.FinishedAt != now {
+		t.Errorf("lease-expired job = %+v (found %v), want unknown finished at %d", j, ok, now)
 	}
-	if n := count(`SELECT COUNT(*) FROM exclusive_locks WHERE lock_key = 'grp|running'`); n != 0 {
+	if lockExists("grp|running") {
 		t.Errorf("lease-expired job still holds its lock")
 	}
 	// Ack deadline: delivered job is requeued.
-	if n := count(`SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'queued'`, jobAckOverdue); n != 1 {
-		t.Errorf("ack-overdue job was not requeued")
+	if j, ok := jobByID(jobAckOverdue); !ok || j.State != "queued" {
+		t.Errorf("ack-overdue job = %+v (found %v), want queued", j, ok)
 	}
 	// Idempotency keys: expired deleted, fresh kept.
-	if n := count(`SELECT COUNT(*) FROM idempotency_keys WHERE key = 'k_old'`); n != 0 {
+	if idemExists("k_old") {
 		t.Errorf("expired idempotency key was not deleted")
 	}
-	if n := count(`SELECT COUNT(*) FROM idempotency_keys WHERE key = 'k_fresh'`); n != 1 {
+	if !idemExists("k_fresh") {
 		t.Errorf("fresh idempotency key was deleted")
 	}
 }

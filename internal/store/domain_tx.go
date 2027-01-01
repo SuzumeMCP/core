@@ -7,16 +7,13 @@ import (
 	"github.com/SuzumeMCP/server/internal/platform"
 )
 
-// DomainTx is a write transaction handle for a trusted domain package that
-// owns its own constant SQL text (PR-12: internal/jobs keeps every job-queue
-// statement inside internal/jobs so the "only internal/jobs inserts jobs"
-// static check holds while database/sql stays confined to internal/store).
-//
-// A DomainTx is only created by Store.WithDomainTx, runs on the single write
-// connection under BEGIN IMMEDIATE (the same discipline as WithImmediateTx)
-// and converts SQLite failures into the typed *store.Error kinds. Callers
-// must pass constant query strings with bound parameters, never SQL assembled
-// from request input.
+// DomainTx is a write transaction handle passed to domain packages. It no
+// longer executes raw SQL: every statement is owned by a repository method
+// of internal/store (PR-E2), and the low-level exec/query/queryRow helpers
+// stay unexported inside this package. A DomainTx is only created by
+// Store.WithDomainTx, runs on the single write connection under BEGIN
+// IMMEDIATE (the same discipline as WithImmediateTx) and converts SQLite
+// failures into the typed *store.Error kinds.
 type DomainTx struct {
 	q     querier
 	clock platform.Clock
@@ -97,12 +94,10 @@ func (s *Store) WithDomainTx(ctx context.Context, fn func(tx *DomainTx) error) (
 	return nil
 }
 
-// DomainRead is a read-only handle for a domain package that owns its own
-// constant SQL text. It runs on the read-only pool (query_only), so it never
-// takes the single write connection or blocks writers.
-//
-// Callers must pass constant query strings with bound parameters, never SQL
-// assembled from request input.
+// DomainRead is a read-only handle passed to domain packages. Like DomainTx
+// it exposes only typed repository methods; query/queryRow stay unexported.
+// It runs on the read-only pool (query_only), so it never takes the single
+// write connection or blocks writers.
 type DomainRead struct {
 	q querier
 }
@@ -115,9 +110,9 @@ func (s *Store) WithDomainRead(ctx context.Context, fn func(rx *DomainRead) erro
 	return fn(&DomainRead{q: s.read})
 }
 
-// Query runs a parameterized read query and calls fn once per row with a
+// query runs a parameterized read query and calls fn once per row with a
 // scan function that binds the row into the given destinations.
-func (r *DomainRead) Query(ctx context.Context, query string, args []any, fn func(scan func(dest ...any) error) error) error {
+func (r *DomainRead) query(ctx context.Context, query string, args []any, fn func(scan func(dest ...any) error) error) error {
 	if r == nil || r.q == nil {
 		return storeErr(KindInvalid, "domain read handle is not active")
 	}
@@ -137,9 +132,9 @@ func (r *DomainRead) Query(ctx context.Context, query string, args []any, fn fun
 	return nil
 }
 
-// QueryRow scans at most one row into dest. It returns found=false when the
+// queryRow scans at most one row into dest. It returns found=false when the
 // query produced no row.
-func (r *DomainRead) QueryRow(ctx context.Context, query string, args []any, dest ...any) (bool, error) {
+func (r *DomainRead) queryRow(ctx context.Context, query string, args []any, dest ...any) (bool, error) {
 	if r == nil || r.q == nil {
 		return false, storeErr(KindInvalid, "domain read handle is not active")
 	}
@@ -160,8 +155,8 @@ func (t *DomainTx) active() error {
 	return nil
 }
 
-// Exec runs one parameterized statement and returns the affected row count.
-func (t *DomainTx) Exec(ctx context.Context, query string, args ...any) (int64, error) {
+// exec runs one parameterized statement and returns the affected row count.
+func (t *DomainTx) exec(ctx context.Context, query string, args ...any) (int64, error) {
 	if err := t.active(); err != nil {
 		return 0, err
 	}
@@ -173,9 +168,9 @@ func (t *DomainTx) Exec(ctx context.Context, query string, args ...any) (int64, 
 	return n, nil
 }
 
-// Query runs a parameterized query and calls fn once per row with a scan
+// query runs a parameterized query and calls fn once per row with a scan
 // function that binds the row into the given destinations.
-func (t *DomainTx) Query(ctx context.Context, query string, args []any, fn func(scan func(dest ...any) error) error) error {
+func (t *DomainTx) query(ctx context.Context, query string, args []any, fn func(scan func(dest ...any) error) error) error {
 	if err := t.active(); err != nil {
 		return err
 	}
@@ -195,9 +190,9 @@ func (t *DomainTx) Query(ctx context.Context, query string, args []any, fn func(
 	return nil
 }
 
-// QueryRow scans at most one row into dest. It returns found=false when the
+// queryRow scans at most one row into dest. It returns found=false when the
 // query produced no row.
-func (t *DomainTx) QueryRow(ctx context.Context, query string, args []any, dest ...any) (bool, error) {
+func (t *DomainTx) queryRow(ctx context.Context, query string, args []any, dest ...any) (bool, error) {
 	if err := t.active(); err != nil {
 		return false, err
 	}

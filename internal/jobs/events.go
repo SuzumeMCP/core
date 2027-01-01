@@ -93,13 +93,13 @@ func (s *Service) Events(ctx context.Context, nodeID, jobID string, raw []byte) 
 			return jobErr("NP_TRN103", "events_max_bytes_per_job exceeded")
 		}
 		for _, ev := range fresh {
-			if _, ierr := tx.Exec(ctx, sqlEventInsert, j.ID, ev.Seq, ev.Type, nullStr(ev.Stream), ev.Encoding,
+			if _, ierr := tx.JobEventInsert(ctx, j.ID, ev.Seq, ev.Type, nullStr(ev.Stream), ev.Encoding,
 				nullStr(ev.Charset), ev.Data, nullStr(ev.MetaJSON), now); ierr != nil {
 				return ierr
 			}
 		}
 		if len(fresh) > 0 {
-			if _, uerr := tx.Exec(ctx, sqlAddEvents, addBytes, len(fresh), j.ID); uerr != nil {
+			if _, uerr := tx.JobAddEvents(ctx, addBytes, len(fresh), j.ID); uerr != nil {
 				return uerr
 			}
 		}
@@ -121,7 +121,7 @@ func (s *Service) Events(ctx context.Context, nodeID, jobID string, raw []byte) 
 
 func txEventMaxSeq(ctx context.Context, tx *store.DomainTx, jobID string) (int64, error) {
 	var max int64
-	if _, err := tx.QueryRow(ctx, sqlEventMaxSeq, []any{jobID}, &max); err != nil {
+	if _, err := tx.JobEventMaxSeq(ctx, jobID, &max); err != nil {
 		return 0, err
 	}
 	return max, nil
@@ -129,7 +129,7 @@ func txEventMaxSeq(ctx context.Context, tx *store.DomainTx, jobID string) (int64
 
 func txEventExists(ctx context.Context, tx *store.DomainTx, jobID string, seq int64) (bool, error) {
 	var got int64
-	return tx.QueryRow(ctx, sqlEventExists, []any{jobID, seq}, &got)
+	return tx.JobEventExists(ctx, jobID, seq, &got)
 }
 
 // parseEventBatch validates a POST /events body (all-or-nothing).
@@ -386,8 +386,8 @@ func (s *Service) Result(ctx context.Context, nodeID, jobID string, raw []byte) 
 		if parsed.lastFrameSeq >= 0 && parsed.lastFrameSeq <= 1000000000 {
 			lastFrame = int(parsed.lastFrameSeq)
 		}
-		if _, uerr := tx.Exec(ctx, sqlMarkResult, parsed.state, parsed.state, parsed.canonical,
-			nullStr(parsed.errorCode), now, framesSent, framesSent, lastFrame, lastFrame, j.ID); uerr != nil {
+		if _, uerr := tx.JobMarkResult(ctx, parsed.state, parsed.state, parsed.canonical,
+			nullStr(parsed.errorCode), now, framesSent, lastFrame, j.ID); uerr != nil {
 			return uerr
 		}
 		applied = true

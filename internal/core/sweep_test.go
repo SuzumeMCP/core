@@ -126,18 +126,6 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 	return &sweepEnv{t: t, ctx: ctx, clock: clock, st: st, app: app, files: filesSvc, jobs: jobSvc, logBuf: logBuf, data: data, uplDir: uplDir}
 }
 
-func (e *sweepEnv) count(query string, args ...any) int {
-	e.t.Helper()
-	var n int
-	if err := e.st.WithDomainRead(e.ctx, func(rx *store.DomainRead) error {
-		_, qerr := rx.QueryRow(e.ctx, query, args, &n)
-		return qerr
-	}); err != nil {
-		e.t.Fatalf("count query %q: %v", query, err)
-	}
-	return n
-}
-
 func (e *sweepEnv) putSettings(doc string) {
 	e.t.Helper()
 	cur, err := e.st.ConfigDocGet(e.ctx, "settings")
@@ -394,6 +382,12 @@ func TestSweepWithFakeClock(t *testing.T) {
 
 	// Table-driven assertions: expired / over-retention rows are gone and the
 	// unexpired / in-window rows stay.
+	withRead := func(t *testing.T, fn func(rx *store.DomainRead) error) {
+		t.Helper()
+		if err := e.st.WithDomainRead(ctx, fn); err != nil {
+			t.Fatalf("verify query: %v", err)
+		}
+	}
 	cases := []struct {
 		name  string
 		check func(t *testing.T)
@@ -410,8 +404,14 @@ func TestSweepWithFakeClock(t *testing.T) {
 			if _, err := os.Stat(oldUploadDir); !os.IsNotExist(err) {
 				t.Errorf("old upload temp dir still exists: %v", err)
 			}
-			if n := e.count(`SELECT COUNT(*) FROM upload_parts WHERE upload_id = ?`, upOld.ID); n != 0 {
-				t.Errorf("old upload_parts rows remain: %d", n)
+			var parts int64
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				parts, qerr = rx.UploadPartsCount(ctx, upOld.ID)
+				return qerr
+			})
+			if parts != 0 {
+				t.Errorf("old upload_parts rows remain: %d", parts)
 			}
 			st, er := e.files.Stats(ctx)
 			if er != nil {
@@ -426,113 +426,244 @@ func TestSweepWithFakeClock(t *testing.T) {
 			}
 		}},
 		{"oauth.pending_clients", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM oauth_clients WHERE client_id = 'cli_pending_old'`); n != 0 {
+			var pendingOld, fresh, core bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if pendingOld, qerr = rx.OAuthClientExists(ctx, "cli_pending_old"); qerr != nil {
+					return qerr
+				}
+				if fresh, qerr = rx.OAuthClientExists(ctx, "cli_pending_fresh"); qerr != nil {
+					return qerr
+				}
+				core, qerr = rx.OAuthClientExists(ctx, "cli_core")
+				return qerr
+			})
+			if pendingOld {
 				t.Errorf("expired pending client remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM oauth_clients WHERE client_id IN ('cli_pending_fresh','cli_core')`); n != 2 {
-				t.Errorf("in-window clients = %d, want 2", n)
+			if !fresh || !core {
+				t.Errorf("in-window clients (cli_pending_fresh, cli_core) must stay")
 			}
 		}},
 		{"oauth.unused_clients", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM oauth_clients WHERE client_id = 'cli_dcr_unused_old'`); n != 0 {
+			ids := []string{"cli_dcr_unused_old", "cli_dcr_unused_fresh", "cli_dcr_used", "cli_prereg_unused", "cli_cimd_unused", "cli_core"}
+			present := map[string]bool{}
+			withRead(t, func(rx *store.DomainRead) error {
+				for _, id := range ids {
+					ok, qerr := rx.OAuthClientExists(ctx, id)
+					if qerr != nil {
+						return qerr
+					}
+					present[id] = ok
+				}
+				return nil
+			})
+			if present["cli_dcr_unused_old"] {
 				t.Errorf("unused approved DCR client past 30 days remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM oauth_clients WHERE client_id IN
-				('cli_dcr_unused_fresh','cli_dcr_used','cli_prereg_unused','cli_cimd_unused','cli_core')`); n != 5 {
-				t.Errorf("clients that must stay = %d, want 5 (fresh / used DCR, pre-registered, CIMD, console)", n)
+			kept := 0
+			for _, id := range ids[1:] {
+				if present[id] {
+					kept++
+				}
+			}
+			if kept != 5 {
+				t.Errorf("clients that must stay = %d, want 5 (fresh / used DCR, pre-registered, CIMD, console)", kept)
 			}
 		}},
 		{"oauth.authorize_requests", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM oauth_authorize_requests WHERE request_id = 'oar_old'`); n != 0 {
+			var oldExists, recentExpired, freshIssued bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if oldExists, qerr = rx.AuthorizeRequestExists(ctx, "oar_old"); qerr != nil {
+					return qerr
+				}
+				if recentExpired, qerr = rx.AuthorizeRequestStatusIs(ctx, "oar_recent", "expired"); qerr != nil {
+					return qerr
+				}
+				freshIssued, qerr = rx.AuthorizeRequestStatusIs(ctx, "oar_fresh", "issued")
+				return qerr
+			})
+			if oldExists {
 				t.Errorf("request expired > 24h remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM oauth_authorize_requests WHERE request_id = 'oar_recent' AND status = 'expired'`); n != 1 {
+			if !recentExpired {
 				t.Errorf("recently expired request not marked expired")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM oauth_authorize_requests WHERE request_id = 'oar_fresh' AND status = 'issued'`); n != 1 {
+			if !freshIssued {
 				t.Errorf("fresh request must stay issued")
 			}
 		}},
 		{"oauth.auth_codes", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM oauth_auth_codes WHERE code_hash = 'code_old'`); n != 0 {
+			var oldExists, freshExists bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if oldExists, qerr = rx.AuthCodeExists(ctx, "code_old"); qerr != nil {
+					return qerr
+				}
+				freshExists, qerr = rx.AuthCodeExists(ctx, "code_fresh")
+				return qerr
+			})
+			if oldExists {
 				t.Errorf("auth code past expires_at+600 remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM oauth_auth_codes WHERE code_hash = 'code_fresh'`); n != 1 {
+			if !freshExists {
 				t.Errorf("fresh auth code was deleted")
 			}
 		}},
 		{"oauth.tokens", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM tokens WHERE id = 'tok_old'`); n != 0 {
+			var oldTok, oldFam, freshTok, freshFam bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if oldTok, qerr = rx.TokenExists(ctx, "tok_old"); qerr != nil {
+					return qerr
+				}
+				if oldFam, qerr = rx.TokenFamilyExists(ctx, "tf_old"); qerr != nil {
+					return qerr
+				}
+				if freshTok, qerr = rx.TokenExists(ctx, "tok_fresh"); qerr != nil {
+					return qerr
+				}
+				freshFam, qerr = rx.TokenFamilyExists(ctx, "tf_fresh")
+				return qerr
+			})
+			if oldTok {
 				t.Errorf("token past 30 days remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM token_families WHERE family_id = 'tf_old'`); n != 0 {
+			if oldFam {
 				t.Errorf("token family past 30 days remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM tokens WHERE id = 'tok_fresh'`); n != 1 {
+			if !freshTok {
 				t.Errorf("fresh token was deleted")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM token_families WHERE family_id = 'tf_fresh'`); n != 1 {
+			if !freshFam {
 				t.Errorf("fresh token family was deleted")
 			}
 		}},
 		{"oauth.nonces", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM nonces WHERE nonce_hash IN ('sig_old','sig_fresh')`); n != 1 {
-				t.Errorf("nonces remaining = %d, want only sig_fresh", n)
+			var sigOld, sigFresh, dpopOld, dpopFresh bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if sigOld, qerr = rx.NonceExists(ctx, "sig_old"); qerr != nil {
+					return qerr
+				}
+				if sigFresh, qerr = rx.NonceExists(ctx, "sig_fresh"); qerr != nil {
+					return qerr
+				}
+				if dpopOld, qerr = rx.DPoPNonceExists(ctx, "dpop_old"); qerr != nil {
+					return qerr
+				}
+				dpopFresh, qerr = rx.DPoPNonceExists(ctx, "dpop_fresh")
+				return qerr
+			})
+			if sigOld {
+				t.Errorf("expired nonce remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM nonces WHERE nonce_hash = 'sig_fresh'`); n != 1 {
+			if !sigFresh {
 				t.Errorf("fresh nonce was deleted")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM dpop_nonces WHERE nonce_hash = 'dpop_old'`); n != 0 {
+			if dpopOld {
 				t.Errorf("expired dpop nonce remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM dpop_nonces WHERE nonce_hash = 'dpop_fresh'`); n != 1 {
+			if !dpopFresh {
 				t.Errorf("fresh dpop nonce was deleted")
 			}
 		}},
 		{"console.sessions", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM console_sessions WHERE id = 'cs_old'`); n != 0 {
+			var csOld, rtOld, csFresh, rtFresh bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if csOld, qerr = rx.ConsoleSessionExists(ctx, "cs_old"); qerr != nil {
+					return qerr
+				}
+				if rtOld, qerr = rx.ReauthTokenExists(ctx, "rt_old"); qerr != nil {
+					return qerr
+				}
+				if csFresh, qerr = rx.ConsoleSessionExists(ctx, "cs_fresh"); qerr != nil {
+					return qerr
+				}
+				rtFresh, qerr = rx.ReauthTokenExists(ctx, "rt_fresh")
+				return qerr
+			})
+			if csOld {
 				t.Errorf("session past 7 days remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM reauth_tokens WHERE id = 'rt_old'`); n != 0 {
+			if rtOld {
 				t.Errorf("reauth token past 7 days remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM console_sessions WHERE id = 'cs_fresh'`); n != 1 {
+			if !csFresh {
 				t.Errorf("fresh session was deleted")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM reauth_tokens WHERE id = 'rt_fresh'`); n != 1 {
+			if !rtFresh {
 				t.Errorf("fresh reauth token was deleted")
 			}
 		}},
 		{"console.challenges", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM console_challenges WHERE id = 'chl_old'`); n != 0 {
+			var oldExists, freshExists bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if oldExists, qerr = rx.ConsoleChallengeExists(ctx, "chl_old"); qerr != nil {
+					return qerr
+				}
+				freshExists, qerr = rx.ConsoleChallengeExists(ctx, "chl_fresh")
+				return qerr
+			})
+			if oldExists {
 				t.Errorf("challenge past 7 days remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM console_challenges WHERE id = 'chl_fresh'`); n != 1 {
+			if !freshExists {
 				t.Errorf("fresh challenge was deleted")
 			}
 		}},
 		{"console.lockouts", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM auth_failures WHERE bucket = 'b_old'`); n != 0 {
+			var oldAF, freshAF, oldRC, freshRC bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if oldAF, qerr = rx.AuthFailureExists(ctx, "b_old"); qerr != nil {
+					return qerr
+				}
+				if freshAF, qerr = rx.AuthFailureExists(ctx, "b_fresh"); qerr != nil {
+					return qerr
+				}
+				if oldRC, qerr = rx.RateCounterWindowExists(ctx, now-86401); qerr != nil {
+					return qerr
+				}
+				freshRC, qerr = rx.RateCounterWindowExists(ctx, now-60)
+				return qerr
+			})
+			if oldAF {
 				t.Errorf("auth_failures older than 24h remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM auth_failures WHERE bucket = 'b_fresh'`); n != 1 {
+			if !freshAF {
 				t.Errorf("fresh auth_failures was deleted")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM rate_counters WHERE window_start = ?`, now-86401); n != 0 {
+			if oldRC {
 				t.Errorf("rate_counters older than 24h remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM rate_counters WHERE window_start = ?`, now-60); n != 1 {
+			if !freshRC {
 				t.Errorf("fresh rate_counters was deleted")
 			}
 		}},
 		{"nodes.pairings", func(t *testing.T) {
-			if n := e.count(`SELECT COUNT(*) FROM node_pairings WHERE pairing_id = 'pair_old'`); n != 0 {
+			var oldExists, freshCommitted, dueExpired bool
+			withRead(t, func(rx *store.DomainRead) error {
+				var qerr error
+				if oldExists, qerr = rx.PairingExists(ctx, "pair_old"); qerr != nil {
+					return qerr
+				}
+				if freshCommitted, qerr = rx.PairingStatusIs(ctx, "pair_fresh", "committed"); qerr != nil {
+					return qerr
+				}
+				dueExpired, qerr = rx.PairingStatusIs(ctx, "pair_due", "expired")
+				return qerr
+			})
+			if oldExists {
 				t.Errorf("terminal pairing past 24h remains")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM node_pairings WHERE pairing_id = 'pair_fresh' AND status = 'committed'`); n != 1 {
+			if !freshCommitted {
 				t.Errorf("fresh pairing must stay committed")
 			}
-			if n := e.count(`SELECT COUNT(*) FROM node_pairings WHERE pairing_id = 'pair_due' AND status = 'expired'`); n != 1 {
+			if !dueExpired {
 				t.Errorf("due pairing must become expired")
 			}
 		}},

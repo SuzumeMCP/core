@@ -10,32 +10,6 @@ import (
 	"github.com/SuzumeMCP/server/internal/store"
 )
 
-// Share link SQL.
-const (
-	shareColumns = `id, token_hash, file_id, max_hits, hits, max_total_bytes, transferred_bytes,
-		COALESCE(expires_at,0), COALESCE(revoked_at,0), created_by, created_at, COALESCE(last_hit_at,0)`
-
-	sqlShareInsert = `INSERT INTO share_links (id, token_hash, file_id, max_hits, hits, max_total_bytes,
-		transferred_bytes, expires_at, revoked_at, created_by, created_at, last_hit_at)
-		VALUES (?, ?, ?, ?, 0, ?, 0, ?, NULL, ?, ?, NULL)`
-	sqlShareByTokenHash = `SELECT ` + shareColumns + ` FROM share_links WHERE token_hash = ?`
-	sqlShareGet         = `SELECT ` + shareColumns + ` FROM share_links WHERE id = ?`
-	sqlShareList        = `SELECT ` + shareColumns + ` FROM share_links ORDER BY created_at DESC, id DESC LIMIT 500`
-	sqlShareRevoke      = `UPDATE share_links SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`
-
-	sqlShareConsumeHit = `UPDATE share_links SET hits = hits + 1, last_hit_at = ? WHERE id = ? AND hits < max_hits`
-	sqlShareAddBytes   = `UPDATE share_links SET transferred_bytes = transferred_bytes + ?, last_hit_at = ?
-		WHERE id = ? AND transferred_bytes + ? <= max_total_bytes`
-
-	sqlShareWindowInsert = `INSERT OR IGNORE INTO share_hit_windows
-		(token_hash, ip_hash, ua_hash, window_start, hit_consumed, updated_at) VALUES (?, ?, ?, ?, 0, ?)`
-	sqlShareWindowGet = `SELECT hit_consumed FROM share_hit_windows
-		WHERE token_hash = ? AND ip_hash = ? AND ua_hash = ? AND window_start = ?`
-	sqlShareWindowMark = `UPDATE share_hit_windows SET hit_consumed = 1, updated_at = ?
-		WHERE token_hash = ? AND ip_hash = ? AND ua_hash = ? AND window_start = ?`
-	sqlShareWindowPrune = `DELETE FROM share_hit_windows WHERE window_start < ?`
-)
-
 // Share is one share_links row.
 type Share struct {
 	ID               string
@@ -91,10 +65,28 @@ func scanShare(scan func(dest ...any) error) (Share, error) {
 	return sh, nil
 }
 
-func txShareOne(ctx context.Context, tx *store.DomainTx, query string, args []any) (Share, bool, error) {
+func txShareByID(ctx context.Context, tx *store.DomainTx, id string) (Share, bool, error) {
 	var sh Share
 	found := false
-	err := tx.Query(ctx, query, args, func(scan func(dest ...any) error) error {
+	err := tx.ShareGet(ctx, id, func(scan func(dest ...any) error) error {
+		v, serr := scanShare(scan)
+		if serr != nil {
+			return serr
+		}
+		sh = v
+		found = true
+		return nil
+	})
+	if err != nil {
+		return Share{}, false, err
+	}
+	return sh, found, nil
+}
+
+func txShareByTokenHash(ctx context.Context, tx *store.DomainTx, tokenHash string) (Share, bool, error) {
+	var sh Share
+	found := false
+	err := tx.ShareByTokenHash(ctx, tokenHash, func(scan func(dest ...any) error) error {
 		v, serr := scanShare(scan)
 		if serr != nil {
 			return serr
@@ -183,7 +175,7 @@ func (s *Service) CreateShare(ctx context.Context, in ShareCreateInput) (ShareVi
 	now := s.nowUnix()
 	var out ShareView
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		f, found, err := txFileOne(ctx, tx, sqlFileGet, []any{fileID})
+		f, found, err := txFileByID(ctx, tx, fileID)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -198,7 +190,7 @@ func (s *Service) CreateShare(ctx context.Context, in ShareCreateInput) (ShareVi
 		if ttl > 0 {
 			expires = now + ttl
 		}
-		if _, err := tx.Exec(ctx, sqlShareInsert, id, tokenHash, f.ID, maxHits, maxTotal, expires, in.CreatedBy, now); err != nil {
+		if _, err := tx.ShareInsert(ctx, id, tokenHash, f.ID, maxHits, maxTotal, expires, in.CreatedBy, now); err != nil {
 			return internalErr("files: insert share link failed")
 		}
 		sh := Share{
@@ -221,7 +213,7 @@ func (s *Service) CreateShare(ctx context.Context, in ShareCreateInput) (ShareVi
 func (s *Service) ListShares(ctx context.Context) ([]ShareView, *errors.Error) {
 	out := []ShareView{}
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		return tx.Query(ctx, sqlShareList, nil, func(scan func(dest ...any) error) error {
+		return tx.ShareList(ctx, func(scan func(dest ...any) error) error {
 			sh, err := scanShare(scan)
 			if err != nil {
 				return err
@@ -242,7 +234,7 @@ func (s *Service) RevokeShare(ctx context.Context, id string) (ShareView, *error
 	now := s.nowUnix()
 	var out ShareView
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		sh, found, err := txShareOne(ctx, tx, sqlShareGet, []any{id})
+		sh, found, err := txShareByID(ctx, tx, id)
 		if err != nil {
 			return internalErr("files: share lookup failed")
 		}
@@ -250,7 +242,7 @@ func (s *Service) RevokeShare(ctx context.Context, id string) (ShareView, *error
 			return errCode("SV_SHR301", "share link does not exist")
 		}
 		if sh.RevokedAt == 0 {
-			if _, err := tx.Exec(ctx, sqlShareRevoke, now, id); err != nil {
+			if _, err := tx.ShareRevoke(ctx, now, id); err != nil {
 				return internalErr("files: revoke share failed")
 			}
 			sh.RevokedAt = now
@@ -343,7 +335,7 @@ func (s *Service) ValidateShare(ctx context.Context, token string) (ShareHitResu
 	now := s.nowUnix()
 	var out ShareHitResult
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		sh, found, err := txShareOne(ctx, tx, sqlShareByTokenHash, []any{tokenHash})
+		sh, found, err := txShareByTokenHash(ctx, tx, tokenHash)
 		if err != nil {
 			return internalErr("files: share lookup failed")
 		}
@@ -356,7 +348,7 @@ func (s *Service) ValidateShare(ctx context.Context, token string) (ShareHitResu
 		if sh.ExpiresAt > 0 && sh.ExpiresAt <= now {
 			return errCode("SV_SHR302", "share link expired")
 		}
-		f, ffound, ferr := txFileOne(ctx, tx, sqlFileGet, []any{sh.FileID})
+		f, ffound, ferr := txFileByID(ctx, tx, sh.FileID)
 		if ferr != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -418,7 +410,7 @@ func (s *Service) CountShareHit(ctx context.Context, in ShareHitInput) (ShareHit
 	window := (now / shareWindowSec) * shareWindowSec
 	var out ShareHitResult
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		sh, found, err := txShareOne(ctx, tx, sqlShareByTokenHash, []any{tokenHash})
+		sh, found, err := txShareByTokenHash(ctx, tx, tokenHash)
 		if err != nil {
 			return internalErr("files: share lookup failed")
 		}
@@ -431,7 +423,7 @@ func (s *Service) CountShareHit(ctx context.Context, in ShareHitInput) (ShareHit
 		if sh.ExpiresAt > 0 && sh.ExpiresAt <= now {
 			return errCode("SV_SHR302", "share link expired")
 		}
-		f, ffound, ferr := txFileOne(ctx, tx, sqlFileGet, []any{sh.FileID})
+		f, ffound, ferr := txFileByID(ctx, tx, sh.FileID)
 		if ferr != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -452,31 +444,31 @@ func (s *Service) CountShareHit(ctx context.Context, in ShareHitInput) (ShareHit
 			return errCode("SV_SHR304", "share link byte budget exceeded")
 		}
 		// Layer 1: one hit per (token, IP, UA) 30-second window.
-		_, _ = tx.Exec(ctx, sqlShareWindowPrune, now-2*shareWindowSec)
-		if _, err := tx.Exec(ctx, sqlShareWindowInsert, tokenHash, ipHash, uaHash, window, now); err != nil {
+		_, _ = tx.ShareWindowPrune(ctx, now-2*shareWindowSec)
+		if _, err := tx.ShareWindowInsert(ctx, tokenHash, ipHash, uaHash, window, now); err != nil {
 			return internalErr("files: insert hit window failed")
 		}
 		var consumed int
-		foundWin, werr := tx.QueryRow(ctx, sqlShareWindowGet, []any{tokenHash, ipHash, uaHash, window}, &consumed)
+		foundWin, werr := tx.ShareWindowGet(ctx, tokenHash, ipHash, uaHash, window, &consumed)
 		if werr != nil || !foundWin {
 			return internalErr("files: read hit window failed")
 		}
 		if consumed == 0 {
-			n, cerr := tx.Exec(ctx, sqlShareConsumeHit, now, sh.ID)
+			n, cerr := tx.ShareConsumeHit(ctx, now, sh.ID)
 			if cerr != nil {
 				return internalErr("files: consume share hit failed")
 			}
 			if n == 0 {
 				return errCode("SV_SHR304", "share link max_hits reached")
 			}
-			if _, merr := tx.Exec(ctx, sqlShareWindowMark, now, tokenHash, ipHash, uaHash, window); merr != nil {
+			if _, merr := tx.ShareWindowMark(ctx, now, tokenHash, ipHash, uaHash, window); merr != nil {
 				return internalErr("files: mark hit window failed")
 			}
 			sh.Hits++
 			out.Hits = sh.Hits
 		}
 		if in.SegLen > 0 {
-			n, berr := tx.Exec(ctx, sqlShareAddBytes, in.SegLen, now, sh.ID, in.SegLen)
+			n, berr := tx.ShareAddBytes(ctx, in.SegLen, now, sh.ID)
 			if berr != nil {
 				return internalErr("files: add transferred bytes failed")
 			}
@@ -490,7 +482,7 @@ func (s *Service) CountShareHit(ctx context.Context, in ShareHitInput) (ShareHit
 			out.Counted = true
 		}
 		// Re-read the committed counters for an exact result.
-		if cur, ok, rerr := txShareOne(ctx, tx, sqlShareGet, []any{sh.ID}); rerr == nil && ok {
+		if cur, ok, rerr := txShareByID(ctx, tx, sh.ID); rerr == nil && ok {
 			out.Hits = cur.Hits
 			out.TransferredBytes = cur.TransferredBytes
 			out.MaxHits = cur.MaxHits
@@ -515,7 +507,7 @@ func (s *Service) PruneShareHitWindows(ctx context.Context) (int64, *errors.Erro
 	now := s.nowUnix()
 	var deleted int64
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		n, err := tx.Exec(ctx, sqlShareWindowPrune, now-2*shareWindowSec)
+		n, err := tx.ShareWindowPrune(ctx, now-2*shareWindowSec)
 		if err != nil {
 			return internalErr("files: prune share hit windows failed")
 		}
@@ -532,7 +524,7 @@ func (s *Service) PruneShareHitWindows(ctx context.Context) (int64, *errors.Erro
 func (s *Service) GetShare(ctx context.Context, id string) (ShareView, *errors.Error) {
 	var out ShareView
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		sh, found, err := txShareOne(ctx, tx, sqlShareGet, []any{id})
+		sh, found, err := txShareByID(ctx, tx, id)
 		if err != nil {
 			return internalErr("files: share lookup failed")
 		}

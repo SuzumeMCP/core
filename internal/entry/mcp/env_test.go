@@ -111,8 +111,7 @@ func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv 
 
 	const nodeID = "node_n1"
 	if err := st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO nodes (node_id, name, platform, verified_protocol_major, verified_protocol_minor, verified_protocol_patch, status, auto_approve_pending, paired_at)
-			VALUES (?, 'node-n1', 'windows', 0, 2, 0, 'active', 1, ?)`, nodeID, now)
+		_, err := tx.NodeInsert(ctx, nodeID, "node-n1", "windows", 0, 2, 0, "active", 1, now)
 		return err
 	}); err != nil {
 		t.Fatalf("seed node: %v", err)

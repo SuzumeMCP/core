@@ -50,7 +50,7 @@ func scanMail(scan func(dest ...any) error) (Mail, error) {
 func txGetMail(ctx context.Context, tx *store.DomainTx, id string) (Mail, bool, error) {
 	var m Mail
 	var toJSON, notifyJSON, refsJSON, threadID string
-	found, err := tx.QueryRow(ctx, sqlMailGet, []any{id}, &m.ID, &m.From, &toJSON, &m.Subject, &m.Body, &m.Urgency,
+	found, err := tx.MailGet(ctx, id, &m.ID, &m.From, &toJSON, &m.Subject, &m.Body, &m.Urgency,
 		&notifyJSON, &refsJSON, &threadID, &m.CreatedAt)
 	if err != nil || !found {
 		return Mail{}, found, err
@@ -173,7 +173,7 @@ func (s *Service) sendMail(ctx context.Context, senderID string, in SendMailInpu
 		// Recipients must exist and be able to receive (active).
 		for _, r := range recipients {
 			var status string
-			found, qerr := tx.QueryRow(ctx, sqlPrincipalStatus, []any{r}, &status)
+			found, qerr := tx.PrincipalStatus(ctx, r, &status)
 			if qerr != nil {
 				return qerr
 			}
@@ -207,12 +207,12 @@ func (s *Service) sendMail(ctx context.Context, senderID string, in SendMailInpu
 		if re := rateLimit(ctx, tx, "board.mail:"+senderID, RateLimitMail, now); re != nil {
 			return re
 		}
-		if _, ierr := tx.Exec(ctx, sqlMailInsert, mailID, senderID, string(toJSON), in.Subject, in.Body, urgency,
+		if _, ierr := tx.MailInsert(ctx, mailID, senderID, string(toJSON), in.Subject, in.Body, urgency,
 			nullIfEmpty(notifyJSON), nullIfEmpty(refsJSON), nullIfEmpty(threadID), now); ierr != nil {
 			return ierr
 		}
 		for _, attID := range in.AttachmentIDs {
-			if _, lerr := tx.Exec(ctx, sqlAttachmentLink, mailID, attID); lerr != nil {
+			if _, lerr := tx.AttachmentLink(ctx, mailID, attID); lerr != nil {
 				return lerr
 			}
 		}
@@ -279,7 +279,7 @@ func (s *Service) listMail(ctx context.Context, principalID string, limit int, a
 	now := s.nowUnix()
 	_ = now
 	err := s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
-		return rx.Query(ctx, sqlMailListAll, []any{1000}, func(scan func(dest ...any) error) error {
+		return rx.MailListAll(ctx, 1000, func(scan func(dest ...any) error) error {
 			m, serr := scanMail(scan)
 			if serr != nil {
 				return serr
@@ -314,7 +314,7 @@ func (s *Service) attachIDsToMails(ctx context.Context, mails []Mail, _ bool) er
 	return s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
 		for i := range mails {
 			var ids []string
-			if err := rx.Query(ctx, sqlAttachmentListByMail, []any{mails[i].ID}, func(scan func(dest ...any) error) error {
+			if err := rx.AttachmentListByMail(ctx, mails[i].ID, func(scan func(dest ...any) error) error {
 				var id string
 				if err := scan(&id); err != nil {
 					return err
@@ -352,7 +352,7 @@ func (s *Service) getMail(ctx context.Context, principalID, id string, console b
 	var found bool
 	err := s.st.WithDomainRead(ctx, func(rx *store.DomainRead) error {
 		var qerr error
-		found, qerr = rx.QueryRow(ctx, sqlMailGet, []any{id}, &m.ID, &m.From, &toJSON, &m.Subject, &m.Body, &m.Urgency,
+		found, qerr = rx.MailGet(ctx, id, &m.ID, &m.From, &toJSON, &m.Subject, &m.Body, &m.Urgency,
 			&notifyJSON, &refsJSON, &threadID, &m.CreatedAt)
 		return qerr
 	})
@@ -418,7 +418,7 @@ func (s *Service) deleteMail(ctx context.Context, principalID, id string, consol
 		if !console && m.From != principalID && !s.allowModerate(ctx, principalID) {
 			return boardDenied().WithDetail("only the sender can delete this message")
 		}
-		if _, derr := tx.Exec(ctx, sqlMailSoftDelete, now, id); derr != nil {
+		if _, derr := tx.MailSoftDelete(ctx, now, id); derr != nil {
 			return derr
 		}
 		_, eerr := s.ev.PublishTx(ctx, tx, events.PublishInput{

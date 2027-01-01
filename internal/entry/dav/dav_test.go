@@ -188,12 +188,10 @@ func newDAVEnv(t *testing.T, mods ...func(*davEnvOpts)) *davEnv {
 		// Active nodes with one declared mount each.
 		if err := st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
 			for _, id := range []string{"node_ok", "node_hidden"} {
-				if _, err := tx.Exec(ctx, `INSERT INTO nodes (node_id, name, verified_protocol_major, verified_protocol_minor, verified_protocol_patch, status, paired_at)
-					VALUES (?, ?, 0, 2, 0, 'active', ?)`, id, id, now); err != nil {
+				if _, err := tx.NodeInsert(ctx, id, id, "", 0, 2, 0, "active", 0, now); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `INSERT INTO node_mounts (node_id, mount, path_style, case_sensitive, access, supports_if_match, supports_symlinks, declared_at)
-					VALUES (?, '/c', 'posix', 1, 'ro', 1, 0, ?)`, id, now); err != nil {
+				if _, err := tx.NodeMountInsert(ctx, id, "/c", "posix", 1, "ro", 1, 0, now); err != nil {
 					return err
 				}
 			}
@@ -485,8 +483,7 @@ func TestDAVAuthorizationNonLeakAndParentListing(t *testing.T) {
 	// A mail attachment (not a files-table entry) must never appear in /dav/.
 	origin := e.write("/server/origin.txt", "att")
 	if err := e.st.WithDomainTx(e.ctx, func(tx *store.DomainTx) error {
-		_, err := tx.Exec(e.ctx, `INSERT INTO attachments (id, owner_id, blob_sha256, filename, mime_type, size, created_at)
-			VALUES ('att_1', 'owner_1', ?, 'mail-attachment.txt', 'text/plain', 4, 1)`, origin.BlobSHA256)
+		_, err := tx.AttachmentInsert(e.ctx, "att_1", "owner_1", origin.BlobSHA256, "mail-attachment.txt", "text/plain", 4, nil, nil, 1)
 		return err
 	}); err != nil {
 		t.Fatalf("seed attachment: %v", err)
@@ -640,20 +637,18 @@ func TestDAVAuthorizationNonLeakAndParentListing(t *testing.T) {
 	}
 	// Denial is recorded in the audit log without path or node_id.
 	var auditCount int
-	if err := e.st.WithDomainTx(e.ctx, func(tx *store.DomainTx) error {
-		return tx.Query(e.ctx, `SELECT detail_json FROM audit_logs WHERE action = ?`, []any{audit.ActionDAVAccessDenied}, func(scan func(dest ...any) error) error {
-			var d string
-			if err := scan(&d); err != nil {
-				return err
-			}
-			auditCount++
-			if strings.Contains(d, "secret") || strings.Contains(d, "node_hidden") || strings.Contains(d, "private") {
-				t.Errorf("audit detail leaked path/node: %s", d)
-			}
-			return nil
-		})
-	}); err != nil {
+	auditRows, err := e.st.ListAuditLogs(e.ctx, 1000)
+	if err != nil {
 		t.Fatalf("query audit: %v", err)
+	}
+	for _, rec := range auditRows {
+		if rec.Action != audit.ActionDAVAccessDenied {
+			continue
+		}
+		auditCount++
+		if strings.Contains(rec.DetailJSON, "secret") || strings.Contains(rec.DetailJSON, "node_hidden") || strings.Contains(rec.DetailJSON, "private") {
+			t.Errorf("audit detail leaked path/node: %s", rec.DetailJSON)
+		}
 	}
 	if auditCount == 0 {
 		t.Errorf("no dav.access_denied audit record written")
@@ -774,25 +769,23 @@ func TestDAVBasicAuthHTTPSRateLimitAndNoBearer(t *testing.T) {
 	// The lock is recorded in auth_failures kind dav_basic on both axes, and
 	// the failed attempts are counted in rate_counters.
 	var failures, counters int
-	if err := e.st.WithDomainTx(e.ctx, func(tx *store.DomainTx) error {
-		if err := tx.Query(e.ctx, `SELECT bucket FROM auth_failures WHERE kind = 'dav_basic'`, nil, func(scan func(dest ...any) error) error {
-			var b string
-			if err := scan(&b); err != nil {
-				return err
-			}
+	if err := e.st.WithDomainRead(e.ctx, func(rx *store.DomainRead) error {
+		buckets, qerr := rx.AuthFailureBucketsByKind(e.ctx, "dav_basic")
+		if qerr != nil {
+			return qerr
+		}
+		for _, b := range buckets {
 			failures++
 			if !strings.HasPrefix(b, "dav_basic|ip|") && !strings.HasPrefix(b, "dav_basic|user|") {
 				t.Errorf("unexpected bucket %q", b)
 			}
-			return nil
-		}); err != nil {
-			return err
 		}
-		return tx.Query(e.ctx, `SELECT bucket FROM rate_counters WHERE bucket LIKE 'dav.basic.fail:%'`, nil, func(scan func(dest ...any) error) error {
-			counters++
-			var b string
-			return scan(&b)
-		})
+		countersList, qerr := rx.RateCounterBucketsByPrefix(e.ctx, "dav.basic.fail:")
+		if qerr != nil {
+			return qerr
+		}
+		counters = len(countersList)
+		return nil
 	}); err != nil {
 		t.Fatalf("query auth_failures: %v", err)
 	}

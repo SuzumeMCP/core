@@ -64,9 +64,10 @@ func TestExpireUploadsReleasesReservationAndRemovesTempFiles(t *testing.T) {
 	if _, err := os.Stat(uploadDir); !os.IsNotExist(err) {
 		t.Fatalf("temp upload dir still exists after expiry: %v", err)
 	}
-	var parts int
+	var parts int64
 	if err := e.st.WithDomainRead(e.ctx, func(rx *store.DomainRead) error {
-		_, qerr := rx.QueryRow(e.ctx, `SELECT COUNT(*) FROM upload_parts WHERE upload_id = ?`, []any{upA.ID}, &parts)
+		var qerr error
+		parts, qerr = rx.UploadPartsCount(e.ctx, upA.ID)
 		return qerr
 	}); err != nil {
 		t.Fatalf("count upload_parts: %v", err)
@@ -107,7 +108,7 @@ func TestPruneShareHitWindows(t *testing.T) {
 	seed := func(windowStart int64, ua string) {
 		t.Helper()
 		if err := e.st.WithDomainTx(e.ctx, func(tx *store.DomainTx) error {
-			_, xerr := tx.Exec(e.ctx, sqlShareWindowInsert, "tok_hash", "ip_hash", ua, windowStart, now)
+			_, xerr := tx.ShareWindowInsert(e.ctx, "tok_hash", "ip_hash", ua, windowStart, now)
 			return xerr
 		}); err != nil {
 			t.Fatalf("seed share_hit_windows: %v", err)
@@ -123,13 +124,22 @@ func TestPruneShareHitWindows(t *testing.T) {
 	if deleted != 1 {
 		t.Fatalf("deleted = %d, want 1", deleted)
 	}
-	var oldCount, keptCount int
+	var oldCount, keptCount int64
 	if err := e.st.WithDomainRead(e.ctx, func(rx *store.DomainRead) error {
-		if _, qerr := rx.QueryRow(e.ctx, `SELECT COUNT(*) FROM share_hit_windows WHERE ua_hash = ?`, []any{"ua_old"}, &oldCount); qerr != nil {
+		var qerr error
+		if oldCount, qerr = rx.ShareWindowCountByUA(e.ctx, "ua_old"); qerr != nil {
 			return qerr
 		}
-		_, qerr := rx.QueryRow(e.ctx, `SELECT COUNT(*) FROM share_hit_windows WHERE ua_hash IN ('ua_edge','ua_current')`, nil, &keptCount)
-		return qerr
+		edge, qerr := rx.ShareWindowCountByUA(e.ctx, "ua_edge")
+		if qerr != nil {
+			return qerr
+		}
+		cur, qerr := rx.ShareWindowCountByUA(e.ctx, "ua_current")
+		if qerr != nil {
+			return qerr
+		}
+		keptCount = edge + cur
+		return nil
 	}); err != nil {
 		t.Fatalf("count share_hit_windows: %v", err)
 	}

@@ -27,7 +27,7 @@ func (s *Service) LatestByPath(ctx context.Context, rawPath string) (File, bool,
 		found bool
 	)
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		f, ok, err := txFileOne(ctx, tx, sqlFileLatestByName, []any{folder, name})
+		f, ok, err := txFileLatestByName(ctx, tx, folder, name)
 		if err != nil {
 			return internalErr("files: file lookup failed")
 		}
@@ -61,7 +61,7 @@ func (s *Service) Mkdir(ctx context.Context, principalID, rawPath string, parent
 			}
 			return nil
 		}
-		if _, err := tx.Exec(ctx, sqlFolderEnsure, norm, principalID, now); err != nil {
+		if _, err := tx.FolderEnsure(ctx, norm, principalID, now); err != nil {
 			return internalErr("files: folder creation failed")
 		}
 		return nil

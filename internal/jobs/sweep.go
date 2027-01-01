@@ -54,7 +54,7 @@ func (s *Service) Sweep(ctx context.Context) (SweepResult, *errors.Error) {
 		if rerr != nil {
 			return rerr
 		}
-		ids, serr := txIDsForQuery(ctx, tx, sqlSweepFinishedJobs, []any{cutoff})
+		ids, serr := tx.JobSweepFinishedIDs(ctx, cutoff)
 		if serr != nil {
 			return serr
 		}
@@ -62,15 +62,15 @@ func (s *Service) Sweep(ctx context.Context) (SweepResult, *errors.Error) {
 			if err := txReleaseLock(ctx, tx, id); err != nil {
 				return err
 			}
-			if _, derr := tx.Exec(ctx, sqlSweepDeleteJob, id); derr != nil {
+			if _, derr := tx.JobSweepDeleteJob(ctx, id); derr != nil {
 				return derr
 			}
 		}
-		locks, lkerr := tx.Exec(ctx, sqlSweepExpiredLocks, now)
+		locks, lkerr := tx.JobSweepExpiredLocks(ctx, now)
 		if lkerr != nil {
 			return lkerr
 		}
-		idem, ierr := tx.Exec(ctx, sqlSweepExpiredIdemKey, now)
+		idem, ierr := tx.JobSweepExpiredIdemKeys(ctx, now)
 		if ierr != nil {
 			return ierr
 		}

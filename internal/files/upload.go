@@ -14,33 +14,6 @@ import (
 	"github.com/SuzumeMCP/server/internal/store"
 )
 
-// Upload SQL.
-const (
-	uploadColumns = `id, principal_id, declared_size, COALESCE(sha256,''), received_bytes, next_part,
-		status, reserved_bytes, created_at, updated_at, expires_at`
-
-	sqlUploadInsert = `INSERT INTO uploads (id, principal_id, declared_size, sha256, received_bytes,
-		next_part, status, reserved_bytes, created_at, updated_at, expires_at)
-		VALUES (?, ?, ?, ?, 0, 1, 'open', ?, ?, ?, ?)`
-	sqlUploadGet  = `SELECT ` + uploadColumns + ` FROM uploads WHERE id = ?`
-	sqlUploadList = `SELECT ` + uploadColumns + ` FROM uploads
-		WHERE (? = '' OR status = ?) ORDER BY created_at DESC, id DESC LIMIT 500`
-	sqlUploadPartInsert = `INSERT INTO upload_parts (upload_id, part_no, offset, size, sha256, temp_path, received_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`
-	sqlUploadPartsList = `SELECT part_no, offset, size, sha256, temp_path FROM upload_parts
-		WHERE upload_id = ? ORDER BY part_no`
-	sqlUploadAdvance = `UPDATE uploads SET received_bytes = received_bytes + ?, next_part = next_part + 1,
-		updated_at = ? WHERE id = ? AND status = 'open' AND next_part = ? AND received_bytes = ?`
-	sqlUploadComplete = `UPDATE uploads SET status = 'completed', sha256 = ?, received_bytes = ?,
-		updated_at = ? WHERE id = ? AND status = 'open'`
-	sqlUploadAbort     = `UPDATE uploads SET status = 'aborted', updated_at = ? WHERE id = ? AND status = 'open'`
-	sqlUploadExpire    = `UPDATE uploads SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'open'`
-	sqlUploadPartsDel  = `DELETE FROM upload_parts WHERE upload_id = ?`
-	sqlUploadExpireDue = `UPDATE uploads SET status = 'expired', updated_at = ?
-		WHERE status = 'open' AND expires_at <= ?`
-	sqlUploadExpiredIDs = `SELECT id FROM uploads WHERE status = 'expired' AND updated_at = ?`
-)
-
 // Upload is one uploads row.
 type Upload struct {
 	ID            string
@@ -117,10 +90,10 @@ func scanUpload(scan func(dest ...any) error) (Upload, error) {
 	return u, nil
 }
 
-func txUploadOne(ctx context.Context, tx *store.DomainTx, query string, args []any) (Upload, bool, error) {
+func txUploadByID(ctx context.Context, tx *store.DomainTx, id string) (Upload, bool, error) {
 	var u Upload
 	found := false
-	err := tx.Query(ctx, query, args, func(scan func(dest ...any) error) error {
+	err := tx.UploadGet(ctx, id, func(scan func(dest ...any) error) error {
 		v, serr := scanUpload(scan)
 		if serr != nil {
 			return serr
@@ -209,7 +182,7 @@ func (s *Service) CreateUpload(ctx context.Context, in UploadCreateInput) (Uploa
 		if sha != "" {
 			shaArg = sha
 		}
-		if _, err := tx.Exec(ctx, sqlUploadInsert, id, in.PrincipalID, in.DeclaredSize, shaArg,
+		if _, err := tx.UploadInsert(ctx, id, in.PrincipalID, in.DeclaredSize, shaArg,
 			in.DeclaredSize, now, now, expires); err != nil {
 			return internalErr("files: insert upload failed")
 		}
@@ -233,7 +206,7 @@ func (s *Service) GetUpload(ctx context.Context, id string) (UploadView, *errors
 	}
 	var out UploadView
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		u, found, err := txUploadOne(ctx, tx, sqlUploadGet, []any{id})
+		u, found, err := txUploadByID(ctx, tx, id)
 		if err != nil {
 			return internalErr("files: upload lookup failed")
 		}
@@ -259,7 +232,7 @@ func (s *Service) ListUploads(ctx context.Context, status string) ([]UploadView,
 	}
 	out := []UploadView{}
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		return tx.Query(ctx, sqlUploadList, []any{status, status}, func(scan func(dest ...any) error) error {
+		return tx.UploadList(ctx, status, func(scan func(dest ...any) error) error {
 			u, err := scanUpload(scan)
 			if err != nil {
 				return err
@@ -278,10 +251,10 @@ func (s *Service) ListUploads(ctx context.Context, status string) ([]UploadView,
 // removes its parts rows. The caller cleans the temp directory afterwards.
 func expireIfDueTx(ctx context.Context, tx *store.DomainTx, u Upload, now int64) (bool, error) {
 	if u.Status == "open" && u.ExpiresAt <= now {
-		if _, err := tx.Exec(ctx, sqlUploadExpire, now, u.ID); err != nil {
+		if _, err := tx.UploadExpire(ctx, now, u.ID); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, sqlUploadPartsDel, u.ID); err != nil {
+		if _, err := tx.UploadPartsDelete(ctx, u.ID); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -309,7 +282,7 @@ func (s *Service) PutUploadPart(ctx context.Context, in UploadPartInput) (Upload
 	var snap Upload
 	expired := false
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		u, found, err := txUploadOne(ctx, tx, sqlUploadGet, []any{in.UploadID})
+		u, found, err := txUploadByID(ctx, tx, in.UploadID)
 		if err != nil {
 			return internalErr("files: upload lookup failed")
 		}
@@ -413,7 +386,7 @@ func (s *Service) PutUploadPart(ctx context.Context, in UploadPartInput) (Upload
 	var out UploadView
 	commitNow := s.nowUnix()
 	txe = s.withTx(ctx, func(tx *store.DomainTx) error {
-		u, found, err := txUploadOne(ctx, tx, sqlUploadGet, []any{in.UploadID})
+		u, found, err := txUploadByID(ctx, tx, in.UploadID)
 		if err != nil {
 			return internalErr("files: upload lookup failed")
 		}
@@ -429,14 +402,14 @@ func (s *Service) PutUploadPart(ctx context.Context, in UploadPartInput) (Upload
 		if u.Status != "open" {
 			return errCode("AP_UPL301", "upload session is not open")
 		}
-		n, aerr := tx.Exec(ctx, sqlUploadAdvance, partSize, commitNow, u.ID, u.NextPart, u.ReceivedBytes)
+		n, aerr := tx.UploadAdvance(ctx, partSize, commitNow, u.ID, u.NextPart, u.ReceivedBytes)
 		if aerr != nil {
 			return internalErr("files: advance upload failed")
 		}
 		if n == 0 {
 			return errCode("AP_UPL101", "part order changed concurrently")
 		}
-		if _, perr := tx.Exec(ctx, sqlUploadPartInsert, u.ID, in.PartNo, u.ReceivedBytes, partSize,
+		if _, perr := tx.UploadPartInsert(ctx, u.ID, in.PartNo, u.ReceivedBytes, partSize,
 			partSHA, partRel, commitNow); perr != nil {
 			return internalErr("files: insert upload part failed")
 		}
@@ -470,7 +443,7 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 	alreadyCompleted := false
 	var expired bool
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		u, found, err := txUploadOne(ctx, tx, sqlUploadGet, []any{uploadID})
+		u, found, err := txUploadByID(ctx, tx, uploadID)
 		if err != nil {
 			return internalErr("files: upload lookup failed")
 		}
@@ -494,7 +467,7 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 		if u.ReceivedBytes != u.DeclaredSize {
 			return errCode("AP_UPL101", "upload is incomplete")
 		}
-		if err := tx.Query(ctx, sqlUploadPartsList, []any{uploadID}, func(scan func(dest ...any) error) error {
+		if err := tx.UploadPartsList(ctx, uploadID, func(scan func(dest ...any) error) error {
 			var p UploadPart
 			if serr := scan(&p.PartNo, &p.Offset, &p.Size, &p.SHA256, &p.TempPath); serr != nil {
 				return serr
@@ -586,8 +559,8 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 		_ = bRoot.Remove(tmpRel)
 		// Failed uploads are aborted and their temp files removed.
 		_ = s.withTx(ctx, func(tx *store.DomainTx) error {
-			_, _ = tx.Exec(ctx, sqlUploadAbort, s.nowUnix(), uploadID)
-			_, _ = tx.Exec(ctx, sqlUploadPartsDel, uploadID)
+			_, _ = tx.UploadAbort(ctx, s.nowUnix(), uploadID)
+			_, _ = tx.UploadPartsDelete(ctx, uploadID)
 			return nil
 		})
 		s.cleanupUploadDir(uploadID)
@@ -601,8 +574,8 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 		// completion (SV_FIL104) and abort the upload like a checksum mismatch.
 		_ = bRoot.Remove(tmpRel)
 		_ = s.withTx(ctx, func(tx *store.DomainTx) error {
-			_, _ = tx.Exec(ctx, sqlUploadAbort, s.nowUnix(), uploadID)
-			_, _ = tx.Exec(ctx, sqlUploadPartsDel, uploadID)
+			_, _ = tx.UploadAbort(ctx, s.nowUnix(), uploadID)
+			_, _ = tx.UploadPartsDelete(ctx, uploadID)
 			return nil
 		})
 		s.cleanupUploadDir(uploadID)
@@ -610,21 +583,21 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 	}
 	commitNow := s.nowUnix()
 	txe = s.withTx(ctx, func(tx *store.DomainTx) error {
-		u, found, err := txUploadOne(ctx, tx, sqlUploadGet, []any{uploadID})
+		u, found, err := txUploadByID(ctx, tx, uploadID)
 		if err != nil || !found {
 			return errCode("AP_UPL301", "upload session does not exist")
 		}
 		if u.Status != "open" {
 			return errCode("AP_UPL301", "upload session is not open")
 		}
-		n, cerr := tx.Exec(ctx, sqlUploadComplete, sum, cw.n, commitNow, uploadID)
+		n, cerr := tx.UploadComplete(ctx, sum, cw.n, commitNow, uploadID)
 		if cerr != nil {
 			return internalErr("files: complete upload failed")
 		}
 		if n == 0 {
 			return errCode("AP_UPL301", "upload session is not open")
 		}
-		if _, derr := tx.Exec(ctx, sqlUploadPartsDel, uploadID); derr != nil {
+		if _, derr := tx.UploadPartsDelete(ctx, uploadID); derr != nil {
 			return internalErr("files: clear upload parts failed")
 		}
 		if _, e := insertBlobTx(ctx, tx, sum, cw.n, commitNow, sett.StorageMaxBytes); e != nil {
@@ -656,7 +629,7 @@ func (s *Service) AbortUpload(ctx context.Context, uploadID string) (UploadView,
 	var out UploadView
 	cleanup := false
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		u, found, err := txUploadOne(ctx, tx, sqlUploadGet, []any{uploadID})
+		u, found, err := txUploadByID(ctx, tx, uploadID)
 		if err != nil {
 			return internalErr("files: upload lookup failed")
 		}
@@ -676,10 +649,10 @@ func (s *Service) AbortUpload(ctx context.Context, uploadID string) (UploadView,
 		case "completed":
 			return errCode("SV_REQ402", "upload session is already completed")
 		}
-		if _, err := tx.Exec(ctx, sqlUploadAbort, now, uploadID); err != nil {
+		if _, err := tx.UploadAbort(ctx, now, uploadID); err != nil {
 			return internalErr("files: abort upload failed")
 		}
-		if _, err := tx.Exec(ctx, sqlUploadPartsDel, uploadID); err != nil {
+		if _, err := tx.UploadPartsDelete(ctx, uploadID); err != nil {
 			return internalErr("files: clear upload parts failed")
 		}
 		u.Status = "aborted"
@@ -703,10 +676,10 @@ func (s *Service) ExpireUploads(ctx context.Context) ([]string, *errors.Error) {
 	now := s.nowUnix()
 	var expiredIDs []string
 	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
-		if _, err := tx.Exec(ctx, sqlUploadExpireDue, now, now); err != nil {
+		if _, err := tx.UploadExpireDue(ctx, now); err != nil {
 			return internalErr("files: expire due uploads failed")
 		}
-		return tx.Query(ctx, sqlUploadExpiredIDs, []any{now}, func(scan func(dest ...any) error) error {
+		return tx.UploadExpiredIDs(ctx, now, func(scan func(dest ...any) error) error {
 			var id string
 			if err := scan(&id); err != nil {
 				return err
@@ -720,7 +693,7 @@ func (s *Service) ExpireUploads(ctx context.Context) ([]string, *errors.Error) {
 	}
 	for _, id := range expiredIDs {
 		_ = s.withTx(ctx, func(tx *store.DomainTx) error {
-			_, _ = tx.Exec(ctx, sqlUploadPartsDel, id)
+			_, _ = tx.UploadPartsDelete(ctx, id)
 			return nil
 		})
 		s.cleanupUploadDir(id)

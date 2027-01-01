@@ -157,7 +157,7 @@ func isUniqueViolation(err error) bool {
 func rateLimit(ctx context.Context, tx *store.DomainTx, bucket string, limit int, now int64) *errors.Error {
 	windowStart := (now / RateWindowSec) * RateWindowSec
 	var count int64
-	if _, err := tx.QueryRow(ctx, sqlRateIncrement, []any{bucket, windowStart}, &count); err != nil {
+	if _, err := tx.RateIncrement(ctx, bucket, windowStart, &count); err != nil {
 		return internalErr("rate counter update failed")
 	}
 	if count > int64(limit) {
