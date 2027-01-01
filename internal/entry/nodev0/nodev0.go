@@ -65,17 +65,24 @@ type Options struct {
 	PreSignatureBodyMax int64
 	// MaxNonceRecords overrides snp.DefaultMaxNonces.
 	MaxNonceRecords int
+	// ReceiveTimeout is the receive read deadline of the streaming routes
+	// PUT /node/v0/jobs/{id}/content and POST /node/v0/jobs/{id}/live.
+	// Non-positive means httpapi.DefaultReceiveTimeout (60s); a body still
+	// being sent when the deadline fires answers a signed 408 NP_TRN102.
+	// Tests inject a short value.
+	ReceiveTimeout time.Duration
 }
 
 type service struct {
-	nodes       *nodes.Service
-	jobs        *jobs.Service
-	clock       platform.Clock
-	log         *slog.Logger
-	authority   string
-	bodyMax     int64
-	maxNonces   int
-	pollWaitSec int
+	nodes          *nodes.Service
+	jobs           *jobs.Service
+	clock          platform.Clock
+	log            *slog.Logger
+	authority      string
+	bodyMax        int64
+	maxNonces      int
+	pollWaitSec    int
+	receiveTimeout time.Duration
 }
 
 // Register adds the PR-10 /node/v0 routes to r.
@@ -84,14 +91,15 @@ func Register(r *httpapi.Router, opts Options) error {
 		return errors.New("nodev0: router and nodes service are required")
 	}
 	s := &service{
-		nodes:       opts.Nodes,
-		jobs:        opts.Jobs,
-		clock:       opts.Clock,
-		log:         opts.Logger,
-		authority:   strings.TrimSpace(opts.ExpectedAuthority),
-		bodyMax:     opts.PreSignatureBodyMax,
-		maxNonces:   opts.MaxNonceRecords,
-		pollWaitSec: nodes.DefaultPollWaitSec,
+		nodes:          opts.Nodes,
+		jobs:           opts.Jobs,
+		clock:          opts.Clock,
+		log:            opts.Logger,
+		authority:      strings.TrimSpace(opts.ExpectedAuthority),
+		bodyMax:        opts.PreSignatureBodyMax,
+		maxNonces:      opts.MaxNonceRecords,
+		pollWaitSec:    nodes.DefaultPollWaitSec,
+		receiveTimeout: opts.ReceiveTimeout,
 	}
 	if s.clock == nil {
 		s.clock = platform.RealClock{}

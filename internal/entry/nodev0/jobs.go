@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SuzumeMCP/server/internal/errors"
+	"github.com/SuzumeMCP/server/internal/httpapi"
 	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/snp"
 )
@@ -190,15 +191,25 @@ func (s *service) handleJobContentHead(w http.ResponseWriter, r *http.Request) {
 // body is streamed to a temp file, the signature is verified against its
 // SHA-256 digest, then the (decrypted when E2EE) plaintext chunk is stored.
 func (s *service) handleJobContentPut(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	binding := requestBinding(r)
 	limit := jobs.ChunkMaxBytes + e2eeOverhead + 1024
+	// Receive timeout: the chunk wire body must arrive within the read deadline
+	// (signed 408 NP_TRN102 when it does not). The expired deadline is left in
+	// place on timeout so net/http closes the connection without draining a
+	// stalled body.
+	r, finishReceive := httpapi.ArmReceiveDeadline(w, r, s.receiveTimeout)
+	timedOut := false
+	defer func() { finishReceive(timedOut) }()
 	tmpPath, sum, hasBody, se := s.streamBodyToTemp(r, limit)
 	if se != nil {
+		if se.Code == "NP_TRN102" {
+			timedOut = true
+		}
 		s.writeError(w, r, se, binding)
 		return
 	}
 	defer func() { _ = os.Remove(tmpPath) }()
+	ctx := r.Context()
 	auth, sbinding, ok := s.streamAuth(w, r, sum, hasBody)
 	if !ok {
 		return
@@ -311,15 +322,23 @@ func formatNodeRange(start, end, total int64) string {
 // frame envelope). The wire body is streamed to a temp file and verified
 // against its digest before the frame is parsed.
 func (s *service) handleJobLive(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	binding := requestBinding(r)
 	limit := jobs.FrameMaxBytes + e2eeOverhead + 1024
+	// Receive timeout: the live frame wire body must arrive within the read
+	// deadline (signed 408 NP_TRN102 when it does not).
+	r, finishReceive := httpapi.ArmReceiveDeadline(w, r, s.receiveTimeout)
+	timedOut := false
+	defer func() { finishReceive(timedOut) }()
 	tmpPath, sum, hasBody, se := s.streamBodyToTemp(r, limit)
 	if se != nil {
+		if se.Code == "NP_TRN102" {
+			timedOut = true
+		}
 		s.writeError(w, r, se, binding)
 		return
 	}
 	defer func() { _ = os.Remove(tmpPath) }()
+	ctx := r.Context()
 	auth, sbinding, ok := s.streamAuth(w, r, sum, hasBody)
 	if !ok {
 		return
@@ -427,7 +446,8 @@ func parseFrameSeq(raw string) (int64, *errors.Error) {
 // streamBodyToTemp streams the request wire body into a bounded temporary
 // file and returns its path, the SHA-256 of the wire bytes and whether a body
 // was present. A body above limit is 413 NP_TRN103 without unbounded
-// allocation.
+// allocation; a body that does not arrive within the receive read deadline is
+// 408 NP_TRN102.
 func (s *service) streamBodyToTemp(r *http.Request, limit int64) (string, []byte, bool, *errors.Error) {
 	if r.ContentLength > limit {
 		return "", nil, false, errors.New("NP_TRN103").WithDetail("request body limit is " + strconv.FormatInt(limit, 10) + " bytes")
@@ -448,6 +468,9 @@ func (s *service) streamBodyToTemp(r *http.Request, limit int64) (string, []byte
 	}
 	if err != nil {
 		_ = os.Remove(name)
+		if httpapi.IsReceiveTimeout(err) || httpapi.IsReceiveTimeout(r.Context().Err()) {
+			return "", nil, false, errors.New("NP_TRN102").WithDetail("request body was not received within the read deadline")
+		}
 		return "", nil, false, errors.New("NP_TRN101").WithDetail("request body could not be read")
 	}
 	if n > limit {
