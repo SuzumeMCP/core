@@ -819,3 +819,80 @@ func TestSignedBundleHookShape(t *testing.T) {
 	_ = fmt.Sprintf
 	_ = bytes.MinRead
 }
+
+// TestSNPSigningKeyMissingOrUndecryptableRefusesStartup covers H-01
+// acceptance 3 and 4 at the domain boundary: NewService never generates the
+// snp_server_p256 signing key. A missing key, a missing verified ActiveKey or
+// a row that cannot be decrypted with the configured KEK all fail closed, and
+// nothing is created, repaired or rotated.
+func TestSNPSigningKeyMissingOrUndecryptableRefusesStartup(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("no snp_server_p256 in the verified active keys", func(t *testing.T) {
+		env := newTestEnv(t, nil)
+		before, err := env.st.ListServerKeys(ctx)
+		if err != nil || len(before) != 3 {
+			t.Fatalf("initial server_keys = %d, %v", len(before), err)
+		}
+		broken := *env.keys
+		broken.SNPServerP256 = store.ActiveKey{}
+		_, err = NewService(Options{Store: env.st, Clock: env.clock, KEK: env.kek, ServerKeys: &broken})
+		if err == nil || !strings.Contains(err.Error(), "snp_server_p256") {
+			t.Fatalf("NewService without snp_server_p256 = %v, want an error naming snp_server_p256", err)
+		}
+		after, lerr := env.st.ListServerKeys(ctx)
+		if lerr != nil || len(after) != len(before) {
+			t.Fatalf("server_keys after refused startup = %d, %v (want %d, nothing generated)", len(after), lerr, len(before))
+		}
+	})
+
+	t.Run("uninitialized store has no active key to load", func(t *testing.T) {
+		env := newTestEnv(t, nil)
+		dir := t.TempDir()
+		clock := platform.NewFakeClock(time.Unix(1798513200, 0).UTC())
+		st, err := store.Open(dir, store.Options{Clock: clock})
+		if err != nil {
+			t.Fatalf("store.Open: %v", err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		if _, err := st.Migrate(ctx); err != nil {
+			t.Fatalf("Migrate: %v", err)
+		}
+		// The E2EE key comes from another store's verified set so the signer
+		// check is the one that must refuse.
+		_, err = NewService(Options{Store: st, Clock: clock, KEK: env.kek, ServerKeys: env.keys})
+		if err == nil || !strings.Contains(err.Error(), "no active server keys found") {
+			t.Fatalf("NewService on an uninitialized store = %v, want KindNotInitialized-style error", err)
+		}
+		rows, lerr := st.ListServerKeys(ctx)
+		if lerr != nil || len(rows) != 0 {
+			t.Fatalf("NewService generated server_keys on an uninitialized store: %d, %v", len(rows), lerr)
+		}
+	})
+
+	t.Run("row exists but cannot be decrypted with the configured KEK", func(t *testing.T) {
+		env := newTestEnv(t, nil)
+		before, err := env.st.ListServerKeys(ctx)
+		if err != nil || len(before) != 3 {
+			t.Fatalf("initial server_keys = %d, %v", len(before), err)
+		}
+		otherKEK, _, err := svcrypto.LoadOrCreateKEK(svcrypto.KEKOptions{Path: t.TempDir() + "/other.key", LookupEnv: func(string) (string, bool) { return "", false }})
+		if err != nil {
+			t.Fatalf("LoadOrCreateKEK(other): %v", err)
+		}
+		defer otherKEK.Zero()
+		_, err = NewService(Options{Store: env.st, Clock: env.clock, KEK: otherKEK, ServerKeys: env.keys})
+		if err == nil || !strings.Contains(err.Error(), "key_integrity") || !strings.Contains(err.Error(), "snp_server_p256") {
+			t.Fatalf("NewService with a wrong KEK = %v, want a key_integrity error naming snp_server_p256", err)
+		}
+		after, lerr := env.st.ListServerKeys(ctx)
+		if lerr != nil || len(after) != len(before) {
+			t.Fatalf("server_keys after refused startup = %d, %v (want %d, nothing regenerated)", len(after), lerr, len(before))
+		}
+		for i := range before {
+			if before[i].KeyID != after[i].KeyID || string(before[i].PrivateKeyEnc) != string(after[i].PrivateKeyEnc) {
+				t.Errorf("server_keys row %d changed after refused startup", i)
+			}
+		}
+	})
+}

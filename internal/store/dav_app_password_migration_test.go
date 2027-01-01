@@ -15,10 +15,10 @@ import (
 func TestDAVAppPasswordsMigration0010(t *testing.T) {
 	ctx := context.Background()
 
-	// Fresh database: v11 with the label column and the extended audience.
+	// Fresh database: v12 with the label column and the extended audience.
 	st := openMigratedStore(t)
-	if got := schemaVersion(t, st); got != 11 {
-		t.Fatalf("fresh schema version = %d, want 11", got)
+	if got := schemaVersion(t, st); got != 12 {
+		t.Fatalf("fresh schema version = %d, want 12", got)
 	}
 	now := int64(1700000000)
 	if _, err := st.write.ExecContext(ctx,
@@ -54,8 +54,8 @@ func TestDAVAppPasswordsMigration0010(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st2.Close() })
 	list := mustEmbedded(t)
-	if len(list) < 11 {
-		t.Fatalf("embedded migrations = %d, want at least 11", len(list))
+	if len(list) < 12 {
+		t.Fatalf("embedded migrations = %d, want at least 12", len(list))
 	}
 	if res, err := st2.MigrateWith(ctx, list[:9]); err != nil || res.CurrentVersion != 9 {
 		t.Fatalf("migrate to v9: %+v %v", res, err)
@@ -77,7 +77,7 @@ func TestDAVAppPasswordsMigration0010(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade to v10: %v", err)
 	}
-	if res.PreviousVersion != 9 || res.CurrentVersion != 11 || len(res.Applied) != 2 || res.Applied[0].Name != "dav_app_passwords" {
+	if res.PreviousVersion != 9 || res.CurrentVersion != 12 || len(res.Applied) != 3 || res.Applied[0].Name != "dav_app_passwords" {
 		t.Fatalf("upgrade result = %+v", res)
 	}
 	child, err := st2.GetToken(ctx, "tok_child")

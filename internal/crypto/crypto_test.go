@@ -412,6 +412,7 @@ func TestGeneratedKeyVerification(t *testing.T) {
 		alg     string
 	}{
 		{PurposeSNPServerEd25519, AlgEd25519},
+		{PurposeSNPServerP256, AlgECDSAP256},
 		{PurposeE2EEP256, AlgECDSAP256},
 	} {
 		t.Run(tc.purpose, func(t *testing.T) {
@@ -453,7 +454,7 @@ func TestGeneratedKeyVerification(t *testing.T) {
 				if !ed25519.Verify(priv.Public().(ed25519.PublicKey), []byte("msg"), sig) {
 					t.Errorf("ed25519 signature does not verify")
 				}
-			case PurposeE2EEP256:
+			case PurposeSNPServerP256, PurposeE2EEP256:
 				priv, ok := raw.(*ecdsa.PrivateKey)
 				if !ok {
 					t.Fatalf("PKCS#8 key is %T, want *ecdsa.PrivateKey", raw)
@@ -474,7 +475,7 @@ func TestGeneratedKeyVerification(t *testing.T) {
 			if tc.purpose == PurposeSNPServerEd25519 && parsed.Ed25519 == nil {
 				t.Errorf("parsed Ed25519 key is nil")
 			}
-			if tc.purpose == PurposeE2EEP256 && parsed.ECDSA == nil {
+			if (tc.purpose == PurposeSNPServerP256 || tc.purpose == PurposeE2EEP256) && parsed.ECDSA == nil {
 				t.Errorf("parsed ECDSA key is nil")
 			}
 
@@ -597,6 +598,24 @@ func TestServerSecretsAndMetadata(t *testing.T) {
 	}
 	if alg, ok := ExpectedAlg(PurposeE2EEP256); !ok || alg != AlgECDSAP256 {
 		t.Errorf("ExpectedAlg(e2ee) = %q %v", alg, ok)
+	}
+	if alg, ok := ExpectedAlg(PurposeSNPServerP256); !ok || alg != AlgECDSAP256 {
+		t.Errorf("ExpectedAlg(snp_server_p256) = %q %v", alg, ok)
+	}
+	if !IsKnownPurpose(PurposeSNPServerP256) || !PurposeRequiresPrivateKey(PurposeSNPServerP256) {
+		t.Errorf("snp_server_p256 must be a known private-key purpose")
+	}
+	for _, p := range InitialKeyPurposes {
+		if !IsKnownPurpose(p) || !PurposeRequiresPrivateKey(p) {
+			t.Errorf("initial key purpose %s must be known and carry a private key", p)
+		}
+		if !PurposeRequiresPrivateKey(p) {
+			t.Errorf("initial key purpose %s must require a private key", p)
+		}
+	}
+	if len(InitialKeyPurposes) != 3 || InitialKeyPurposes[0] != PurposeSNPServerEd25519 ||
+		InitialKeyPurposes[1] != PurposeSNPServerP256 || InitialKeyPurposes[2] != PurposeE2EEP256 {
+		t.Errorf("InitialKeyPurposes = %v", InitialKeyPurposes)
 	}
 	if _, ok := ExpectedAlg("bogus"); ok {
 		t.Errorf("ExpectedAlg(bogus) accepted")

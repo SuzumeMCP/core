@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -41,9 +42,9 @@ type InitKeysResult struct {
 	Secrets []string // secret names; values are never returned
 }
 
-// InitKeysAndSecrets generates the server keys (snp_server_ed25519,
-// e2ee_p256) and the four server_secrets exactly once, inside its own
-// BEGIN IMMEDIATE transaction.
+// InitKeysAndSecrets generates the three initial server keys
+// (snp_server_ed25519, snp_server_p256, e2ee_p256) and the four
+// server_secrets exactly once, inside its own BEGIN IMMEDIATE transaction.
 //
 // If any server_keys or server_secrets row already exists it returns a
 // KindConflict error without changing a single row: init never overwrites or
@@ -86,8 +87,8 @@ func (tx *Tx) InitKeysAndSecrets(ctx context.Context, kek *svcrypto.KEK, now tim
 	}
 	ts := now.Unix()
 
-	keys := make([]KeyRecord, 0, 2)
-	for _, purpose := range []string{svcrypto.PurposeSNPServerEd25519, svcrypto.PurposeE2EEP256} {
+	keys := make([]KeyRecord, 0, len(svcrypto.InitialKeyPurposes))
+	for _, purpose := range svcrypto.InitialKeyPurposes {
 		gen, err := svcrypto.GenerateKeyForPurpose(purpose)
 		if err != nil {
 			return InitKeysResult{}, wrapStoreErr(KindInternal, "generate server key", err)
@@ -160,9 +161,11 @@ type ActiveKey struct {
 	CreatedAt  int64
 }
 
-// ActiveKeys holds every verified active key plus the two required server keys.
+// ActiveKeys holds every verified active key plus the three required server
+// keys (snp_server_ed25519, snp_server_p256, e2ee_p256).
 type ActiveKeys struct {
 	SNPServerEd25519 ActiveKey
+	SNPServerP256    ActiveKey
 	E2EEP256         ActiveKey
 	All              []ActiveKey
 }
@@ -189,8 +192,8 @@ func (s *Store) LoadAndVerifyKeys(ctx context.Context, kek *svcrypto.KEK) (*Acti
 	}
 	defer rows.Close()
 
-	all := make([]ActiveKey, 0, 2)
-	byPurpose := make(map[string]ActiveKey, 2)
+	all := make([]ActiveKey, 0, len(svcrypto.InitialKeyPurposes))
+	byPurpose := make(map[string]ActiveKey, len(svcrypto.InitialKeyPurposes))
 	for rows.Next() {
 		var keyID, purpose, alg string
 		var publicKey, privateKeyEnc []byte
@@ -218,11 +221,55 @@ func (s *Store) LoadAndVerifyKeys(ctx context.Context, kek *svcrypto.KEK) (*Acti
 	if !ok {
 		return nil, storeErr(KindKeyIntegrity, "required active server key is missing: snp_server_ed25519")
 	}
+	snpP256Key, ok := byPurpose[svcrypto.PurposeSNPServerP256]
+	if !ok {
+		return nil, storeErr(KindKeyIntegrity, "required active server key is missing: snp_server_p256")
+	}
 	e2eeKey, ok := byPurpose[svcrypto.PurposeE2EEP256]
 	if !ok {
 		return nil, storeErr(KindKeyIntegrity, "required active server key is missing: e2ee_p256")
 	}
-	return &ActiveKeys{SNPServerEd25519: snpKey, E2EEP256: e2eeKey, All: all}, nil
+	return &ActiveKeys{SNPServerEd25519: snpKey, SNPServerP256: snpP256Key, E2EEP256: e2eeKey, All: all}, nil
+}
+
+// ActiveServerKey loads, decrypts and verifies the single active server_keys
+// row for purpose. It is strictly read-only: it never creates, rotates or
+// repairs a key.
+//
+//   - no active server keys at all -> KindNotInitialized (run `suzumemcp init`)
+//   - the requested purpose has no active row -> KindKeyIntegrity
+//   - the row cannot be decrypted or fails verification -> KindKeyIntegrity
+func (s *Store) ActiveServerKey(ctx context.Context, kek *svcrypto.KEK, purpose string) (ActiveKey, error) {
+	if kek == nil || kek.Source() == "" {
+		return ActiveKey{}, storeErr(KindInvalid, "KEK is required")
+	}
+	if !svcrypto.IsKnownPurpose(purpose) {
+		return ActiveKey{}, storeErr(KindInvalid, fmt.Sprintf("unknown server key purpose %q", purpose))
+	}
+	var anyRows int64
+	if err := s.read.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM server_keys WHERE status = ?`, KeyStatusActive).Scan(&anyRows); err != nil {
+		return ActiveKey{}, convertError("count active server_keys", err)
+	}
+	if anyRows == 0 {
+		return ActiveKey{}, storeErr(KindNotInitialized, "no active server keys found (run suzumemcp init)")
+	}
+	var keyID, rowPurpose, alg string
+	var publicKey, privateKeyEnc []byte
+	var kekVersion, createdAt int64
+	err := s.read.QueryRowContext(ctx,
+		`SELECT key_id, purpose, alg, public_key, private_key_enc, kek_version, created_at
+		   FROM server_keys
+		  WHERE purpose = ? AND status = ?
+		  ORDER BY created_at DESC, key_id LIMIT 1`, purpose, KeyStatusActive).
+		Scan(&keyID, &rowPurpose, &alg, &publicKey, &privateKeyEnc, &kekVersion, &createdAt)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return ActiveKey{}, storeErr(KindKeyIntegrity, "required active server key is missing: "+purpose)
+		}
+		return ActiveKey{}, convertError("select active server_keys", err)
+	}
+	return verifyActiveKey(kek, keyID, rowPurpose, alg, publicKey, privateKeyEnc, kekVersion, createdAt)
 }
 
 // verifyActiveKey decrypts and verifies one active server_keys row.
@@ -334,7 +381,7 @@ func (s *Store) ListServerKeys(ctx context.Context) ([]KeyRecord, error) {
 		return nil, convertError("read server_keys", err)
 	}
 	defer rows.Close()
-	out := make([]KeyRecord, 0, 2)
+	out := make([]KeyRecord, 0, len(svcrypto.InitialKeyPurposes))
 	for rows.Next() {
 		var rec KeyRecord
 		if err := rows.Scan(&rec.KeyID, &rec.Purpose, &rec.Alg, &rec.PublicKey, &rec.PrivateKeyEnc, &rec.KEKVersion, &rec.Status, &rec.CreatedAt); err != nil {

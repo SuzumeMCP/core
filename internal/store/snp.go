@@ -831,55 +831,6 @@ func (s *Store) RevokedKeyIDAdd(ctx context.Context, keyID, purpose, reason, sou
 	})
 }
 
-// ---------------------------------------------------------------- server SNP signing key
-
-// SNPServerKey is one snp_server_keys row (Server ECDSA P-256 signing key).
-type SNPServerKey struct {
-	KeyID         string
-	Alg           string
-	PublicKey     []byte // SPKI DER
-	PrivateKeyEnc []byte // AES-256-GCM(KEK, PKCS#8)
-	KEKVersion    int64
-	Status        string
-	CreatedAt     int64
-}
-
-// SNPServerKeyGet returns the key with the given status ("active" or "next").
-func (s *Store) SNPServerKeyGet(ctx context.Context, status string) (SNPServerKey, error) {
-	var k SNPServerKey
-	err := s.read.QueryRowContext(ctx,
-		`SELECT key_id, alg, public_key, private_key_enc, kek_version, status, created_at
-		   FROM snp_server_keys WHERE status = ? ORDER BY created_at DESC LIMIT 1`, status).
-		Scan(&k.KeyID, &k.Alg, &k.PublicKey, &k.PrivateKeyEnc, &k.KEKVersion, &k.Status, &k.CreatedAt)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return SNPServerKey{}, storeErr(KindNotFound, "snp server key not found")
-		}
-		return SNPServerKey{}, convertError("select snp_server_keys", err)
-	}
-	return k, nil
-}
-
-// SNPServerKeyInsert inserts a new active SNP server signing key. The
-// partial unique index allows at most one active (and one next) key.
-func (s *Store) SNPServerKeyInsert(ctx context.Context, k SNPServerKey) error {
-	if k.Status == "" {
-		k.Status = KeyStatusActive
-	}
-	if k.KEKVersion == 0 {
-		k.KEKVersion = DefaultKEKVersion
-	}
-	return s.WithTx(ctx, func(tx *Tx) error {
-		if _, err := tx.q.ExecContext(ctx,
-			`INSERT INTO snp_server_keys (key_id, alg, public_key, private_key_enc, kek_version, status, created_at)
-			 VALUES (?, 'ecdsa-p256-sha256', ?, ?, ?, ?, ?)`,
-			k.KeyID, k.PublicKey, k.PrivateKeyEnc, k.KEKVersion, k.Status, k.CreatedAt); err != nil {
-			return convertError("insert snp_server_keys", err)
-		}
-		return nil
-	})
-}
-
 // MarshalStringListJSON is the JSON encoding used for pinned_key_ids.
 func MarshalStringListJSON(v []string) string {
 	if v == nil {

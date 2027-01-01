@@ -130,10 +130,10 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 0 || res.CurrentVersion != 11 {
-		t.Errorf("versions = %d -> %d, want 0 -> 11", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 0 || res.CurrentVersion != 12 {
+		t.Errorf("versions = %d -> %d, want 0 -> 12", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 11 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
+	if len(res.Applied) != 12 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
 		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" ||
 		res.Applied[2].Version != 3 || res.Applied[2].Name != "console_auth" ||
 		res.Applied[3].Version != 4 || res.Applied[3].Name != "console_oauth_admin" ||
@@ -143,8 +143,9 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 		res.Applied[7].Version != 8 || res.Applied[7].Name != "files" ||
 		res.Applied[8].Version != 9 || res.Applied[8].Name != "board_events" ||
 		res.Applied[9].Version != 10 || res.Applied[9].Name != "dav_app_passwords" ||
-		res.Applied[10].Version != 11 || res.Applied[10].Name != "mcp_idempotency" {
-		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin} {5 snp_nodes} {6 authz_manifest} {7 jobs} {8 files} {9 board_events} {10 dav_app_passwords} {11 mcp_idempotency}]", res.Applied)
+		res.Applied[10].Version != 11 || res.Applied[10].Name != "mcp_idempotency" ||
+		res.Applied[11].Version != 12 || res.Applied[11].Name != "snp_server_p256_key" {
+		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin} {5 snp_nodes} {6 authz_manifest} {7 jobs} {8 files} {9 board_events} {10 dav_app_passwords} {11 mcp_idempotency} {12 snp_server_p256_key}]", res.Applied)
 	}
 	if res.BackupPath != "" {
 		t.Errorf("fresh database should not be backed up, got %q", res.BackupPath)
@@ -179,7 +180,7 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 		"console_sessions", "console_challenges", "reauth_tokens", "principal_grants",
 		"node_pairings", "node_groups", "nodes", "node_keys", "node_e2ee", "node_mounts",
 		"node_manifests", "node_operations", "node_docs", "signs", "node_requests",
-		"snp_kill_switch", "snp_bundle_state", "snp_server_keys",
+		"snp_kill_switch", "snp_bundle_state",
 		"guardrails", "stops", "approvals", "guides", "guide_proposals", "node_events",
 		"blobs", "folders", "files", "share_links", "share_hit_windows", "uploads", "upload_parts",
 	} {
@@ -199,8 +200,22 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 11 || again.CurrentVersion != 11 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 11", again)
+	if again.PreviousVersion != 12 || again.CurrentVersion != 12 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 12", again)
+	}
+	// 0012 drops the legacy snp_server_keys table: the final applied schema
+	// never contains it.
+	if tableExists(t, st, "snp_server_keys") {
+		t.Errorf("snp_server_keys table still exists after migration 0012")
+	}
+	// server_keys accepts the snp_server_p256 purpose and still rejects others.
+	if _, err := st.write.ExecContext(ctx,
+		`INSERT INTO server_keys (key_id, purpose, alg, public_key, status, created_at) VALUES ('k_snp_p256','snp_server_p256','ECDSA_P256',X'00','active',1)`); err != nil {
+		t.Errorf("server_keys CHECK rejected purpose snp_server_p256 after 0012: %v", err)
+	}
+	if _, err := st.write.ExecContext(ctx,
+		`INSERT INTO server_keys (key_id, purpose, alg, public_key, status, created_at) VALUES ('k_bad','snp_not_a_purpose','ECDSA_P256',X'00','active',1)`); err == nil {
+		t.Errorf("server_keys CHECK accepted an unknown purpose after 0012")
 	}
 }
 

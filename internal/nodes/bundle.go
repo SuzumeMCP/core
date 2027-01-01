@@ -158,10 +158,9 @@ func (s *Service) verifyAndApplyBundle(ctx context.Context, b *snp.Bundle, start
 	for _, p := range s.pinnedKeys() {
 		pinIDs = append(pinIDs, p.KeyID)
 	}
+	// No staged next_server_key exists: server key rotation is not
+	// implemented and the legacy snp_server_keys table is gone (H-01).
 	nextID := ""
-	if s.next != nil {
-		nextID = s.next.keyID
-	}
 	if err := s.st.SNPBundleStatePut(ctx, store.SNPBundleState{
 		SpecRelease: b.SpecRelease(), ProtocolMajor: b.Protocol.ProtocolMajor, ProtocolMinor: b.Protocol.ProtocolMinor,
 		SpecPatch: b.Protocol.SpecPatch, BundleSHA256: b.BundleSHA256, VerifiedAt: now,
