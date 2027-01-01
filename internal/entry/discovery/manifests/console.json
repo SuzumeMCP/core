@@ -1,0 +1,148 @@
+{
+  "id": "console",
+  "version": "0.1.0",
+  "status": "recommended",
+  "mandatory": true,
+  "deprecated_at": null,
+  "sunset_at": null,
+  "replaced_by": null,
+  "endpoint": "/console/v0",
+  "manifest_url": "/profiles/console/profile.json",
+  "errors": {
+    "prefix": "CO_",
+    "code_format": "^[A-Z]{2}_[A-Z]{3}[0-9]{3}$",
+    "count": 14,
+    "url": "/profiles/console/errors.json"
+  },
+  "supported_snp": {
+    "range": ">=0.2.0 <1.0.0",
+    "current_contract": "0.2.0",
+    "optional_dev_ops": []
+  },
+  "base_specs": [
+    {
+      "name": "OpenAPI",
+      "version": "3.1.0"
+    },
+    {
+      "name": "SSE",
+      "version": "HTML5"
+    },
+    {
+      "name": "RFC 8707",
+      "title": "Resource Indicators for OAuth 2.0"
+    },
+    {
+      "name": "RFC 9449",
+      "title": "OAuth 2.0 Demonstrating Proof of Possession (DPoP)"
+    },
+    {
+      "name": "RFC 9421",
+      "title": "HTTP Message Signatures"
+    },
+    {
+      "name": "RFC 9530",
+      "title": "Digest Fields"
+    },
+    {
+      "name": "WebAuthn",
+      "version": "Level 2"
+    },
+    {
+      "name": "RFC 6238",
+      "title": "TOTP: Time-Based One-Time Password Algorithm"
+    }
+  ],
+  "auth_modes": [
+    "session_cookie_csrf",
+    "device_key_dpop",
+    "device_key_rfc9421"
+  ],
+  "signing_algorithms": {
+    "device_key_rfc9421": [
+      "ecdsa-p256-sha256"
+    ],
+    "dpop_jws": [
+      "ES256"
+    ],
+    "note": "SNP v0.2.0 と同一の ECDSA P-256 のみ許可（raw r||s 64 byte、none/HS* 禁止）。Ed25519 は契約署名鍵・製品リリース署名鍵専用で端末鍵署名には使わない。"
+  },
+  "passwordless": true,
+  "mfa_recovery": {
+    "recovery_codes": false,
+    "method": "local_cli_via_ssh",
+    "command": "suzumectl admin recover --principal <id>",
+    "post_action": "revoke_all_sessions_and_audit"
+  },
+  "divergences": [
+    {
+      "id": "console_reauth_split",
+      "kind": "extension",
+      "summary": "重要操作の前に POST /console/v0/auth/reauth で取得した操作バインド済み短命 reauth_token（X-Suzume-Reauth ヘッダ、既定 300 秒）を必須とする。高リスク操作（oauth.decide / keys.manage / stops.release / admin.credential.manage）は単発消費＋target_id バインド、連続編集系（grants.write / guardrails.write / settings.write / features.write 等）のみ同一 action_scope で 300 秒再利用可。",
+      "reason": "セッション乗っ取り時の影響を最小化しつつ、権限・ガードレール連続編集の運用性を保つため。"
+    },
+    {
+      "id": "console_passwordless_only",
+      "kind": "extension",
+      "summary": "管理者認証は完全パスワードレス（WebAuthn/Passkey 優先＋端末鍵 ECDSA P-256、補助で TOTP）。パスワード認証・パスワード設定用の管理 API は持たず、MFA 紛失時はサーバー SSH 経由のローカル CLI で復旧する。console-web の同一オリジン Cookie セッションは sender-constrained ではない明示的な例外（__Host- 付き SameSite=Strict + CSRF/Origin 検証 + reauth 単発バインドで緩和）。",
+      "reason": "パスワード漏えい・総当たり・実装保守リスクを排除し、Passkey と単発 reauth の UX を最大化するため。"
+    }
+  ],
+  "features": [
+    {
+      "id": "mfa",
+      "config_key": "console.mfa",
+      "default": "webauthn",
+      "values": [
+        "webauthn",
+        "totp"
+      ],
+      "experimental": false
+    },
+    {
+      "id": "reauth_ttl",
+      "config_key": "console.reauth_ttl_sec",
+      "default": 300,
+      "min": 60,
+      "max": 300,
+      "experimental": false
+    },
+    {
+      "id": "access_token_ttl",
+      "config_key": "console.access_token_ttl_sec",
+      "default": 600,
+      "min": 300,
+      "max": 900,
+      "experimental": false
+    },
+    {
+      "id": "session_idle_ttl",
+      "config_key": "console.session_idle_ttl_sec",
+      "default": 43200,
+      "min": 300,
+      "max": 86400,
+      "experimental": false
+    },
+    {
+      "id": "session_max_ttl",
+      "config_key": "console.session_max_ttl_sec",
+      "default": 86400,
+      "min": 300,
+      "max": 604800,
+      "experimental": false
+    },
+    {
+      "id": "refresh_rotation",
+      "config_key": "console.refresh_rotation",
+      "default": true,
+      "reuse_grace_sec": 0,
+      "experimental": false
+    },
+    {
+      "id": "allowed_origins",
+      "config_key": "console.allowed_origins",
+      "default": [],
+      "experimental": false
+    }
+  ]
+}
