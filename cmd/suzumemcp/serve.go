@@ -184,6 +184,14 @@ func buildServeRouter(cfg *config.Config, clock platform.Clock, logger *slog.Log
 	}
 
 	// 8. dav (/dav and /dav/*: read-only WebDAV over the virtual tree).
+	// PR-E5 (audit D-10): production ships no live NodeFS bridge, so the Node
+	// mounts under /dav/nodes/<node_id>/... keep the spec v0.1 §2.7 offline
+	// fallback: declared mounts are listed, their contents are empty and a
+	// direct GET of a Node file answers 503 SV_SYS901 without waiting on a
+	// Node. The policy is recorded explicitly at startup.
+	if logger != nil {
+		logger.Info("dav: node mount policy", "mode", davNodeMountsMode(svc.Core), "fallback", "offline-short-timeout-and-cache")
+	}
 	if err := daventry.Register(rt, daventry.Options{
 		Config: cfg,
 		Clock:  clock,
@@ -203,6 +211,18 @@ func buildServeRouter(cfg *config.Config, clock platform.Clock, logger *slog.Log
 		return nil, fmt.Errorf("serve: register mcp: %w", err)
 	}
 	return rt, nil
+}
+
+// davNodeMountsMode names the /dav/nodes/<node_id>/... policy of the running
+// server: "live" when a NodeFS bridge is installed on the files service and
+// "offline" otherwise. Production builds core.App with files.Options.NodeFS
+// nil (cmd/suzumemcp/main.go), which is the explicit offline fallback of
+// PR-E5 (audit D-10) matching spec v0.1 §2.7.
+func davNodeMountsMode(coreApp *core.App) string {
+	if coreApp != nil && coreApp.Files() != nil && coreApp.Files().NodeFSConnected() {
+		return "live"
+	}
+	return "offline"
 }
 
 // expectedAuthority extracts host[:port] from the normalized public_url, or

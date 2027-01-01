@@ -198,6 +198,22 @@ func prepareAppendChunk(existingHead []byte, c Charset, newUTF8 []byte) ([]byte,
 	}
 }
 
+// AppendChunkForExisting prepares append content for an existing file's bytes:
+// the charset and CRLF convention are detected from the existing head (up to
+// 4 KiB is enough for detection) and the UTF-8 new content is normalized and
+// encoded to match it. When the conversion fails the UTF-8 bytes are returned
+// unchanged, exactly like the Server-side append path.
+func AppendChunkForExisting(existingHead, newUTF8 []byte) []byte {
+	if len(existingHead) > 4096 {
+		existingHead = existingHead[:4096]
+	}
+	charset := DetectCharset(existingHead)
+	if chunk, err := prepareAppendChunk(existingHead, charset, newUTF8); err == nil {
+		return chunk
+	}
+	return newUTF8
+}
+
 // lineCountOf counts lines in UTF-8/CP932 text: the number of '\n' bytes plus
 // one when the content is non-empty and does not end with a newline.
 func lineCountOf(text []byte) int {

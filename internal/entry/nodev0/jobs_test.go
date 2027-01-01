@@ -62,7 +62,7 @@ func (e *testEnv) declareOfficial(nodeID string) {
 	if err := e.st.NodeManifestPut(ctx, store.ManifestPutParams{
 		NodeID: nodeID, ManifestHash: "sha256:test", RawJSON: `{}`, DocsJSON: `{}`, Now: now,
 		Operations: []store.ManifestOperationDecl{
-			decl("std.shell.exec"), decl("std.desktop.screenshot"), decl("std.fs.read"),
+			decl("std.shell.exec"), decl("std.desktop.screenshot"), decl("std.fs.read"), decl("std.fs.write"),
 		},
 	}); err != nil {
 		e.t.Fatalf("NodeManifestPut: %v", err)
@@ -275,6 +275,56 @@ func TestJobsHTTPContent(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || errCode(t, resp, body) != "NP_TRN103" {
 		t.Fatalf("content_max_bytes exceeded = %d %s", resp.StatusCode, body)
 	}
+}
+
+// TestE5JobsHTTPUploadContentGet covers PR-E5: a std.fs.write job enqueued
+// with a Server → Node payload (UploadContent) serves it from the signed
+// GET /node/v0/jobs/{id}/content route; HEAD reports Node-Offset 0 because
+// the Node is the receiving side of an upload-direction transfer.
+func TestE5JobsHTTPUploadContentGet(t *testing.T) {
+	env := newTestEnv(t, nil)
+	node := env.approvedNode("jobs-e5-upload")
+	env.seedJobPrincipal("ai_1")
+	env.declareOfficial(node.nodeID)
+	payload := []byte("hello upload\n")
+	sum := sha256.Sum256(payload)
+	sha := hex.EncodeToString(sum[:])
+	args := []byte(`{"path_mode":"posix","mount":"/docs","path":"/out.txt","if_mode":"overwrite","content":{"direction":"upload","size":` + strconvItoa(len(payload)) + `,"sha256":"sha256:` + sha + `","mime_type":"text/plain; charset=utf-8"}}`)
+	res := env.enqueue(jobs.EnqueueInput{
+		PrincipalID: "ai_1", NodeID: node.nodeID, Operation: "std.fs.write", Args: args, UploadContent: &payload,
+	})
+	if resp, body, _ := env.signedJSON(http.MethodGet, "/node/v0/jobs", nil, node); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /jobs = %d %s", resp.StatusCode, body)
+	}
+	if resp, body, _ := env.signedJSON(http.MethodPost, "/node/v0/jobs/"+res.Job.ID+"/ack", []byte(`{"accepted":true}`), node); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("ack = %d %s", resp.StatusCode, body)
+	}
+	// HEAD: upload direction reports Node-Offset 0 (the Node has not received it yet).
+	resp, body, req := env.signedJSON(http.MethodHead, "/node/v0/jobs/"+res.Job.ID+"/content", nil, node)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Node-Offset") != "0" {
+		t.Fatalf("HEAD /content = %d Node-Offset=%q %s", resp.StatusCode, resp.Header.Get("Node-Offset"), body)
+	}
+	env.verifyResp(resp, body, req, nil)
+	// GET returns the staged payload and the signed response verifies.
+	resp, body, req = env.signedJSON(http.MethodGet, "/node/v0/jobs/"+res.Job.ID+"/content", nil, node)
+	if resp.StatusCode != http.StatusOK || string(body) != string(payload) {
+		t.Fatalf("GET /content = %d %q, want %q", resp.StatusCode, body, payload)
+	}
+	env.verifyResp(resp, body, req, nil)
+}
+
+func strconvItoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
 }
 
 // TestJobsHTTPLive covers POST /live through signed requests: 204 per frame,

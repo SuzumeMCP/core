@@ -180,7 +180,11 @@ func (s *Service) WriteFile(ctx context.Context, in WriteInput) (File, *errors.E
 		if ce := CheckMountMime(res, mime); ce != nil {
 			return File{}, ce
 		}
-		return File{}, errCode("NP_OPS709", "node file writes are dispatched to the node in a later release")
+		// PR-E5: MCP /nodes/<node_id>/... writes are dispatched as std.fs.write
+		// jobs by internal/core (with mount and node_file.write checks), so the
+		// CAS service never writes to a Node. Reaching this branch is an internal
+		// routing error; the guard stays fail-closed after the mount checks.
+		return File{}, errCode("NP_OPS709", "node writes are dispatched as std.fs.write jobs by the core; the CAS files service handles /server only")
 	}
 	if !strings.HasPrefix(norm, "/server/") {
 		return File{}, errCode("SV_FIL101", "server writes must be under /server/")

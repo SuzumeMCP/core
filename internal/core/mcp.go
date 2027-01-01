@@ -1507,6 +1507,11 @@ func (a *App) mcpFileWrite(ctx context.Context, principalID string, args map[str
 		if pe != nil {
 			return nil, pe
 		}
+		switch mode {
+		case "create", "overwrite", "append":
+		default:
+			return nil, errors.New("MC_TOL101").WithDetail("mode must be create, overwrite or append")
+		}
 		sum := sha256.Sum256(payload)
 		mime := strings.TrimSpace(mcpStr(args, "mime_type"))
 		if mime == "" {
@@ -1516,27 +1521,51 @@ func (a *App) mcpFileWrite(ctx context.Context, principalID string, args map[str
 				mime = "application/octet-stream"
 			}
 		}
-		opArgs := t.pathRef()
-		switch mode {
-		case "create":
-			opArgs["if_mode"] = "create_only"
-		case "overwrite", "append":
-			opArgs["if_mode"] = "overwrite"
-		default:
-			return nil, errors.New("MC_TOL101").WithDetail("mode must be create, overwrite or append")
+		imRaw := strings.TrimSpace(mcpStr(args, "if_match"))
+		// PR-E5: mount access (ro NP_OPS715, supports_if_match NP_OPS718),
+		// allowed_mime (SV_FIL104) and the node_file.write grant on the
+		// canonical path are checked before any job is enqueued.
+		if e := a.nodeWritePathCheck(ctx, principalID, t, mime, imRaw != "" || mode == "append"); e != nil {
+			return nil, e
 		}
-		if im := strings.TrimSpace(mcpStr(args, "if_match")); im != "" {
+		var digest string
+		if imRaw != "" {
+			d, ok := normalizeNodeDigest(imRaw)
+			if !ok {
+				// Node files have no Server-side version number: "0" / "*" /
+				// any non SHA-256 value can never match (NP_DAT603).
+				return nil, errors.New("NP_DAT603").WithDetail("if_match must be the SHA-256 of the Node file content")
+			}
+			digest = d
+		}
+		idemKey := strings.TrimSpace(mcpStr(args, "idempotency_key"))
+		if mode == "append" {
+			// SNP std.fs.write has no append mode: read -> Server-side merge ->
+			// write + if_match (spec v0.1 §3.5).
+			return a.startNodeFileOp(ctx, principalID, t, nodeFileOpAppend, "", "", enc, payload, digest, idemKey, "file_write")
+		}
+		opArgs := t.pathRef()
+		if mode == "create" {
+			opArgs["if_mode"] = "create_only"
+		} else {
+			opArgs["if_mode"] = "overwrite"
+		}
+		if digest != "" {
 			opArgs["if_mode"] = "if_match"
-			opArgs["if_match"] = im
+			opArgs["if_match"] = "sha256:" + digest
 		}
 		opArgs["content"] = map[string]any{
 			"direction": "upload", "size": len(payload),
-			"sha256": hex.EncodeToString(sum[:]), "mime_type": mime,
+			"sha256": "sha256:" + hex.EncodeToString(sum[:]), "mime_type": mime,
 		}
 		if enc.IsText() {
 			opArgs["charset_hint"] = enc.IANA()
 		}
-		return a.mcpEnqueueNodeOp(ctx, principalID, "file_write", t.NodeID, "std.fs.write", opArgs, mcpStr(args, "idempotency_key"), 0, false, nil, nil)
+		res, re := a.mcpEnqueueNodeOpResult(ctx, principalID, "file_write", t.NodeID, "std.fs.write", opArgs, idemKey, 0, false, nil, nil, &payload)
+		if re != nil {
+			return nil, re
+		}
+		return res, nil
 	}
 	return a.mcpWithIdem(ctx, principalID, "file_write", args, func() (any, *errors.Error) {
 		if e := a.mcpServerFileAuth(ctx, principalID, "server_file.write", t.Raw, "std.fs.write"); e != nil {
@@ -1591,43 +1620,24 @@ func (a *App) mcpFileEdit(ctx context.Context, principalID string, args map[stri
 		return nil, ee
 	}
 	if t.Node {
-		// PR-D1: Node file_edit follows std.fs.read -> Server-side diff ->
-		// std.fs.write + if_match. Phase 1 enqueues the std.fs.read job with a
-		// download content descriptor; the pending edit is resumed by the jobs
-		// result hook once the Node delivers the content (ApplyNodeFileEdit).
-		req := NodeFileEditInput{
-			OldString: oldStr, NewString: newStr, Encoding: string(enc),
-			IfMatch: strings.TrimSpace(mcpStr(args, "if_match")),
+		// PR-D1/PR-E5: Node file_edit follows std.fs.stat -> std.fs.read
+		// (schema-valid download descriptor) -> Server-side diff ->
+		// std.fs.write + if_match. Phase 1 enqueues the std.fs.stat job; the
+		// jobs result hook resumes the continuation (advanceNodeFileOpFromStat
+		// then applyNodeFileEdit).
+		if e := a.nodeWritePathCheck(ctx, principalID, t, "", true); e != nil {
+			return nil, e
 		}
-		idemKey := strings.TrimSpace(mcpStr(args, "idempotency_key"))
-		readArgs := t.pathRef()
-		readArgs["content"] = map[string]any{"direction": "download"}
-		res, re := a.mcpEnqueueNodeOp(ctx, principalID, "file_edit", t.NodeID, "std.fs.read", readArgs, idemKey, 0, false, nil, nil)
-		if re != nil {
-			return nil, re
+		imRaw := strings.TrimSpace(mcpStr(args, "if_match"))
+		var digest string
+		if imRaw != "" {
+			d, ok := normalizeNodeDigest(imRaw)
+			if !ok {
+				return nil, errors.New("NP_DAT603").WithDetail("if_match must be the SHA-256 of the Node file content")
+			}
+			digest = d
 		}
-		enq, ok := res.(*jobs.EnqueueResult)
-		if !ok || enq == nil {
-			return res, nil
-		}
-		if nodeReadJobTerminal(enq.Job) {
-			// A retry with the same idempotency_key replayed a read job that
-			// already reached a terminal state. The result hook can never
-			// fire for it again, so re-registering the pending edit would
-			// only leave a zombie entry that is never resumed (NG-1).
-			return &NodeFileEditPhase{
-				Status: enq.Status, Job: enq.Job, Approval: enq.Approval, Phase: "read",
-				FollowUp: "the read job already finished; the pending edit was not registered again",
-			}, nil
-		}
-		a.registerNodeFileEdit(enq.Job.ID, nodeFileEdit{
-			PrincipalID: principalID, NodeID: t.NodeID, OldString: oldStr, NewString: newStr,
-			Encoding: enc, IfMatch: req.IfMatch,
-		})
-		return &NodeFileEditPhase{
-			Status: enq.Status, Job: enq.Job, Approval: enq.Approval, Phase: "read",
-			FollowUp: "the Server applies the diff after the read result and enqueues std.fs.write with if_match",
-		}, nil
+		return a.startNodeFileOp(ctx, principalID, t, nodeFileOpEdit, oldStr, newStr, enc, nil, digest, strings.TrimSpace(mcpStr(args, "idempotency_key")), "file_edit")
 	}
 	return a.mcpWithIdem(ctx, principalID, "file_edit", args, func() (any, *errors.Error) {
 		if e := a.mcpServerFileAuth(ctx, principalID, "server_file.write", t.Raw, "std.fs.write"); e != nil {
@@ -1676,6 +1686,9 @@ func (a *App) mcpFileMkdir(ctx context.Context, principalID string, args map[str
 	}
 	parents := mcpBool(args, "parents")
 	if t.Node {
+		if e := a.nodeWritePathCheck(ctx, principalID, t, "", false); e != nil {
+			return nil, e
+		}
 		opArgs := t.pathRef()
 		if parents {
 			opArgs["parents"] = true
@@ -1765,6 +1778,12 @@ func (a *App) mcpFileMove(ctx context.Context, principalID string, args map[stri
 		if !st.Node || !dt.Node || st.NodeID != dt.NodeID {
 			return nil, errors.New("MC_TOL101").WithDetail("src and dst must be on the same node")
 		}
+		if e := a.nodeWritePathCheck(ctx, principalID, st, "", false); e != nil {
+			return nil, e
+		}
+		if e := a.nodeWritePathCheck(ctx, principalID, dt, "", false); e != nil {
+			return nil, e
+		}
 		opArgs := map[string]any{"src": st.pathRef(), "dst": dt.pathRef()}
 		if mcpBool(args, "overwrite") {
 			opArgs["if_mode"] = "overwrite"
@@ -1808,6 +1827,9 @@ func (a *App) mcpFileDelete(ctx context.Context, principalID string, args map[st
 		return nil, e
 	}
 	if t.Node {
+		if e := a.nodeWritePathCheck(ctx, principalID, t, "", false); e != nil {
+			return nil, e
+		}
 		return a.mcpEnqueueNodeOp(ctx, principalID, "file_delete", t.NodeID, "std.fs.delete", t.pathRef(), mcpStr(args, "idempotency_key"), 0, false, nil, nil)
 	}
 	return a.mcpWithIdem(ctx, principalID, "file_delete", args, func() (any, *errors.Error) {

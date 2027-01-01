@@ -104,6 +104,7 @@ func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv 
 		{"resource":"server_file.delete","pattern":"/server/**","effect":"allow"},
 		{"resource":"server_file.share","pattern":"/server/**","effect":"allow"},
 		{"resource":"node.operation","pattern":"*","effect":"allow"},
+		{"resource":"node_file.write","pattern":"/nodes/node_n1/**","effect":"allow"},
 		{"resource":"command.run","pattern":"*","effect":"allow"},
 		{"resource":"board.*","pattern":"*","effect":"allow"}
 	]`)
@@ -129,9 +130,22 @@ func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv 
 		if !ok {
 			t.Fatalf("official operation %s missing", name)
 		}
-		decls = append(decls, store.ManifestOperationDecl{
+		decl := store.ManifestOperationDecl{
 			OpName: name, OperationHash: o.Hash, OfficialHash: o.Hash,
-		})
+		}
+		// PR-E5: the node path tests validate std.fs.stat/read/write args
+		// against the official operations.json input_schema (as production
+		// does for an official manifest).
+		if name == "std.fs.stat" || name == "std.fs.read" || name == "std.fs.write" {
+			var raw struct {
+				InputSchema json.RawMessage `json:"input_schema"`
+			}
+			if jerr := json.Unmarshal(o.Raw, &raw); jerr != nil || len(raw.InputSchema) == 0 {
+				t.Fatalf("official operation %s has no input_schema: %v", name, jerr)
+			}
+			decl.InputSchemaJSON = string(raw.InputSchema)
+		}
+		decls = append(decls, decl)
 	}
 	// A non-std dev.* operation stays pending (not auto-approved).
 	decls = append(decls,
@@ -143,6 +157,27 @@ func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv 
 		NodeID: nodeID, ManifestHash: "sha256:test", RawJSON: `{}`, DocsJSON: `{}`, Now: now, Operations: decls,
 	}); err != nil {
 		t.Fatalf("NodeManifestPut: %v", err)
+	}
+	// PR-E5: declared mounts used by the Node file path tests (NodeManifestPut
+	// replaces node_mounts, so they are seeded after it): /c and /docs are rw
+	// with if_match support, /ro is read-only and /legacy is rw without
+	// if_match support (NP_OPS718).
+	if err := st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
+		mounts := []struct {
+			mount  string
+			access string
+			ifm    int
+		}{
+			{"/c", "rw", 1}, {"/docs", "rw", 1}, {"/ro", "ro", 1}, {"/legacy", "rw", 0},
+		}
+		for _, m := range mounts {
+			if _, err := tx.NodeMountInsert(ctx, nodeID, m.mount, "posix", 1, m.access, m.ifm, 0, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed node mounts: %v", err)
 	}
 
 	kek, _, err := crypto.LoadOrCreateKEK(crypto.KEKOptions{Path: t.TempDir() + "/master.key", LookupEnv: func(string) (string, bool) { return "", false }})

@@ -127,10 +127,67 @@ func (e *testEnv) seedNode(id string) {
 	if err := e.st.NodeManifestPut(ctx, store.ManifestPutParams{
 		NodeID: id, ManifestHash: "sha256:test", RawJSON: `{}`, DocsJSON: `{}`, Now: now,
 		Operations: []store.ManifestOperationDecl{
-			decl("std.shell.exec"), decl("std.desktop.screenshot"), decl("std.desktop.window"), decl("std.fs.read"),
+			decl("std.shell.exec"), decl("std.desktop.screenshot"), decl("std.desktop.window"), decl("std.fs.read"), decl("std.fs.write"),
 		},
 	}); err != nil {
 		e.t.Fatalf("NodeManifestPut: %v", err)
+	}
+}
+
+// TestE5EnqueueStagesUploadContent covers PR-E5 jobs.EnqueueInput.UploadContent:
+// a std.fs.write job's Server → Node payload is staged as its /content bytes
+// at enqueue time (ContentGet serves it, ContentHead reports complete and
+// upload direction), and a payload that disagrees with args.content is
+// rejected with SV_REQ102 before any job exists.
+func TestE5EnqueueStagesUploadContent(t *testing.T) {
+	e := newTestEnv(t)
+	e.seedPrincipal("ai_1")
+	e.seedNode("node_1")
+	ctx := context.Background()
+	payload := []byte("staged by enqueue\n")
+	sum := sha256.Sum256(payload)
+	sha := hex.EncodeToString(sum[:])
+	writeArgs := func(direction string, size int, digest, mime string) json.RawMessage {
+		return json.RawMessage(mustJSON(t, map[string]any{
+			"path_mode": "posix", "mount": "/docs", "path": "/a.txt", "if_mode": "overwrite",
+			"content": map[string]any{"direction": direction, "size": size, "sha256": digest, "mime_type": mime},
+		}))
+	}
+	args := writeArgs("upload", len(payload), "sha256:"+sha, "text/plain")
+	res, ee := e.svc.Enqueue(ctx, EnqueueInput{PrincipalID: "ai_1", NodeID: "node_1", Operation: "std.fs.write", Args: args, UploadContent: &payload})
+	if ee != nil {
+		t.Fatalf("Enqueue upload: %v", ee)
+	}
+	if res.Job.ContentTotalBytes != int64(len(payload)) || res.Job.ContentReceivedBytes != int64(len(payload)) || res.Job.ContentSHA256 != sha {
+		t.Fatalf("enqueued job content fields = %d/%d/%s", res.Job.ContentTotalBytes, res.Job.ContentReceivedBytes, res.Job.ContentSHA256)
+	}
+	sl, ce := e.svc.ContentGet(ctx, "node_1", res.Job.ID, nil)
+	if ce != nil || string(sl.Data) != string(payload) {
+		t.Fatalf("ContentGet staged = %q (%v), want %q", string(sl.Data), ce, payload)
+	}
+	head, he := e.svc.ContentHead(ctx, "node_1", res.Job.ID)
+	if he != nil || !head.Complete || head.Direction != "upload" || head.Total != int64(len(payload)) || head.Received != int64(len(payload)) {
+		t.Fatalf("ContentHead staged = %+v (%v)", head, he)
+	}
+
+	// Size and digest mismatches, and upload content for a download job, are
+	// rejected with SV_REQ102 and leave no job behind.
+	cases := []struct {
+		name string
+		args json.RawMessage
+	}{
+		{"size mismatch", writeArgs("upload", len(payload)+1, "sha256:"+sha, "text/plain")},
+		{"sha mismatch", writeArgs("upload", len(payload), "sha256:"+strings.Repeat("0", 64), "text/plain")},
+		{"download direction", writeArgs("download", len(payload), "sha256:"+sha, "text/plain")},
+	}
+	for _, tc := range cases {
+		if _, err := e.svc.Enqueue(ctx, EnqueueInput{PrincipalID: "ai_1", NodeID: "node_1", Operation: "std.fs.write", Args: tc.args, UploadContent: &payload}); err == nil || err.Code != "SV_REQ102" {
+			t.Fatalf("%s: Enqueue = %v, want SV_REQ102", tc.name, err)
+		}
+	}
+	list, le := e.svc.List(ctx, JobFilter{NodeID: "node_1", PrincipalID: "ai_1", Limit: 100})
+	if le != nil || len(list) != 1 {
+		t.Fatalf("jobs after rejected uploads = %d (%v), want 1", len(list), le)
 	}
 }
 

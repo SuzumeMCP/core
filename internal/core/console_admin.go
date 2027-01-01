@@ -119,7 +119,7 @@ func New(opts Options) (*App, error) {
 		events:      opts.Events,
 		board:       opts.Board,
 		kek:         opts.KEK,
-		nodeEdits:   &nodeEditRegistry{pending: map[string]nodeFileEdit{}},
+		nodeEdits:   &nodeEditRegistry{pending: map[string]pendingNodeFileOp{}},
 	}
 	if app.jobs != nil {
 		// PR-D1: resume a pending Node file_edit after its std.fs.read job

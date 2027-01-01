@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -437,90 +438,88 @@ func TestNodeFileEditReadDiffWrite(t *testing.T) {
 	if rec.Code != http.StatusOK || env.Error != nil {
 		t.Fatalf("node file_edit: %d %s", rec.Code, rec.Body.String())
 	}
-	var phase struct {
-		Phase string `json:"phase"`
-		Job   struct {
-			ID        string `json:"id"`
-			Operation string `json:"operation"`
-			State     string `json:"state"`
-		} `json:"job"`
-	}
+	var phase nodeEditPhaseResp
 	parseToolJSON(t, env, &phase)
-	if phase.Phase != "read" || phase.Job.Operation != "std.fs.read" || phase.Job.ID == "" || phase.Job.State != "queued" {
+	if phase.Phase != "stat" || phase.Job.Operation != "std.fs.stat" || phase.Job.ID == "" || phase.Job.State != "queued" {
 		t.Fatalf("phase 1 = %+v", phase)
 	}
-	// The delivered read job asks the Node to stream the file via /content.
-	batch, de := e.jobs.Deliver(ctx, "node_n1")
-	if de != nil {
-		t.Fatalf("Deliver: %v", de)
-	}
-	if len(batch.Jobs) != 1 || batch.Jobs[0].ID != phase.Job.ID {
-		t.Fatalf("delivery batch = %+v", batch)
-	}
-	var readArgs map[string]any
-	if err := json.Unmarshal(batch.Jobs[0].Args, &readArgs); err != nil {
-		t.Fatalf("read args: %v", err)
-	}
-	content, ok := readArgs["content"].(map[string]any)
-	if !ok || content["direction"] != "download" {
-		t.Fatalf("read args content descriptor = %v", readArgs["content"])
-	}
-	if readArgs["mount"] != "/docs" || readArgs["path"] != "/note.txt" {
-		t.Fatalf("read args path ref = %v", readArgs)
-	}
-	// No std.fs.write job exists before the read result arrives.
-	if list, _ := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 20); len(list) != 1 {
-		t.Fatalf("jobs before result = %d, want 1 (the read job)", len(list))
-	}
-
-	// The Node acks, uploads the content and posts a succeeded result.
-	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
-		t.Fatalf("Ack: %v", ae)
-	}
 	original := []byte("hello world\nsecond line\n")
-	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
-		t.Fatalf("ContentPut: %v", ce)
+	origSHA := e5SHA(original)
+	// The std.fs.stat job carries only the path_ref (no content descriptor).
+	batch, de := e.jobs.Deliver(ctx, "node_n1")
+	if de != nil || len(batch.Jobs) != 1 || batch.Jobs[0].ID != phase.Job.ID {
+		t.Fatalf("stat delivery batch = %+v (%v)", batch, de)
 	}
-	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
-		t.Fatalf("Result: %v", re)
+	statArgs := e5JobArgs(t, batch.Jobs[0].Args)
+	if statArgs["mount"] != "/docs" || statArgs["path"] != "/note.txt" || statArgs["path_mode"] != "posix" {
+		t.Fatalf("stat args = %v", statArgs)
+	}
+	if _, has := statArgs["content"]; has {
+		t.Fatalf("stat args must not carry a content descriptor: %v", statArgs)
+	}
+	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
+		t.Fatalf("Ack stat: %v", ae)
+	}
+	statResult := `{"state":"succeeded","exists":true,"kind":"file","size":` + strconv.Itoa(len(original)) + `,"sha256":"sha256:` + origSHA + `"}`
+	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(statResult)); re != nil {
+		t.Fatalf("Result stat: %v", re)
 	}
 
-	// The Server-side continuation enqueued std.fs.write + if_match.
-	list, le := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 20)
-	if le != nil {
-		t.Fatalf("ListJobs: %v", le)
+	// The continuation enqueued std.fs.read with a schema-valid download
+	// descriptor built from the stat result (content_ref requires size/sha256).
+	readJob := e5FindJob(t, e, "std.fs.read")
+	if readJob == nil || readJob.State != "queued" {
+		t.Fatalf("no queued std.fs.read job after the stat result: %+v", readJob)
 	}
-	var writeJob *jobs.JobView
-	for i := range list {
-		if list[i].Operation == "std.fs.write" {
-			writeJob = &list[i]
-		}
+	rargs := e5JobArgs(t, readJob.Args)
+	rc, _ := rargs["content"].(map[string]any)
+	if rc["direction"] != "download" || rc["size"] != float64(len(original)) || rc["sha256"] != "sha256:"+origSHA || rc["mime_type"] != "application/octet-stream" {
+		t.Fatalf("read content descriptor = %v", rargs["content"])
 	}
-	if writeJob == nil {
-		t.Fatalf("no std.fs.write job after the read result: %+v", list)
+	if rargs["mount"] != "/docs" || rargs["path"] != "/note.txt" || rargs["path_mode"] != "posix" {
+		t.Fatalf("read args path ref = %v", rargs)
 	}
-	if writeJob.State != "queued" {
-		t.Fatalf("write job state = %q, want queued", writeJob.State)
+	// The Node delivers the whole file and posts a succeeded read result.
+	e5CompleteRead(t, e, readJob.ID, original)
+
+	// The Server-side continuation enqueued std.fs.write + if_match and staged
+	// the edited bytes as the job's /content payload.
+	writeJob := e5FindJob(t, e, "std.fs.write")
+	if writeJob == nil || writeJob.State != "queued" {
+		t.Fatalf("no std.fs.write job after the read result: %+v", writeJob)
 	}
-	var wargs map[string]any
-	if err := json.Unmarshal(writeJob.Args, &wargs); err != nil {
-		t.Fatalf("write args: %v", err)
-	}
-	sum := sha256.Sum256(original)
-	if wargs["if_mode"] != "if_match" || wargs["if_match"] != hex.EncodeToString(sum[:]) {
+	wargs := e5JobArgs(t, writeJob.Args)
+	if wargs["if_mode"] != "if_match" || wargs["if_match"] != "sha256:"+origSHA {
 		t.Fatalf("write args if_match = %v / %v", wargs["if_mode"], wargs["if_match"])
 	}
 	if wargs["path"] != "/note.txt" || wargs["mount"] != "/docs" || wargs["path_mode"] != "posix" {
 		t.Fatalf("write args path = %v", wargs)
 	}
 	edited := []byte("hello suzume\nsecond line\n")
-	editedSum := sha256.Sum256(edited)
+	editedSHA := e5SHA(edited)
 	wc, _ := wargs["content"].(map[string]any)
-	if wc["direction"] != "upload" || wc["size"] != float64(len(edited)) || wc["sha256"] != hex.EncodeToString(editedSum[:]) {
+	if wc["direction"] != "upload" || wc["size"] != float64(len(edited)) || wc["sha256"] != "sha256:"+editedSHA || wc["mime_type"] != "text/plain; charset=utf-8" {
 		t.Fatalf("write args content = %v", wargs["content"])
 	}
+	sl, ce := e.jobs.ContentGet(ctx, "node_n1", writeJob.ID, nil)
+	if ce != nil || string(sl.Data) != string(edited) {
+		t.Fatalf("staged write content = %q (%v), want %q", string(sl.Data), ce, edited)
+	}
+	cs, he := e.jobs.ContentHead(ctx, "node_n1", writeJob.ID)
+	if he != nil || !cs.Complete || cs.Direction != "upload" || cs.Total != int64(len(edited)) || cs.Received != int64(len(edited)) {
+		t.Fatalf("write content head = %+v (%v)", cs, he)
+	}
+	if n := e.core.PendingNodeFileEditCount(); n != 0 {
+		t.Fatalf("pending node edits after the write enqueue = %d, want 0", n)
+	}
+	// The Node completes the write job.
+	e5DeliverAck(t, e, writeJob.ID)
+	if re := e.jobs.Result(ctx, "node_n1", writeJob.ID, []byte(`{"state":"succeeded","output":{"size":27}}`)); re != nil {
+		t.Fatalf("write Result: %v", re)
+	}
 
-	// A failed read result drops the pending edit: no write job is enqueued.
+	// A failed metadata result drops the pending tree: no read or write job
+	// is added.
 	rec, env = e.modernCall("ai_1", "file_edit", map[string]any{
 		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "x",
 	}, nil)
@@ -528,23 +527,18 @@ func TestNodeFileEditReadDiffWrite(t *testing.T) {
 		t.Fatalf("node file_edit 2: %d %s", rec.Code, rec.Body.String())
 	}
 	parseToolJSON(t, env, &phase)
-	batch, _ = e.jobs.Deliver(ctx, "node_n1")
-	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
-		t.Fatalf("Ack 2: %v", ae)
-	}
-	_ = batch
+	e5DeliverAck(t, e, phase.Job.ID)
 	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"failed","error":{"code":"OPS716"}}`)); re != nil {
 		t.Fatalf("Result failed: %v", re)
 	}
-	list, _ = e.core.ListJobs(ctx, "", "node_n1", "ai_1", 20)
-	writes := 0
-	for _, j := range list {
-		if j.Operation == "std.fs.write" {
-			writes++
-		}
+	if got := e5CountJobs(t, e, "std.fs.read"); got != 1 {
+		t.Fatalf("std.fs.read jobs after failed stat = %d, want 1", got)
 	}
-	if writes != 1 {
-		t.Fatalf("std.fs.write jobs after failed read = %d, want 1", writes)
+	if got := e5CountJobs(t, e, "std.fs.write"); got != 1 {
+		t.Fatalf("std.fs.write jobs after failed stat = %d, want 1", got)
+	}
+	if n := e.core.PendingNodeFileEditCount(); n != 0 {
+		t.Fatalf("pending node edits after failed stat = %d, want 0", n)
 	}
 }
 
@@ -554,54 +548,45 @@ func TestNodeFileEditReadDiffWrite(t *testing.T) {
 func TestNodeFileEditApplyGuards(t *testing.T) {
 	e := newMCPEnv(t)
 	ctx := e.ctx
-	rec, env := e.modernCall("ai_1", "file_edit", map[string]any{
-		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume", "if_match": strings.Repeat("a", 64),
-	}, nil)
-	if rec.Code != http.StatusOK || env.Error != nil {
-		t.Fatalf("node file_edit: %d %s", rec.Code, rec.Body.String())
-	}
-	var phase struct {
-		Job struct {
-			ID string `json:"id"`
-		} `json:"job"`
-	}
-	parseToolJSON(t, env, &phase)
-	if _, de := e.jobs.Deliver(ctx, "node_n1"); de != nil {
-		t.Fatalf("Deliver: %v", de)
-	}
-	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
-		t.Fatalf("Ack: %v", ae)
-	}
 	original := []byte("hello world\n")
-	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
-		t.Fatalf("ContentPut: %v", ce)
+	readJobID := e5SeedReadJob(t, e, "/note.txt", "/docs", original)
+	// The recorded if_match does not match the content the Node returned: the
+	// Node-path wording of the CAS mismatch is NP_DAT603 (not SV_FIL402).
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readJobID, coreNodeEdit("world", "suzume", "", e5SHA([]byte("other")))); ee == nil || ee.Code != "NP_DAT603" {
+		t.Fatalf("if_match mismatch = %v, want NP_DAT603", ee)
 	}
-	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
-		t.Fatalf("Result: %v", re)
+	// old_string must not be empty and must match exactly once.
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readJobID, coreNodeEdit("", "x", "", "")); ee == nil || ee.Code != "MC_TOL101" {
+		t.Fatalf("empty old_string = %v, want MC_TOL101", ee)
 	}
-	// The recorded if_match does not match the content the Node returned.
-	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "", strings.Repeat("a", 64))); ee == nil || ee.Code != "SV_FIL402" {
-		t.Fatalf("if_match mismatch = %v, want SV_FIL402", ee)
-	}
-	// old_string must match exactly once in the delivered content.
-	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("absent", "x", "", "")); ee == nil || ee.Code != "MC_TOL401" {
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readJobID, coreNodeEdit("absent", "x", "", "")); ee == nil || ee.Code != "MC_TOL401" {
 		t.Fatalf("no occurrence = %v, want MC_TOL401", ee)
 	}
-	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("l", "x", "", "")); ee == nil || ee.Code != "MC_TOL401" {
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readJobID, coreNodeEdit("l", "x", "", "")); ee == nil || ee.Code != "MC_TOL401" {
 		t.Fatalf("multiple occurrences = %v, want MC_TOL401", ee)
 	}
 	// Unknown encoding -> NP_ENC401.
-	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "x", "latin1", "")); ee == nil || ee.Code != "NP_ENC401" {
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readJobID, coreNodeEdit("world", "x", "latin1", "")); ee == nil || ee.Code != "NP_ENC401" {
 		t.Fatalf("bad encoding = %v, want NP_ENC401", ee)
 	}
 	// Another principal cannot use the read job.
-	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_2", phase.Job.ID, coreNodeEdit("world", "x", "", "")); ee == nil || ee.Code != "SV_FIL301" {
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_2", readJobID, coreNodeEdit("world", "x", "", "")); ee == nil || ee.Code != "SV_FIL301" {
 		t.Fatalf("other principal = %v, want SV_FIL301", ee)
 	}
-	// A successful direct call enqueues the write job.
-	res, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "utf8", ""))
+	// A successful direct call enqueues the write job with the canonical
+	// "sha256:<hex>" if_match and the staged upload content.
+	res, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readJobID, coreNodeEdit("world", "suzume", "utf8", ""))
 	if ee != nil || res == nil || res.Job.Operation != "std.fs.write" {
 		t.Fatalf("ApplyNodeFileEdit = %+v (%v)", res, ee)
+	}
+	wargs := e5JobArgs(t, res.Job.Args)
+	if wargs["if_mode"] != "if_match" || wargs["if_match"] != "sha256:"+e5SHA(original) {
+		t.Fatalf("write args if_match = %v / %v", wargs["if_mode"], wargs["if_match"])
+	}
+	edited := []byte("hello suzume\n")
+	sl, ce := e.jobs.ContentGet(ctx, "node_n1", res.Job.ID, nil)
+	if ce != nil || string(sl.Data) != string(edited) {
+		t.Fatalf("staged write content = %q (%v), want %q", string(sl.Data), ce, edited)
 	}
 	// A job that is not std.fs.read is rejected.
 	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", res.Job.ID, coreNodeEdit("world", "x", "", "")); ee == nil || ee.Code != "MC_TOL101" {
@@ -644,11 +629,15 @@ func TestNodeFileWriteReadEncodingArgs(t *testing.T) {
 	}
 	sum := sha256.Sum256(wantBytes)
 	wc, _ := args["content"].(map[string]any)
-	if wc["size"] != float64(len(wantBytes)) || wc["sha256"] != hex.EncodeToString(sum[:]) {
+	if wc["size"] != float64(len(wantBytes)) || wc["sha256"] != "sha256:"+hex.EncodeToString(sum[:]) {
 		t.Fatalf("node write content descriptor = %v, want size %d and the shift_jis bytes digest", args["content"], len(wantBytes))
 	}
 	if args["charset_hint"] != "cp932" {
 		t.Fatalf("charset_hint = %v, want cp932", args["charset_hint"])
+	}
+	// The shift_jis bytes are staged as the write job's upload content.
+	if sl, ce := e.jobs.ContentGet(ctx, "node_n1", out.Job.ID, nil); ce != nil || string(sl.Data) != string(wantBytes) {
+		t.Fatalf("staged node write content = %q (%v), want the shift_jis bytes %q", string(sl.Data), ce, wantBytes)
 	}
 	// Unsupported encoding -> NP_ENC401; unrepresentable rune -> NP_ENC402.
 	_, env = e.modernCall("ai_1", "file_write", map[string]any{
@@ -712,7 +701,6 @@ type nodeEditPhaseResp struct {
 // without re-registering the terminal job in the pending registry.
 func TestNodeFileEditIdempotencyKeyDoesNotConflict(t *testing.T) {
 	e := newMCPEnv(t)
-	ctx := e.ctx
 	args := map[string]any{
 		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume",
 		"idempotency_key": "edit-key-1",
@@ -723,54 +711,45 @@ func TestNodeFileEditIdempotencyKeyDoesNotConflict(t *testing.T) {
 	}
 	var phase nodeEditPhaseResp
 	parseToolJSON(t, env, &phase)
-	if phase.Phase != "read" || phase.Job.Operation != "std.fs.read" || phase.Job.ID == "" || phase.Job.State != "queued" {
+	if phase.Phase != "stat" || phase.Job.Operation != "std.fs.stat" || phase.Job.ID == "" || phase.Job.State != "queued" {
 		t.Fatalf("phase 1 = %+v", phase)
 	}
 	if phase.Job.IdempotencyKey != "edit-key-1" {
-		t.Fatalf("read job idempotency_key = %q, want edit-key-1", phase.Job.IdempotencyKey)
+		t.Fatalf("stat job idempotency_key = %q, want edit-key-1", phase.Job.IdempotencyKey)
 	}
 	if n := e.core.PendingNodeFileEditCount(); n != 1 {
 		t.Fatalf("pending node edits after phase 1 = %d, want 1", n)
 	}
-	if _, de := e.jobs.Deliver(ctx, "node_n1"); de != nil {
-		t.Fatalf("Deliver: %v", de)
-	}
-	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
-		t.Fatalf("Ack: %v", ae)
-	}
 	original := []byte("hello world\nsecond line\n")
-	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
-		t.Fatalf("ContentPut: %v", ce)
+	e5CompleteStat(t, e, phase.Job.ID, original)
+	readJob := e5FindJob(t, e, "std.fs.read")
+	if readJob == nil || readJob.State != "queued" || readJob.IdempotencyKey != "" {
+		t.Fatalf("continuation std.fs.read job = %+v", readJob)
 	}
-	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
-		t.Fatalf("Result: %v", re)
+	if n := e.core.PendingNodeFileEditCount(); n != 1 {
+		t.Fatalf("pending node edits after stat = %d, want 1 (the read stage)", n)
 	}
+	e5CompleteRead(t, e, readJob.ID, original)
 
-	list, le := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 50)
-	if le != nil {
-		t.Fatalf("ListJobs: %v", le)
+	writeJob := e5FindJob(t, e, "std.fs.write")
+	if writeJob == nil {
+		t.Fatalf("no std.fs.write job after the read result")
 	}
-	writes := 0
-	for _, j := range list {
-		if j.Operation == "std.fs.write" {
-			writes++
-			if j.IdempotencyKey != "" {
-				t.Fatalf("phase-2 std.fs.write idempotency_key = %q, want empty", j.IdempotencyKey)
-			}
-			if j.ErrorCode != "" || j.State == jobs.StateFailed {
-				t.Fatalf("phase-2 std.fs.write failed: %+v", j)
-			}
-		}
+	if writeJob.IdempotencyKey != "" {
+		t.Fatalf("phase-2 std.fs.write idempotency_key = %q, want empty", writeJob.IdempotencyKey)
 	}
-	if writes != 1 {
-		t.Fatalf("std.fs.write jobs after the read result = %d, want 1: %+v", writes, list)
+	if writeJob.ErrorCode != "" || writeJob.State == jobs.StateFailed {
+		t.Fatalf("phase-2 std.fs.write failed: %+v", writeJob)
+	}
+	if writes := e5CountJobs(t, e, "std.fs.write"); writes != 1 {
+		t.Fatalf("std.fs.write jobs after the read result = %d, want 1", writes)
 	}
 	if n := e.core.PendingNodeFileEditCount(); n != 0 {
 		t.Fatalf("pending node edits after the continuation = %d, want 0", n)
 	}
 
-	// Retry with the same idempotency_key: the finished read job is replayed
-	// and no zombie pending edit is registered for it.
+	// Retry with the same idempotency_key: the finished stat job is replayed
+	// and no zombie pending continuation is registered for it.
 	rec, env = e.modernCall("ai_1", "file_edit", args, nil)
 	if rec.Code != http.StatusOK || env.Error != nil {
 		t.Fatalf("node file_edit retry: %d %s", rec.Code, rec.Body.String())
@@ -789,9 +768,9 @@ func TestNodeFileEditIdempotencyKeyDoesNotConflict(t *testing.T) {
 	if n := e.core.PendingNodeFileEditCount(); n != 0 {
 		t.Fatalf("pending node edits after the retry = %d, want 0 (zombie registration)", n)
 	}
-	list, _ = e.core.ListJobs(ctx, "", "node_n1", "ai_1", 50)
-	if len(list) != 2 {
-		t.Fatalf("jobs after the retry = %d, want 2 (read + write): %+v", len(list), list)
+	if e5CountJobs(t, e, "std.fs.stat") != 1 || e5CountJobs(t, e, "std.fs.read") != 1 || e5CountJobs(t, e, "std.fs.write") != 1 {
+		t.Fatalf("jobs after the retry changed: stat=%d read=%d write=%d",
+			e5CountJobs(t, e, "std.fs.stat"), e5CountJobs(t, e, "std.fs.read"), e5CountJobs(t, e, "std.fs.write"))
 	}
 }
 
@@ -860,52 +839,38 @@ func TestFileReadHugeLengthDoesNotBypassWindow(t *testing.T) {
 func TestNodeFileEditIfMatchRejectsVersionZero(t *testing.T) {
 	e := newMCPEnv(t)
 	ctx := e.ctx
-	rec, env := e.modernCall("ai_1", "file_edit", map[string]any{
-		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume", "if_match": "0",
-	}, nil)
-	if rec.Code != http.StatusOK || env.Error != nil {
-		t.Fatalf("node file_edit: %d %s", rec.Code, rec.Body.String())
-	}
-	var phase nodeEditPhaseResp
-	parseToolJSON(t, env, &phase)
-	if phase.Job.ID == "" {
-		t.Fatalf("phase 1 = %+v", phase)
-	}
-	if _, de := e.jobs.Deliver(ctx, "node_n1"); de != nil {
-		t.Fatalf("Deliver: %v", de)
-	}
-	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
-		t.Fatalf("Ack: %v", ae)
-	}
-	original := []byte("hello world\n")
-	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
-		t.Fatalf("ContentPut: %v", ce)
-	}
-	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
-		t.Fatalf("Result: %v", re)
-	}
-	// The continuation rejected if_match "0": no std.fs.write was enqueued.
-	list, _ := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 50)
-	for _, j := range list {
-		if j.Operation == "std.fs.write" {
-			t.Fatalf("std.fs.write was enqueued for if_match \"0\": %+v", j)
+	// MCP: Node files have no Server-side version number, so version-style
+	// and wildcard if_match values are refused synchronously with NP_DAT603
+	// (result.isError: true) and no job is enqueued.
+	for _, im := range []string{"0", "1", "*", "not-a-sha"} {
+		_, env := e.modernCall("ai_1", "file_edit", map[string]any{
+			"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume", "if_match": im,
+		}, nil)
+		if code := toolErrorCode(t, env); code != "NP_DAT603" {
+			t.Fatalf("file_edit if_match %q = %s, want NP_DAT603", im, code)
 		}
+	}
+	if got := e5CountJobs(t, e, "std.fs.stat"); got != 0 {
+		t.Fatalf("jobs enqueued for invalid if_match = %d, want 0", got)
 	}
 
 	// Direct continuation guards: version-style and wildcard values never
-	// match on a Node path.
-	sum := sha256.Sum256(original)
-	sha := hex.EncodeToString(sum[:])
-	for _, im := range []string{"0", "1", "*"} {
-		if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "", im)); ee == nil || ee.Code != "SV_FIL402" {
-			t.Fatalf("if_match %q = %v, want SV_FIL402", im, ee)
+	// match on a Node path; a wrong SHA-256 digest is also NP_DAT603.
+	original := []byte("hello world\n")
+	sha := e5SHA(original)
+	for _, im := range []string{"0", "1", "*", strings.Repeat("a", 64)} {
+		readID := e5SeedReadJob(t, e, "/note.txt", "/docs", original)
+		if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readID, coreNodeEdit("world", "suzume", "", im)); ee == nil || ee.Code != "NP_DAT603" {
+			t.Fatalf("ApplyNodeFileEdit if_match %q = %v, want NP_DAT603", im, ee)
 		}
 	}
-	// The SHA-256 digest and its ETag spellings of the read content pass.
-	for _, im := range []string{sha, `"` + sha + `"`, `W/"` + sha + `"`} {
-		res, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "", im))
+	// The SHA-256 digest ("sha256:"-prefixed or bare) and its ETag spellings
+	// of the read content pass.
+	for _, im := range []string{sha, "sha256:" + sha, `"` + sha + `"`, `W/"` + sha + `"`} {
+		readID := e5SeedReadJob(t, e, "/note.txt", "/docs", original)
+		res, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", readID, coreNodeEdit("world", "suzume", "", im))
 		if ee != nil || res == nil || res.Job.Operation != "std.fs.write" {
-			t.Fatalf("if_match %q: res=%+v err=%v", im, res, ee)
+			t.Fatalf("ApplyNodeFileEdit if_match %q: res=%+v err=%v", im, res, ee)
 		}
 	}
 }

@@ -183,7 +183,16 @@ func (s *service) handleJobContentHead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	extra := http.Header{}
-	extra.Set("Node-Offset", strconv.FormatInt(cs.Received, 10))
+	// Node-Offset is the plaintext bytes the receiving side already stored.
+	// For a Server → Node upload (std.fs.write) the receiver is the Node, so
+	// the Server has no received offset to report: it answers 0 (the sender
+	// resumes from its own saved state). For a download (std.fs.read) the
+	// Server is the receiver and reports the stored byte count (PR-E5).
+	offset := cs.Received
+	if cs.Direction == "upload" {
+		offset = 0
+	}
+	extra.Set("Node-Offset", strconv.FormatInt(offset, 10))
 	s.writeResponseExtra(w, r, http.StatusOK, "application/octet-stream", nil, binding, "", extra)
 }
 

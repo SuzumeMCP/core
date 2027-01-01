@@ -60,6 +60,14 @@ type NodeFS interface {
 	Open(ctx context.Context, nodeID, vpath string) (io.ReadCloser, NodeEntry, error)
 }
 
+// NodeFSConnected reports whether a live NodeFS bridge is installed. With no
+// bridge (the production wiring, PR-E5) every Node is treated as offline: its
+// declared mount directories are listed, their contents are empty, and a
+// direct GET of a Node file answers 503 SV_SYS901 (spec v0.1 §2.7).
+func (s *Service) NodeFSConnected() bool {
+	return s != nil && s.nodeFS != nil
+}
+
 // DAVEntry describes one resource of the /dav/ virtual tree.
 type DAVEntry struct {
 	Path     string // canonical virtual path: /, /server, /server/a.txt, /nodes/...

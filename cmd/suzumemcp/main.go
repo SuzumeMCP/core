@@ -503,6 +503,11 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		return fail(stderr, "serve", err)
 	}
 	// PR-13: virtual POSIX FS / CAS / share links / multipart uploads.
+	// PR-E5 (audit D-10): production wires no live NodeFS bridge. The /dav/
+	// Node mounts therefore use the spec v0.1 §2.7 offline fallback (declared
+	// mounts are listed, contents stay empty, direct node reads answer 503
+	// SV_SYS901); serve.go logs the policy and internal/files/dav.go keeps
+	// NodeFS as the extension point for a future SNP job-based bridge.
 	filesSvc, err := files.New(files.Options{
 		Store:        st,
 		Clock:        clock,
@@ -511,6 +516,7 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		IPHashSalt:   secrets.Values["ip_hash_salt"],
 		Trust:        cfg.ProxyTrust(),
 		UploadTTLSec: 0,
+		NodeFS:       nil,
 	})
 	if err != nil {
 		return fail(stderr, "serve", err)
