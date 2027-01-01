@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/crypto"
 	svcerrors "github.com/SuzumeMCP/server/internal/errors"
@@ -263,6 +264,39 @@ func NewService(opts Options) (*Service, error) {
 
 // Clock returns the time source (used by tests).
 func (s *Service) Clock() platform.Clock { return s.clock }
+
+// AuditAppender returns the append-only audit writer (the store) so the Console
+// API can record its decisions through internal/audit without the entry
+// package ever touching internal/store.
+func (s *Service) AuditAppender() audit.Appender { return s.st }
+
+// BucketIP returns the pseudonymised client IP (keyed hash using the server
+// ip_hash_salt) used as the IP dimension of (admin_principal_id, IP) lockout
+// buckets and audit records. The raw IP is never stored.
+func (s *Service) BucketIP(r *http.Request) string { return s.ipHash(r) }
+
+// RejectBearerCredential returns 403 CO_AUT201 when the request carries an
+// Authorization: Bearer credential that resolves to a token row. AI principal
+// tokens and OAuth client tokens (DCR/CIMD included) may never access the
+// Console API. Unknown Bearer values and requests without one return nil so
+// normal session authentication answers 401 CO_AUT205.
+func (s *Service) RejectBearerCredential(ctx context.Context, r *http.Request) *Fault {
+	if r == nil {
+		return nil
+	}
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(h) < 8 || !strings.EqualFold(h[:7], "Bearer ") {
+		return nil
+	}
+	raw := strings.TrimSpace(h[7:])
+	if raw == "" {
+		return nil
+	}
+	if _, err := s.st.GetTokenByHash(ctx, sha256Hex(raw)); err != nil {
+		return nil
+	}
+	return fault("CO_AUT201", "Bearer tokens cannot access the Console API")
+}
 
 func (s *Service) nowUnix() int64 { return s.clock.Now().Unix() }
 

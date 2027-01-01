@@ -797,8 +797,12 @@ type Principal struct {
 	DisplayName    string
 	Status         string
 	IsConsoleAdmin bool
+	WakePolicy     string
+	NotifyJSON     string
+	WakeConfigJSON string
 	CreatedAt      int64
 	UpdatedAt      int64
+	DisabledAt     int64
 }
 
 // CreatePrincipal inserts a principals row.
@@ -806,11 +810,16 @@ func (s *Store) CreatePrincipal(ctx context.Context, p Principal) error {
 	if p.Status == "" {
 		p.Status = "active"
 	}
+	if p.WakePolicy == "" {
+		p.WakePolicy = "none"
+	}
 	return s.WithTx(ctx, func(tx *Tx) error {
 		if _, err := tx.q.ExecContext(ctx,
-			`INSERT INTO principals (id, kind, name, display_name, status, is_console_admin, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			p.ID, p.Kind, p.Name, nullIfEmpty(p.DisplayName), p.Status, boolToInt(p.IsConsoleAdmin), p.CreatedAt, p.UpdatedAt); err != nil {
+			`INSERT INTO principals (id, kind, name, display_name, status, is_console_admin,
+			   wake_policy, notify_json, wake_config_json, created_at, updated_at, disabled_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.Kind, p.Name, nullIfEmpty(p.DisplayName), p.Status, boolToInt(p.IsConsoleAdmin),
+			p.WakePolicy, nullIfEmpty(p.NotifyJSON), nullIfEmpty(p.WakeConfigJSON), p.CreatedAt, p.UpdatedAt, nullIfZero(p.DisabledAt)); err != nil {
 			return convertError("insert principals", err)
 		}
 		return nil
@@ -819,21 +828,14 @@ func (s *Store) CreatePrincipal(ctx context.Context, p Principal) error {
 
 // GetPrincipal returns the principal with id or KindNotFound.
 func (s *Store) GetPrincipal(ctx context.Context, id string) (Principal, error) {
-	var p Principal
-	var display sql.NullString
-	var admin int64
-	err := s.read.QueryRowContext(ctx,
-		`SELECT id, kind, name, display_name, status, is_console_admin, created_at, updated_at
-		   FROM principals WHERE id = ?`, id).
-		Scan(&p.ID, &p.Kind, &p.Name, &display, &p.Status, &admin, &p.CreatedAt, &p.UpdatedAt)
+	p, err := scanPrincipal(s.read.QueryRowContext(ctx,
+		`SELECT `+principalColumns+` FROM principals WHERE id = ?`, id))
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return Principal{}, storeErr(KindNotFound, "principal not found")
 		}
 		return Principal{}, convertError("select principals", err)
 	}
-	p.DisplayName = display.String
-	p.IsConsoleAdmin = admin != 0
 	return p, nil
 }
 

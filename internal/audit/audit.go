@@ -41,11 +41,50 @@ const (
 	// ActionOAuthTokenRefreshReuse is recorded when a used refresh token is
 	// presented again and its whole token family is revoked (PR-06).
 	ActionOAuthTokenRefreshReuse = "oauth.token.refresh_reuse"
+
+	// PR-08: 8-digit code decisions, DCR approval_required, client CRUD.
+	ActionOAuthCodeApproved     = "oauth.code.approved"
+	ActionOAuthCodeDenied       = "oauth.code.denied"
+	ActionOAuthDCRApproved      = "oauth.dcr.approved"
+	ActionOAuthDCRDenied        = "oauth.dcr.denied"
+	ActionOAuthClientCreated    = "oauth.client.created"
+	ActionOAuthClientUpdated    = "oauth.client.updated"
+	ActionOAuthClientRotated    = "oauth.client.secret_rotated"
+	ActionOAuthClientDeleted    = "oauth.client.deleted"
+	ActionPrincipalCreated      = "principal.created"
+	ActionPrincipalUpdated      = "principal.updated"
+	ActionPrincipalDeleted      = "principal.deleted"
+	ActionPrincipalNotifySet    = "principal.notify.updated"
+	ActionPrincipalWakeSet      = "principal.wake.updated"
+	ActionPrincipalGrantsSet    = "principal.grants.updated"
+	ActionPrincipalRevokeAll    = "principal.tokens.revoke_all"
+	ActionPrincipalTokenIssued  = "principal.tokens.issued"
+	ActionPrincipalTokenRevoked = "principal.tokens.revoked"
+	ActionConsoleSessionRevoked = "console.session.revoked"
 )
 
 var registeredActions = map[string]struct{}{
 	ActionServerKeyCreated:       {},
 	ActionOAuthTokenRefreshReuse: {},
+
+	ActionOAuthCodeApproved:     {},
+	ActionOAuthCodeDenied:       {},
+	ActionOAuthDCRApproved:      {},
+	ActionOAuthDCRDenied:        {},
+	ActionOAuthClientCreated:    {},
+	ActionOAuthClientUpdated:    {},
+	ActionOAuthClientRotated:    {},
+	ActionOAuthClientDeleted:    {},
+	ActionPrincipalCreated:      {},
+	ActionPrincipalUpdated:      {},
+	ActionPrincipalDeleted:      {},
+	ActionPrincipalNotifySet:    {},
+	ActionPrincipalWakeSet:      {},
+	ActionPrincipalGrantsSet:    {},
+	ActionPrincipalRevokeAll:    {},
+	ActionPrincipalTokenIssued:  {},
+	ActionPrincipalTokenRevoked: {},
+	ActionConsoleSessionRevoked: {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.
