@@ -1,12 +1,10 @@
 package nodev0
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	svcrypto "github.com/SuzumeMCP/server/internal/crypto"
@@ -438,7 +436,8 @@ func requestPathQuery(r *http.Request) string {
 // handleHeartbeat implements POST /node/v0/heartbeat (Production). When the
 // negotiated E2EE mode is e2ee, the request body is decrypted and the
 // response body encrypted through the single snp.OpenBody / snp.SealBody
-// choke points; plaintext is refused whenever E2EE is required or negotiated.
+// choke points (openProduction / writeProductionJSON); plaintext is refused
+// whenever E2EE is required or negotiated.
 func (s *service) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	body, e := s.readBounded(w, r, s.bodyMax)
@@ -450,44 +449,9 @@ func (s *service) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	server, node, keys, privs, pe := s.nodes.PeerStates(ctx, auth.NodeID)
-	if pe != nil {
-		s.writeError(w, r, pe, binding)
+	plain, st, ok := s.openProduction(w, r, auth, binding, body)
+	if !ok {
 		return
-	}
-	now := s.now()
-	hdrRaw := strings.TrimSpace(r.Header.Get(snp.HeaderNodeE2EE))
-	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
-	plain := body
-	if hdrRaw != "" || strings.HasPrefix(ct, snp.ContentTypeE2EE) {
-		hdr, he := snp.ParseNodeE2EEHeader(hdrRaw)
-		if he != nil {
-			s.writeError(w, r, he, binding)
-			return
-		}
-		aad := snp.RequestAAD{
-			Method: r.Method, Authority: r.Host, PathQuery: requestPathQuery(r),
-			SigKeyID: auth.Signature.KeyID, Nonce: auth.Signature.Nonce,
-			NodeE2EE: hdrRaw, NodeRange: r.Header.Get("Node-Range"), ContentRange: r.Header.Get("Content-Range"),
-		}.Bytes()
-		pt, oe := snp.OpenBody(snp.NodeToServer, server, node, keys, privs, hdr.Kid, aad, body, now.Unix())
-		if oe != nil {
-			s.writeError(w, r, oe, binding)
-			return
-		}
-		plain = pt
-	} else {
-		aad := snp.RequestAAD{
-			Method: r.Method, Authority: r.Host, PathQuery: requestPathQuery(r),
-			SigKeyID: auth.Signature.KeyID, Nonce: auth.Signature.Nonce,
-			NodeRange: r.Header.Get("Node-Range"), ContentRange: r.Header.Get("Content-Range"),
-		}.Bytes()
-		pt, oe := snp.OpenBody(snp.NodeToServer, server, node, keys, privs, "", aad, body, now.Unix())
-		if oe != nil {
-			s.writeError(w, r, oe, binding)
-			return
-		}
-		plain = pt
 	}
 	var req heartbeatRequestJSON
 	if e := decodeJSON(plain, &req); e != nil {
@@ -503,35 +467,5 @@ func (s *service) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, he, binding)
 		return
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	if err := enc.Encode(hb); err != nil {
-		s.writeError(w, r, errors.New("NP_SYS803"), binding)
-		return
-	}
-	jsonBody := buf.Bytes()
-	// Response side: encrypt when the negotiated mode is e2ee.
-	neg := snp.Negotiate(server, node)
-	if neg.Mode == snp.ModeBlocked {
-		code := neg.ErrorCode
-		s.writeError(w, r, errors.New(code).WithDetail("E2EE negotiation is blocked"), binding)
-		return
-	}
-	if neg.Mode == snp.ModeE2EE {
-		hdrVal := snp.FormatNodeE2EEHeader(keys.NodeKid, "application/json; charset=utf-8")
-		aad := snp.ResponseAAD{
-			Status: http.StatusOK, Method: http.MethodPost, PathQuery: PathHeartbeat,
-			ServerKeyID: s.nodes.ServerKeyID(), RequestNonce: auth.Signature.Nonce, NodeE2EE: hdrVal,
-		}.Bytes()
-		wire, encrypted, se := snp.SealBody(snp.ServerToNode, server, node, keys, aad, jsonBody)
-		if se != nil {
-			s.writeError(w, r, se, binding)
-			return
-		}
-		if encrypted {
-			s.writeResponse(w, r, http.StatusOK, snp.ContentTypeE2EE, wire, binding, hdrVal)
-			return
-		}
-	}
-	s.writeResponse(w, r, http.StatusOK, "application/json; charset=utf-8", jsonBody, binding, "")
+	s.writeProductionJSON(w, r, st, auth, binding, http.StatusOK, hb)
 }

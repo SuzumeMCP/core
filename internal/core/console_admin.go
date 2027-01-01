@@ -6,11 +6,16 @@ import (
 	"strings"
 
 	"github.com/SuzumeMCP/server/internal/audit"
+	"github.com/SuzumeMCP/server/internal/authz"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/errors"
+	"github.com/SuzumeMCP/server/internal/guardrails"
+	"github.com/SuzumeMCP/server/internal/guides"
+	"github.com/SuzumeMCP/server/internal/nodes"
 	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/principals"
+	"github.com/SuzumeMCP/server/internal/store"
 )
 
 // Options configures New. OAuth, Principals and ConsoleAuth are required.
@@ -22,6 +27,15 @@ type Options struct {
 	Auditor *audit.Recorder
 	Clock   platform.Clock
 	Logger  *slog.Logger
+
+	// PR-11 administration services. They are optional so that earlier
+	// wiring (OAuth only) still builds an App; a PR-11 use case called
+	// without them answers CO_CFG101.
+	Guardrails *guardrails.Service
+	Guides     *guides.Service
+	Nodes      *nodes.Service
+	Authz      *authz.Engine
+	Store      *store.Store
 }
 
 // App is the transport-independent use-case gateway shared by the HTTP
@@ -33,6 +47,13 @@ type App struct {
 	auditor     *audit.Recorder
 	clock       platform.Clock
 	log         *slog.Logger
+	gen         *platform.Generator
+
+	guardrails *guardrails.Service
+	guides     *guides.Service
+	nodes      *nodes.Service
+	authz      *authz.Engine
+	st         *store.Store
 }
 
 // New builds an App. It fails with CO_CFG101 when a required service is nil.
@@ -61,6 +82,12 @@ func New(opts Options) (*App, error) {
 		auditor:     auditor,
 		clock:       clock,
 		log:         opts.Logger,
+		gen:         platform.NewGenerator(clock),
+		guardrails:  opts.Guardrails,
+		guides:      opts.Guides,
+		nodes:       opts.Nodes,
+		authz:       opts.Authz,
+		st:          opts.Store,
 	}, nil
 }
 
@@ -76,6 +103,21 @@ func (a *App) ConsoleAuth() *consoleauth.Service { return a.consoleauth }
 
 // Auditor returns the audit recorder shared by every use case.
 func (a *App) Auditor() *audit.Recorder { return a.auditor }
+
+// Guardrails returns the wired guardrails/settings/features/aliases service.
+func (a *App) Guardrails() *guardrails.Service { return a.guardrails }
+
+// Guides returns the wired guides domain service.
+func (a *App) Guides() *guides.Service { return a.guides }
+
+// Nodes returns the wired nodes domain service.
+func (a *App) Nodes() *nodes.Service { return a.nodes }
+
+// Authz returns the single authorization engine.
+func (a *App) Authz() *authz.Engine { return a.authz }
+
+// Clock returns the time source of the gateway.
+func (a *App) Clock() platform.Clock { return a.clock }
 
 // Actor identifies who performed a use case for the audit log.
 //

@@ -66,6 +66,39 @@ const (
 	// revokes every session and token of the target principal; the ledger
 	// records the fixed action name recovery_via_cli with actor_type "cli".
 	ActionAdminRecoveryViaCLI = "recovery_via_cli"
+
+	// PR-11: stops, guardrails, settings, features, mcp aliases, approvals,
+	// guides, node groups, pairings, node requests, nodes, manifests and signs.
+	ActionStopCreated          = "stop.created"
+	ActionStopReleased         = "stop.released"
+	ActionGuardrailsUpdated    = "guardrails.updated"
+	ActionGuardrailRuleCreated = "guardrails.rule.created"
+	ActionGuardrailRuleUpdated = "guardrails.rule.updated"
+	ActionGuardrailRuleDeleted = "guardrails.rule.deleted"
+	ActionSettingsUpdated      = "settings.updated"
+	ActionFeaturesUpdated      = "features.updated"
+	ActionMCPAliasCreated      = "mcp_alias.created"
+	ActionMCPAliasDeleted      = "mcp_alias.deleted"
+	ActionApprovalDecided      = "approval.decided"
+	ActionGuideCreated         = "guide.created"
+	ActionGuideUpdated         = "guide.updated"
+	ActionGuideDeleted         = "guide.deleted"
+	ActionGuideProposalCreated = "guide_proposal.created"
+	ActionGuideProposalDecided = "guide_proposal.decided"
+	ActionNodeGroupCreated     = "node_group.created"
+	ActionNodeGroupUpdated     = "node_group.updated"
+	ActionNodeGroupDeleted     = "node_group.deleted"
+	ActionNodePairingApproved  = "node.pairing.approved"
+	ActionNodePairingDenied    = "node.pairing.denied"
+	ActionNodeRequestDecided   = "node.request.decided"
+	ActionNodeRevoked          = "node.revoked"
+	ActionNodeGroupChanged     = "node.group.changed"
+	ActionNodeOpApproved       = "node.manifest.operation.approved"
+	ActionNodeOpRejected       = "node.manifest.operation.rejected"
+	ActionNodeDocApproved      = "node.manifest.doc.approved"
+	ActionNodeDocRejected      = "node.manifest.doc.rejected"
+	ActionSignSet              = "node.sign.set"
+	ActionSignCleared          = "node.sign.cleared"
 )
 
 var registeredActions = map[string]struct{}{
@@ -91,6 +124,37 @@ var registeredActions = map[string]struct{}{
 	ActionPrincipalTokenRevoked: {},
 	ActionConsoleSessionRevoked: {},
 	ActionAdminRecoveryViaCLI:   {},
+
+	ActionStopCreated:          {},
+	ActionStopReleased:         {},
+	ActionGuardrailsUpdated:    {},
+	ActionGuardrailRuleCreated: {},
+	ActionGuardrailRuleUpdated: {},
+	ActionGuardrailRuleDeleted: {},
+	ActionSettingsUpdated:      {},
+	ActionFeaturesUpdated:      {},
+	ActionMCPAliasCreated:      {},
+	ActionMCPAliasDeleted:      {},
+	ActionApprovalDecided:      {},
+	ActionGuideCreated:         {},
+	ActionGuideUpdated:         {},
+	ActionGuideDeleted:         {},
+	ActionGuideProposalCreated: {},
+	ActionGuideProposalDecided: {},
+	ActionNodeGroupCreated:     {},
+	ActionNodeGroupUpdated:     {},
+	ActionNodeGroupDeleted:     {},
+	ActionNodePairingApproved:  {},
+	ActionNodePairingDenied:    {},
+	ActionNodeRequestDecided:   {},
+	ActionNodeRevoked:          {},
+	ActionNodeGroupChanged:     {},
+	ActionNodeOpApproved:       {},
+	ActionNodeOpRejected:       {},
+	ActionNodeDocApproved:      {},
+	ActionNodeDocRejected:      {},
+	ActionSignSet:              {},
+	ActionSignCleared:          {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.

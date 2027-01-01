@@ -32,11 +32,14 @@ import (
 	"time"
 
 	"github.com/SuzumeMCP/server/internal/audit"
+	"github.com/SuzumeMCP/server/internal/authz"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/consoleipc"
 	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/guardrails"
+	"github.com/SuzumeMCP/server/internal/guides"
 	"github.com/SuzumeMCP/server/internal/nodes"
 	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
@@ -463,6 +466,11 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		return fail(stderr, "serve", err)
 	}
 	prSvc := principals.NewService(st, clock)
+	// PR-11: single authorization engine plus the guardrails and guides
+	// domain services the Console administration API uses.
+	authzEngine := authz.New(st, clock)
+	guardrailSvc := guardrails.New(st, clock, nil)
+	guideSvc := guides.New(st, clock, nil)
 	app, err := core.New(core.Options{
 		OAuth:       oauthSvc,
 		Principals:  prSvc,
@@ -470,6 +478,11 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		Auditor:     audit.NewRecorder(clock),
 		Clock:       clock,
 		Logger:      logger,
+		Guardrails:  guardrailSvc,
+		Guides:      guideSvc,
+		Nodes:       nodeSvc,
+		Authz:       authzEngine,
+		Store:       st,
 	})
 	if err != nil {
 		return fail(stderr, "serve", err)

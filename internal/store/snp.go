@@ -247,10 +247,14 @@ func (s *Store) CreateNodeFromPairing(ctx context.Context, p ApproveNodeParams) 
 			return convertError("insert node principal", err)
 		}
 		if _, err := tx.q.ExecContext(ctx,
+			// auto_approve_pending = 1 opens the one-shot pairing-approval window
+			// (PR-11, plan §1.5 #1): only the first manifest PUT after this
+			// approval may auto-approve std.* operations that exactly match the
+			// official operations.json definition hash.
 			`INSERT INTO nodes (node_id, name, platform, software_json, protocol_major, protocol_minor, spec_patch,
 			   verified_protocol_major, verified_protocol_minor, verified_protocol_patch, status, connection_state,
-			   paired_at, approved_by)
-			 VALUES (?, ?, ?, ?, 0, 2, 0, 0, 2, 0, 'active', 'offline', ?, ?)`,
+			   paired_at, approved_by, auto_approve_pending)
+			 VALUES (?, ?, ?, ?, 0, 2, 0, 0, 2, 0, 'active', 'offline', ?, ?, 1)`,
 			p.NodeID, p.Name, nullIfEmpty(p.Platform), nullIfEmpty(p.SoftwareJSON), p.Now, nullIfEmpty(p.ApprovedBy)); err != nil {
 			return convertError("insert nodes", err)
 		}
