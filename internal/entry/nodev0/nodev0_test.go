@@ -21,6 +21,7 @@ import (
 	svcrypto "github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/httpapi"
+	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/nodes"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/snp"
@@ -32,6 +33,7 @@ type testEnv struct {
 	st    *store.Store
 	clock *platform.FakeClock
 	svc   *nodes.Service
+	jobs  *jobs.Service
 	srv   *httptest.Server
 	host  string
 }
@@ -69,13 +71,17 @@ func newTestEnv(t *testing.T, mutate func(*nodes.Options)) *testEnv {
 	if err != nil {
 		t.Fatalf("nodes.NewService: %v", err)
 	}
+	jobSvc, jerr := jobs.New(jobs.Options{Store: st, Clock: clock})
+	if jerr != nil {
+		t.Fatalf("jobs.New: %v", jerr)
+	}
 	rt := httpapi.NewRouter(httpapi.Options{Clock: clock})
-	if err := Register(rt, Options{Nodes: svc, Clock: clock}); err != nil {
+	if err := Register(rt, Options{Nodes: svc, Jobs: jobSvc, Clock: clock}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	srv := httptest.NewServer(rt)
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, st: st, clock: clock, svc: svc, srv: srv, host: strings.TrimPrefix(srv.URL, "http://")}
+	return &testEnv{t: t, st: st, clock: clock, svc: svc, jobs: jobSvc, srv: srv, host: strings.TrimPrefix(srv.URL, "http://")}
 }
 
 type nodeIdent struct {

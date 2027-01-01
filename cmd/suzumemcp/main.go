@@ -40,6 +40,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/guides"
+	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/nodes"
 	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
@@ -471,6 +472,12 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	authzEngine := authz.New(st, clock)
 	guardrailSvc := guardrails.New(st, clock, nil)
 	guideSvc := guides.New(st, clock, nil)
+	// PR-12: the single job queue service (Enqueue is the only way to insert a
+	// job; delivery-time re-evaluation runs on the same authz engine).
+	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: authzEngine})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
 	app, err := core.New(core.Options{
 		OAuth:       oauthSvc,
 		Principals:  prSvc,
@@ -483,6 +490,7 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		Nodes:       nodeSvc,
 		Authz:       authzEngine,
 		Store:       st,
+		Jobs:        jobSvc,
 	})
 	if err != nil {
 		return fail(stderr, "serve", err)

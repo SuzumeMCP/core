@@ -217,6 +217,10 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodGet, PathSigns, h.withSession(h.handleSignsList))
 	r.HandleFunc(http.MethodPut, PathSign, h.withSession(h.handleSignSet))
 	r.HandleFunc(http.MethodDelete, PathSign, h.withSession(h.handleSignClear))
+	// PR-12: job queue listing, detail and cancellation.
+	r.HandleFunc(http.MethodGet, PathJobs, h.withSession(h.handleJobsList))
+	r.HandleFunc(http.MethodGet, PathJob, h.withSession(h.handleJobGet))
+	r.HandleFunc(http.MethodPost, PathJobCancel, h.withSession(h.handleJobCancel))
 	return nil
 }
 

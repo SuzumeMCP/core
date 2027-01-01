@@ -68,6 +68,9 @@ type Error struct {
 	// CLOCK_SKEW responses (SNP v0.2.0 §4: "Out of range returns 401 AUT204
 	// (CLOCK_SKEW) with server_time in the error object").
 	ServerTime string `json:"server_time,omitempty"`
+	// LastSeq carries the Server's last contiguous event seq on NP_JOB501
+	// SEQUENCE_GAP responses (SNP v0.2.0 §8: "Error object includes last_seq").
+	LastSeq *int64 `json:"last_seq,omitempty"`
 }
 
 // Error implements the error interface. The code is part of the text so a
@@ -121,6 +124,17 @@ func (e *Error) WithLayer(layer string) *Error {
 	}
 	cp := *e
 	cp.Layer = layer
+	return &cp
+}
+
+// WithLastSeq returns a copy of e carrying last_seq (NP_JOB501).
+func (e *Error) WithLastSeq(seq int64) *Error {
+	if e == nil {
+		return nil
+	}
+	cp := *e
+	v := seq
+	cp.LastSeq = &v
 	return &cp
 }
 

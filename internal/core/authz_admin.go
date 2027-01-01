@@ -396,6 +396,11 @@ func (a *App) DecideApproval(ctx context.Context, actor Actor, id string, approv
 		}
 		return nil, errors.New("SV_APR401").WithDetail("approval has already been decided")
 	}
+	// PR-12: a denied approval cancels the job bound to it immediately; an
+	// approval leaves the job queued for the delivery-time re-evaluation.
+	if a.jobs != nil {
+		a.jobs.ApprovalDecided(ctx, row.ID, approve)
+	}
 	a.recordAudit(ctx, actor, audit.ActionApprovalDecided, "approval", row.ID, audit.OutcomeSuccess, map[string]any{
 		"decision": row.Status, "principal_id": row.PrincipalID, "kind": row.Kind, "reason": reason,
 	})
