@@ -1295,7 +1295,15 @@ func (a *App) mcpFileRead(ctx context.Context, principalID string, args map[stri
 	if offset > latest.Size {
 		offset = latest.Size
 	}
-	if offset+window > maxReadWindow {
+	// Clamp the window before doing any arithmetic: offset+window can wrap
+	// around int64 for a huge length (e.g. offset=2000,
+	// length=9223372036854774784) and slip past the 8 MiB read limit (NG-2).
+	if window > maxReadWindow {
+		window = maxReadWindow
+	}
+	if offset >= maxReadWindow {
+		window = 0
+	} else if window > maxReadWindow-offset {
 		window = maxReadWindow - offset
 	}
 	var slice []byte
@@ -1491,12 +1499,12 @@ func (a *App) mcpFileEdit(ctx context.Context, principalID string, args map[stri
 		// result hook once the Node delivers the content (ApplyNodeFileEdit).
 		req := NodeFileEditInput{
 			OldString: oldStr, NewString: newStr, Encoding: string(enc),
-			IfMatch:        strings.TrimSpace(mcpStr(args, "if_match")),
-			IdempotencyKey: strings.TrimSpace(mcpStr(args, "idempotency_key")),
+			IfMatch: strings.TrimSpace(mcpStr(args, "if_match")),
 		}
+		idemKey := strings.TrimSpace(mcpStr(args, "idempotency_key"))
 		readArgs := t.pathRef()
 		readArgs["content"] = map[string]any{"direction": "download"}
-		res, re := a.mcpEnqueueNodeOp(ctx, principalID, "file_edit", t.NodeID, "std.fs.read", readArgs, req.IdempotencyKey, 0, false, nil, nil)
+		res, re := a.mcpEnqueueNodeOp(ctx, principalID, "file_edit", t.NodeID, "std.fs.read", readArgs, idemKey, 0, false, nil, nil)
 		if re != nil {
 			return nil, re
 		}
@@ -1504,9 +1512,19 @@ func (a *App) mcpFileEdit(ctx context.Context, principalID string, args map[stri
 		if !ok || enq == nil {
 			return res, nil
 		}
+		if nodeReadJobTerminal(enq.Job) {
+			// A retry with the same idempotency_key replayed a read job that
+			// already reached a terminal state. The result hook can never
+			// fire for it again, so re-registering the pending edit would
+			// only leave a zombie entry that is never resumed (NG-1).
+			return &NodeFileEditPhase{
+				Status: enq.Status, Job: enq.Job, Approval: enq.Approval, Phase: "read",
+				FollowUp: "the read job already finished; the pending edit was not registered again",
+			}, nil
+		}
 		a.registerNodeFileEdit(enq.Job.ID, nodeFileEdit{
 			PrincipalID: principalID, NodeID: t.NodeID, OldString: oldStr, NewString: newStr,
-			Encoding: enc, IfMatch: req.IfMatch, IdempotencyKey: req.IdempotencyKey,
+			Encoding: enc, IfMatch: req.IfMatch,
 		})
 		return &NodeFileEditPhase{
 			Status: enq.Status, Job: enq.Job, Approval: enq.Approval, Phase: "read",

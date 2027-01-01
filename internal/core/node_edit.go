@@ -35,13 +35,12 @@ import (
 
 // nodeFileEdit is one pending Server-side continuation of file_edit.
 type nodeFileEdit struct {
-	PrincipalID    string
-	NodeID         string
-	OldString      string
-	NewString      string
-	Encoding       files.ContentEncoding
-	IfMatch        string
-	IdempotencyKey string
+	PrincipalID string
+	NodeID      string
+	OldString   string
+	NewString   string
+	Encoding    files.ContentEncoding
+	IfMatch     string
 }
 
 // nodeEditRegistry holds the pending Node file_edit continuations.
@@ -81,6 +80,32 @@ func (a *App) registerNodeFileEdit(readJobID string, pe nodeFileEdit) {
 	reg.pending[readJobID] = pe
 }
 
+// nodeReadJobTerminal reports whether a std.fs.read job view returned by an
+// idempotent replay is already in a terminal state, in which case the result
+// hook can no longer fire for it.
+func nodeReadJobTerminal(j jobs.JobView) bool {
+	if j.ResultState != "" {
+		return true
+	}
+	switch j.State {
+	case jobs.StateSucceeded, jobs.StateFailed, jobs.StateCancelled, jobs.StateExpired, jobs.StateUnknown:
+		return true
+	}
+	return false
+}
+
+// PendingNodeFileEditCount returns the number of pending Server-side Node
+// file_edit continuations held in memory (diagnostics / tests).
+func (a *App) PendingNodeFileEditCount() int {
+	if a.nodeEdits == nil {
+		return 0
+	}
+	reg := a.nodeEdits
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	return len(reg.pending)
+}
+
 func (a *App) takeNodeFileEdit(readJobID string) (nodeFileEdit, bool) {
 	if a.nodeEdits == nil {
 		return nodeFileEdit{}, false
@@ -107,7 +132,7 @@ func (a *App) onJobResult(ctx context.Context, _ string, jobID, state string) {
 	}
 	if _, e := a.ApplyNodeFileEdit(ctx, pe.PrincipalID, jobID, NodeFileEditInput{
 		OldString: pe.OldString, NewString: pe.NewString, Encoding: string(pe.Encoding),
-		IfMatch: pe.IfMatch, IdempotencyKey: pe.IdempotencyKey,
+		IfMatch: pe.IfMatch,
 	}); e != nil && a.log != nil {
 		a.log.Warn("core: server-side file_edit continuation failed", "job_id", jobID, "code", e.Code)
 	}
@@ -116,11 +141,10 @@ func (a *App) onJobResult(ctx context.Context, _ string, jobID, state string) {
 // NodeFileEditInput carries the Server-side diff of a Node file_edit
 // (phase 2: std.fs.read -> Server diff -> std.fs.write + if_match).
 type NodeFileEditInput struct {
-	OldString      string
-	NewString      string
-	Encoding       string
-	IfMatch        string
-	IdempotencyKey string
+	OldString string
+	NewString string
+	Encoding  string
+	IfMatch   string
 }
 
 // NodeFileEditPhase is the phase-1 result of file_edit on a Node path: the
@@ -171,7 +195,7 @@ func (a *App) ApplyNodeFileEdit(ctx context.Context, principalID, readJobID stri
 	}
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
-	if im := strings.TrimSpace(in.IfMatch); im != "" && !files.MatchIfMatch(im, sha, 0) {
+	if im := strings.TrimSpace(in.IfMatch); im != "" && !matchNodeEditIfMatch(im, sha) {
 		return nil, errors.New("SV_FIL402").WithDetail("if_match does not match the content the Node returned")
 	}
 	updated, ae := applyFileEdit(data, in.OldString, in.NewString, enc)
@@ -204,10 +228,28 @@ func (a *App) ApplyNodeFileEdit(ctx context.Context, principalID, readJobID stri
 		return nil, errors.New("MC_TOL101").WithDetail("arguments cannot be encoded")
 	}
 	actor := Actor{Type: audit.ActorAI, ID: principalID, PrincipalID: principalID}
+	// The phase-2 std.fs.write runs at most once (the result hook takes the
+	// pending edit out of the registry before applying it), so it is enqueued
+	// without an idempotency key. Reusing the caller's key here would collide
+	// with the phase-1 std.fs.read job of the same key: the request hash
+	// covers the operation, so the write would fail with SV_REQ401
+	// IDEMPOTENCY_CONFLICT and the edit would be lost (NG-1).
 	return a.EnqueueJob(ctx, actor, jobs.EnqueueInput{
 		PrincipalID: principalID, NodeID: jv.NodeID, Operation: "std.fs.write", Args: raw,
-		IdempotencyKey: strings.TrimSpace(in.IdempotencyKey), Endpoint: "mcp:file_edit", ApprovalKind: "node_call",
+		IdempotencyKey: "", Endpoint: "mcp:file_edit", ApprovalKind: "node_call",
 	})
+}
+
+// matchNodeEditIfMatch reports whether a Node-path file_edit if_match names
+// the exact content the Node returned. A Node file has no Server-side version
+// number, so only the SHA-256 digest or its ETag spellings (quoted, optionally
+// weak W/"...") can match; version-style values such as "0" or "*" never do
+// (NG-3: files.MatchIfMatch(im, sha, 0) used to accept "0" unconditionally).
+func matchNodeEditIfMatch(ifMatch, sha string) bool {
+	v := strings.TrimSpace(ifMatch)
+	v = strings.TrimPrefix(v, "W/")
+	v = strings.Trim(v, "\"")
+	return v == sha
 }
 
 // editContentMime picks the MIME type recorded for edited content.

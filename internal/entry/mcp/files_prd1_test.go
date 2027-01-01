@@ -1,6 +1,7 @@
 package mcpentry
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -685,6 +686,226 @@ func TestNodeFileWriteReadEncodingArgs(t *testing.T) {
 		_, env := e.modernCall("ai_1", "file_read", args, nil)
 		if code := toolErrorCode(t, env); code != "SV_REQ102" {
 			t.Fatalf("node file_read %v = %s, want SV_REQ102", args, code)
+		}
+	}
+}
+
+// nodeEditPhaseResp decodes the phase-1 response of a Node file_edit.
+type nodeEditPhaseResp struct {
+	Status   string `json:"status"`
+	Phase    string `json:"phase"`
+	FollowUp string `json:"follow_up"`
+	Job      struct {
+		ID             string `json:"id"`
+		Operation      string `json:"operation"`
+		State          string `json:"state"`
+		ResultState    string `json:"result_state"`
+		IdempotencyKey string `json:"idempotency_key"`
+	} `json:"job"`
+}
+
+// TestNodeFileEditIdempotencyKeyDoesNotConflict is the NG-1 regression test:
+// a Node file_edit carrying an idempotency_key must still deliver exactly one
+// std.fs.write job (the phase-1 std.fs.read and phase-2 std.fs.write used to
+// share the key, so the write failed with SV_REQ401 and the edit was lost),
+// and retrying the same key after the read job finished must replay safely
+// without re-registering the terminal job in the pending registry.
+func TestNodeFileEditIdempotencyKeyDoesNotConflict(t *testing.T) {
+	e := newMCPEnv(t)
+	ctx := e.ctx
+	args := map[string]any{
+		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume",
+		"idempotency_key": "edit-key-1",
+	}
+	rec, env := e.modernCall("ai_1", "file_edit", args, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_edit: %d %s", rec.Code, rec.Body.String())
+	}
+	var phase nodeEditPhaseResp
+	parseToolJSON(t, env, &phase)
+	if phase.Phase != "read" || phase.Job.Operation != "std.fs.read" || phase.Job.ID == "" || phase.Job.State != "queued" {
+		t.Fatalf("phase 1 = %+v", phase)
+	}
+	if phase.Job.IdempotencyKey != "edit-key-1" {
+		t.Fatalf("read job idempotency_key = %q, want edit-key-1", phase.Job.IdempotencyKey)
+	}
+	if n := e.core.PendingNodeFileEditCount(); n != 1 {
+		t.Fatalf("pending node edits after phase 1 = %d, want 1", n)
+	}
+	if _, de := e.jobs.Deliver(ctx, "node_n1"); de != nil {
+		t.Fatalf("Deliver: %v", de)
+	}
+	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
+		t.Fatalf("Ack: %v", ae)
+	}
+	original := []byte("hello world\nsecond line\n")
+	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
+		t.Fatalf("ContentPut: %v", ce)
+	}
+	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
+		t.Fatalf("Result: %v", re)
+	}
+
+	list, le := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 50)
+	if le != nil {
+		t.Fatalf("ListJobs: %v", le)
+	}
+	writes := 0
+	for _, j := range list {
+		if j.Operation == "std.fs.write" {
+			writes++
+			if j.IdempotencyKey != "" {
+				t.Fatalf("phase-2 std.fs.write idempotency_key = %q, want empty", j.IdempotencyKey)
+			}
+			if j.ErrorCode != "" || j.State == jobs.StateFailed {
+				t.Fatalf("phase-2 std.fs.write failed: %+v", j)
+			}
+		}
+	}
+	if writes != 1 {
+		t.Fatalf("std.fs.write jobs after the read result = %d, want 1: %+v", writes, list)
+	}
+	if n := e.core.PendingNodeFileEditCount(); n != 0 {
+		t.Fatalf("pending node edits after the continuation = %d, want 0", n)
+	}
+
+	// Retry with the same idempotency_key: the finished read job is replayed
+	// and no zombie pending edit is registered for it.
+	rec, env = e.modernCall("ai_1", "file_edit", args, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_edit retry: %d %s", rec.Code, rec.Body.String())
+	}
+	var replay nodeEditPhaseResp
+	parseToolJSON(t, env, &replay)
+	if replay.Status != "replayed" {
+		t.Fatalf("retry status = %q, want replayed", replay.Status)
+	}
+	if replay.Job.ID != phase.Job.ID {
+		t.Fatalf("retry job id = %q, want %q", replay.Job.ID, phase.Job.ID)
+	}
+	if replay.Job.State != jobs.StateSucceeded || replay.Job.ResultState != jobs.ResultSucceeded {
+		t.Fatalf("retry job state = %q/%q, want succeeded/succeeded", replay.Job.State, replay.Job.ResultState)
+	}
+	if n := e.core.PendingNodeFileEditCount(); n != 0 {
+		t.Fatalf("pending node edits after the retry = %d, want 0 (zombie registration)", n)
+	}
+	list, _ = e.core.ListJobs(ctx, "", "node_n1", "ai_1", 50)
+	if len(list) != 2 {
+		t.Fatalf("jobs after the retry = %d, want 2 (read + write): %+v", len(list), list)
+	}
+}
+
+// TestFileReadHugeLengthDoesNotBypassWindow is the NG-2 regression test:
+// offset+window used to overflow int64 for a huge length, so the 8 MiB read
+// window was not applied and the whole 9 MiB file came back.
+func TestFileReadHugeLengthDoesNotBypassWindow(t *testing.T) {
+	e := newMCPEnv(t)
+	const maxReadWindow = int64(8 << 20)
+	payload := bytes.Repeat([]byte("A"), 9<<20)
+	prd1Seed(t, e, "/server/docs/big.txt", payload, "text/plain; charset=utf-8")
+	args := map[string]any{
+		"path": "/server/docs/big.txt", "offset": int64(2000), "length": int64(9223372036854774784),
+	}
+	out, ee := e.core.MCPCallTool(context.Background(), "ai_1", "file_read", args)
+	if ee != nil {
+		t.Fatalf("core file_read huge length: %v", ee)
+	}
+	m, ok := out.(map[string]any)
+	if !ok {
+		t.Fatalf("file_read result type = %T", out)
+	}
+	length, ok := m["length"].(int)
+	if !ok {
+		t.Fatalf("file_read length type = %T (%v)", m["length"], m["length"])
+	}
+	if int64(length) <= 0 || int64(length) > maxReadWindow {
+		t.Fatalf("returned length = %d, want 1..%d (maxReadWindow)", length, maxReadWindow)
+	}
+	if int64(length) != maxReadWindow-2000 {
+		t.Fatalf("returned length = %d, want %d (maxReadWindow - offset)", length, maxReadWindow-2000)
+	}
+	content, _ := m["content"].(string)
+	if int64(len(content)) != int64(length) {
+		t.Fatalf("content bytes = %d, want length %d", len(content), length)
+	}
+	if m["eof"] != false {
+		t.Fatalf("eof = %v, want false (8 MiB window < 9 MiB file)", m["eof"])
+	}
+
+	// The same huge integer survives the JSON-RPC argument path. The result is
+	// too large to inline, so the entry point spills it to a $suzume_ref whose
+	// payload size stays inside the 8 MiB window instead of the 9 MiB file.
+	rec, env := e.modernCall("ai_1", "file_read", args, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("file_read huge length over JSON-RPC: %d %s", rec.Code, rec.Body.String())
+	}
+	var ref struct {
+		Ref  string `json:"$suzume_ref"`
+		Size int    `json:"size"`
+		Path string `json:"path"`
+	}
+	parseToolJSON(t, env, &ref)
+	if !strings.HasPrefix(ref.Ref, "cas:") || ref.Path == "" {
+		t.Fatalf("spilled file_read ref = %+v", ref)
+	}
+	if ref.Size <= int(maxReadWindow-2000) || ref.Size >= len(payload) {
+		t.Fatalf("spilled result size = %d, want the 8 MiB window plus a small envelope, below the %d-byte file", ref.Size, len(payload))
+	}
+}
+
+// TestNodeFileEditIfMatchRejectsVersionZero is the NG-3 regression test:
+// Node file_edit has no Server-side version number, so if_match: "0" (which
+// files.MatchIfMatch with version 0 accepted unconditionally) must be refused
+// with SV_FIL402, while the SHA-256 / ETag of the read content is accepted.
+func TestNodeFileEditIfMatchRejectsVersionZero(t *testing.T) {
+	e := newMCPEnv(t)
+	ctx := e.ctx
+	rec, env := e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume", "if_match": "0",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_edit: %d %s", rec.Code, rec.Body.String())
+	}
+	var phase nodeEditPhaseResp
+	parseToolJSON(t, env, &phase)
+	if phase.Job.ID == "" {
+		t.Fatalf("phase 1 = %+v", phase)
+	}
+	if _, de := e.jobs.Deliver(ctx, "node_n1"); de != nil {
+		t.Fatalf("Deliver: %v", de)
+	}
+	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
+		t.Fatalf("Ack: %v", ae)
+	}
+	original := []byte("hello world\n")
+	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
+		t.Fatalf("ContentPut: %v", ce)
+	}
+	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
+		t.Fatalf("Result: %v", re)
+	}
+	// The continuation rejected if_match "0": no std.fs.write was enqueued.
+	list, _ := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 50)
+	for _, j := range list {
+		if j.Operation == "std.fs.write" {
+			t.Fatalf("std.fs.write was enqueued for if_match \"0\": %+v", j)
+		}
+	}
+
+	// Direct continuation guards: version-style and wildcard values never
+	// match on a Node path.
+	sum := sha256.Sum256(original)
+	sha := hex.EncodeToString(sum[:])
+	for _, im := range []string{"0", "1", "*"} {
+		if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "", im)); ee == nil || ee.Code != "SV_FIL402" {
+			t.Fatalf("if_match %q = %v, want SV_FIL402", im, ee)
+		}
+	}
+	// The SHA-256 digest and its ETag spellings of the read content pass.
+	for _, im := range []string{sha, `"` + sha + `"`, `W/"` + sha + `"`} {
+		res, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "", im))
+		if ee != nil || res == nil || res.Job.Operation != "std.fs.write" {
+			t.Fatalf("if_match %q: res=%+v err=%v", im, res, ee)
 		}
 	}
 }
