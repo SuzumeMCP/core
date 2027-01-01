@@ -67,6 +67,9 @@ type Router struct {
 
 	chainMu sync.Mutex
 	chain   http.Handler
+
+	signerMu    sync.Mutex
+	errorSigner ErrorResponseSigner
 }
 
 // NewRouter returns a Router with the catch-all 404 handler installed. Options
@@ -117,6 +120,22 @@ func (rt *Router) Handle(method, pattern string, h http.Handler) {
 // HandleFunc is Handle with a function.
 func (rt *Router) HandleFunc(method, pattern string, h http.HandlerFunc) {
 	rt.Handle(method, pattern, h)
+}
+
+// SetErrorSigner registers the signer used for middleware-generated error
+// responses on signed entries (the /node/v0 pre-signature 413). The chain
+// reads the current signer on every request, so the call may happen before or
+// after routes are registered.
+func (rt *Router) SetErrorSigner(s ErrorResponseSigner) {
+	rt.signerMu.Lock()
+	rt.errorSigner = s
+	rt.signerMu.Unlock()
+}
+
+func (rt *Router) currentErrorSigner() ErrorResponseSigner {
+	rt.signerMu.Lock()
+	defer rt.signerMu.Unlock()
+	return rt.errorSigner
 }
 
 // Routes returns the registered route patterns (for diagnostics and tests).
