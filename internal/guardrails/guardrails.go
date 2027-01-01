@@ -433,6 +433,11 @@ type Settings struct {
 	MaxEventsPerJob    int             `json:"max_events_per_job"`
 	AuditRetentionSec  int64           `json:"audit_retention_sec"`
 	EventsRetention    EventsRetention `json:"events_retention"`
+	// AllowedMime is the server-wide MIME allow-list (case-insensitive
+	// type/subtype patterns with '*' wildcards, e.g. "text/*"). It is
+	// enforced on /server writes and /api/v0/uploads completion with
+	// SV_FIL104 MIME_NOT_ALLOWED. Empty allows every MIME type.
+	AllowedMime []string `json:"allowed_mime,omitempty"`
 }
 
 // EventsRetention is the event registry retention window (plan §2.3.9:
@@ -520,7 +525,41 @@ func validateSettings(v Settings) *errors.Error {
 	if e := checkInt("events_retention.max_age_sec", v.EventsRetention.MaxAgeSec, 1, int64(maxSettingInt)); e != nil {
 		return e
 	}
+	if len(v.AllowedMime) > 128 {
+		return invalid("allowed_mime has too many entries")
+	}
+	for _, p := range v.AllowedMime {
+		if !validMimePattern(p) {
+			return invalid("allowed_mime entries must be type/subtype patterns such as */*, text/* or image/png")
+		}
+	}
 	return nil
+}
+
+// validMimePattern accepts a case-insensitive type/subtype MIME pattern with
+// '*' wildcards ("*/*", "text/*", "image/png"). Parameters are not allowed.
+func validMimePattern(p string) bool {
+	v := strings.TrimSpace(p)
+	if v == "" || len(v) > 128 {
+		return false
+	}
+	t, st, ok := strings.Cut(v, "/")
+	if !ok || t == "" || st == "" || strings.Contains(st, "/") {
+		return false
+	}
+	for _, part := range []string{t, st} {
+		if part == "*" {
+			continue
+		}
+		for i := 0; i < len(part); i++ {
+			c := part[i]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-' || c == '_' {
+				continue
+			}
+			return false
+		}
+	}
+	return true
 }
 
 func parseSettings(body string) (Settings, *errors.Error) {

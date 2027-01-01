@@ -331,9 +331,9 @@ Reply to a Board thread (accepts idempotency_key).
 | --- | --- |
 | `file_list` | List a folder under /server (server_file.read) or a Node mount under /nodes/<node_id>/<mount>/... (std.fs.list via jobs.Enqueue). |
 | `file_stat` | Get metadata of a file or folder (/server/... or Node path mapped to std.fs.stat). |
-| `file_read` | Read bytes of a file with optional offset/length (/server/... reads the CAS; Node paths map to std.fs.read). |
-| `file_write` | Create, overwrite or append a file (/server maps to the CAS; Node paths map to std.fs.write; accepts if_match and idempotency_key). |
-| `file_edit` | Replace one exact occurrence of old_string with new_string in a text file (Node paths map to std.fs.write with if_match; accepts idempotency_key). |
+| `file_read` | Read a file by byte range (offset/length) or by 1-based line range (line_start/line_count), with optional content encoding (utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis [alias of cp932] or base64 for raw bytes). /server/... reads the CAS; Node paths map to std.fs.read and accept only offset/length and encoding=base64. |
+| `file_write` | Create, overwrite or append a file (/server maps to the CAS; Node paths map to std.fs.write; accepts if_match, encoding and idempotency_key). |
+| `file_edit` | Replace one exact occurrence of old_string with new_string in a text file (accepts encoding, if_match and idempotency_key). Node paths follow std.fs.read -> Server-side diff -> std.fs.write + if_match through the job queue. |
 | `file_mkdir` | Create a folder (/server/... folder row; Node paths map to std.fs.mkdir). |
 | `file_copy` | Copy a /server file to another /server path (accepts overwrite and idempotency_key). |
 | `file_move` | Move/rename a file (/server paths; Node paths on the same Node map to std.fs.move; accepts idempotency_key). |
@@ -373,23 +373,27 @@ Get metadata of a file or folder (/server/... or Node path mapped to std.fs.stat
 
 #### `file_read`
 
-Read bytes of a file with optional offset/length (/server/... reads the CAS; Node paths map to std.fs.read).
+Read a file by byte range (offset/length) or by 1-based line range (line_start/line_count), with optional content encoding (utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis [alias of cp932] or base64 for raw bytes). /server/... reads the CAS; Node paths map to std.fs.read and accept only offset/length and encoding=base64.
 
 | 引数 | 型・制約 | 必須 | 説明 |
 | --- | --- | --- | --- |
-| `length` | `integer（≥ 1）` | 任意 | Byte length to return. |
+| `encoding` | `string` | 任意 | Content encoding: utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis (alias of cp932) or base64 (raw bytes, no conversion). Omit for the default (utf8 text, or content_base64 for binary). Unknown encodings return NP_ENC401; strict conversion failures return NP_ENC402. |
+| `length` | `integer（≥ 1）` | 任意 | Byte length to return. Cannot be combined with line_start/line_count. |
+| `line_count` | `integer` | 任意 | Number of lines to return starting at line_start (must be >= 1; SV_REQ102 otherwise). Default: to the end of the file. Cannot be combined with offset/length. |
+| `line_start` | `integer` | 任意 | 1-based first line to return (must be >= 1; a smaller value is 400 SV_REQ102). Cannot be combined with offset/length (also SV_REQ102). |
 | `node_id` | `string` | 任意 | Node id (with path_mode native). |
-| `offset` | `integer（≥ 0）` | 任意 | Byte offset (default 0). |
+| `offset` | `integer（≥ 0）` | 任意 | Byte offset (default 0). Cannot be combined with line_start/line_count. |
 | `path` | `string` | 必須 | File path (/server/... or /nodes/<node_id>/<mount>/...). |
 | `path_mode` | `string（列挙: posix / native）` | 任意 | Path mode: posix (default; /server/... or /nodes/<node_id>/<mount>/...) or native (requires node_id). |
 
 #### `file_write`
 
-Create, overwrite or append a file (/server maps to the CAS; Node paths map to std.fs.write; accepts if_match and idempotency_key).
+Create, overwrite or append a file (/server maps to the CAS; Node paths map to std.fs.write; accepts if_match, encoding and idempotency_key).
 
 | 引数 | 型・制約 | 必須 | 説明 |
 | --- | --- | --- | --- |
-| `content` | `string` | 必須 | File content (UTF-8 text or binary string). |
+| `content` | `string` | 必須 | File content (UTF-8 text or binary string; with encoding=base64, base64 text decoded to raw bytes). |
+| `encoding` | `string` | 任意 | Content encoding used to store content: utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis (alias of cp932) or base64 (content is base64 text decoded to raw bytes). Omit to store content as UTF-8 / raw bytes. Unknown encodings return NP_ENC401; strict conversion failures return NP_ENC402. |
 | `idempotency_key` | `string（minLength 1、maxLength 128、pattern ^[A-Za-z0-9._:-]+$）` | 任意 | Idempotency key: a retried change call with the same key and arguments replays the first result instead of executing twice (24 h). |
 | `if_match` | `string` | 任意 | CAS precondition (SHA-256, ETag or version). |
 | `mime_type` | `string` | 任意 | Optional MIME type override. |
@@ -400,15 +404,16 @@ Create, overwrite or append a file (/server maps to the CAS; Node paths map to s
 
 #### `file_edit`
 
-Replace one exact occurrence of old_string with new_string in a text file (Node paths map to std.fs.write with if_match; accepts idempotency_key).
+Replace one exact occurrence of old_string with new_string in a text file (accepts encoding, if_match and idempotency_key). Node paths follow std.fs.read -> Server-side diff -> std.fs.write + if_match through the job queue.
 
 | 引数 | 型・制約 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `encoding` | `string` | 任意 | Character encoding of the file and of old_string/new_string: utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis (alias of cp932); base64 treats old_string/new_string as base64-encoded raw bytes. Omit for UTF-8 text. Unknown encodings return NP_ENC401; strict conversion failures return NP_ENC402. |
 | `idempotency_key` | `string（minLength 1、maxLength 128、pattern ^[A-Za-z0-9._:-]+$）` | 任意 | Idempotency key: a retried change call with the same key and arguments replays the first result instead of executing twice (24 h). |
 | `if_match` | `string` | 任意 | CAS precondition. |
-| `new_string` | `string` | 必須 | Replacement text. |
+| `new_string` | `string` | 必須 | Replacement text. With encoding=base64, base64-encoded raw bytes. |
 | `node_id` | `string` | 任意 | Node id (with path_mode native). |
-| `old_string` | `string（minLength 1）` | 必須 | Exact text to replace (must match once). |
+| `old_string` | `string（minLength 1）` | 必須 | Exact text to replace (must match once). With encoding=base64, base64-encoded raw bytes. |
 | `path` | `string` | 必須 | File path (/server/... or /nodes/...). |
 | `path_mode` | `string（列挙: posix / native）` | 任意 | Path mode: posix (default; /server/... or /nodes/<node_id>/<mount>/...) or native (requires node_id). |
 

@@ -213,6 +213,9 @@ type runtimeSettings struct {
 	StorageMaxBytes    int64
 	ScreenshotTTLSec   int64
 	ScreenshotMaxCount int
+	// AllowedMime is the server-wide MIME allow-list (settings.allowed_mime).
+	// Nil or empty allows every MIME type (the catalogue default ["*/*"]).
+	AllowedMime []string
 }
 
 func (s *Service) settings(ctx context.Context) runtimeSettings {
@@ -237,15 +240,19 @@ func (s *Service) settings(ctx context.Context) runtimeSettings {
 		return out
 	}
 	var raw struct {
-		ShareEnabled       *bool  `json:"share_enabled"`
-		ShareMaxHits       *int   `json:"share_max_hits"`
-		ShareTTLSec        *int64 `json:"share_ttl_sec"`
-		StorageMaxBytes    *int64 `json:"storage_max_bytes"`
-		ScreenshotTTLSec   *int64 `json:"screenshot_ttl_sec"`
-		ScreenshotMaxCount *int   `json:"screenshot_max_count"`
+		ShareEnabled       *bool    `json:"share_enabled"`
+		ShareMaxHits       *int     `json:"share_max_hits"`
+		ShareTTLSec        *int64   `json:"share_ttl_sec"`
+		StorageMaxBytes    *int64   `json:"storage_max_bytes"`
+		ScreenshotTTLSec   *int64   `json:"screenshot_ttl_sec"`
+		ScreenshotMaxCount *int     `json:"screenshot_max_count"`
+		AllowedMime        []string `json:"allowed_mime"`
 	}
 	if json.Unmarshal([]byte(doc.BodyJSON), &raw) != nil {
 		return out
+	}
+	if len(raw.AllowedMime) > 0 {
+		out.AllowedMime = raw.AllowedMime
 	}
 	if raw.ShareEnabled != nil {
 		out.ShareEnabled = *raw.ShareEnabled

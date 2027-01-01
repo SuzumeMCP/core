@@ -330,6 +330,58 @@ func (s *Service) ContentGet(ctx context.Context, nodeID, jobID string, rng *Nod
 	return out, nil
 }
 
+// ReceivedContent returns the plaintext content a Node has delivered for a
+// job (PUT /node/v0/jobs/{id}/content, args.content.direction = "download").
+// The content must be complete: an incomplete or missing content is
+// NP_TRN106, and content above chunk_max_bytes is NP_TRN103.
+func (s *Service) ReceivedContent(ctx context.Context, jobID string) ([]byte, *errors.Error) {
+	if !validJobID(jobID) {
+		return nil, jobErr("NP_TRN106", "job not found")
+	}
+	path, perr := s.contentFilePath(jobID)
+	if perr != nil {
+		return nil, perr
+	}
+	var out []byte
+	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
+		j, found, gerr := txGetJob(ctx, tx, jobID)
+		if gerr != nil {
+			return gerr
+		}
+		if !found {
+			return jobErr("NP_TRN106", "job not found")
+		}
+		if j.ContentTotalBytes == 0 && j.ContentReceivedBytes == 0 && j.ContentSHA256 != "" {
+			// A zero-byte file delivered through the rng.Zero path has no file
+			// on disk; its complete state is the recorded digest.
+			out = []byte{}
+			return nil
+		}
+		if j.ContentTotalBytes <= 0 || j.ContentReceivedBytes < j.ContentTotalBytes || j.ContentSHA256 == "" {
+			return jobErr("NP_TRN106", "job has no complete content")
+		}
+		if j.ContentTotalBytes > ChunkMaxBytes {
+			return jobErr("NP_TRN103", "content exceeds chunk_max_bytes")
+		}
+		data, rerr := readFileBounded(path, j.ContentTotalBytes)
+		if rerr != nil {
+			if rerr == io.ErrShortBuffer {
+				return jobErr("NP_TRN103", "content exceeds chunk_max_bytes")
+			}
+			return jobErr("NP_DAT605", "content could not be read")
+		}
+		out = data
+		return nil
+	})
+	if err != nil {
+		if e, ok := errors.As(err); ok {
+			return nil, e
+		}
+		return nil, jobErr("NP_DAT605", "content lookup failed")
+	}
+	return out, nil
+}
+
 func readFileBounded(path string, size int64) ([]byte, error) {
 	if size < 0 || size > ChunkMaxBytes {
 		return nil, io.ErrShortBuffer

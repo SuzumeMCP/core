@@ -171,6 +171,15 @@ func (s *Service) WriteFile(ctx context.Context, in WriteInput) (File, *errors.E
 		if ce := CheckMountWrite(res, strings.TrimSpace(in.IfMatch) != ""); ce != nil {
 			return File{}, ce
 		}
+		mime := strings.TrimSpace(in.MimeType)
+		if mime == "" {
+			if _, base, ok := parentAndBase(norm); ok {
+				mime = detectMime(base, "", in.Content)
+			}
+		}
+		if ce := CheckMountMime(res, mime); ce != nil {
+			return File{}, ce
+		}
 		return File{}, errCode("NP_OPS709", "node file writes are dispatched to the node in a later release")
 	}
 	if !strings.HasPrefix(norm, "/server/") {
@@ -186,6 +195,9 @@ func (s *Service) WriteFile(ctx context.Context, in WriteInput) (File, *errors.E
 	}
 	if in.MimeType == "" {
 		in.MimeType = detectMime(name, in.MimeType, in.Content)
+	}
+	if !MimeAllowed(sett.AllowedMime, in.MimeType) {
+		return File{}, errCode("SV_FIL104", "MIME type is not allowed by settings.allowed_mime")
 	}
 	lineCount := textLineCount(in.MimeType, in.Content)
 	root, rel, sha, size, te := s.writeTempBytes(in.Content)
@@ -307,6 +319,9 @@ func (s *Service) appendFile(ctx context.Context, in WriteInput, folder, name, n
 	}
 	if !hasExisting {
 		return File{}, errCode("SV_FIL301", "file does not exist")
+	}
+	if !MimeAllowed(sett.AllowedMime, existing.MimeType) {
+		return File{}, errCode("SV_FIL104", "MIME type is not allowed by settings.allowed_mime")
 	}
 	// Size limit first: the resulting blob must fit the storage quota.
 	if int64(len(in.Content)) > sett.StorageMaxBytes || existingBlob.Size > sett.StorageMaxBytes-int64(len(in.Content)) {
@@ -594,6 +609,51 @@ func (s *Service) DeleteFile(ctx context.Context, id string) *errors.Error {
 		}
 		return nil
 	})
+}
+
+// ReadRange returns up to length bytes of a file generation starting at
+// offset (PR-D1 byte-range reads). Unlike ReadFile it never fails because
+// more bytes exist beyond the window: offset at or past the size yields an
+// empty slice, and a window past the end is clamped to the file size.
+func (s *Service) ReadRange(ctx context.Context, id string, offset, length int64) ([]byte, File, *errors.Error) {
+	f, e := s.GetFile(ctx, id)
+	if e != nil {
+		return nil, File{}, e
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= f.Size {
+		return []byte{}, f, nil
+	}
+	if length < 0 || length > f.Size-offset {
+		length = f.Size - offset
+	}
+	if length == 0 {
+		return []byte{}, f, nil
+	}
+	if !validBlobSHA(f.BlobSHA256) {
+		return nil, File{}, errCode("SV_FIL301", "invalid blob digest")
+	}
+	root, err := s.blobRoot()
+	if err != nil {
+		return nil, File{}, internalErr("files: open blob storage failed")
+	}
+	defer func() { _ = root.Close() }()
+	fh, oerr := root.Open(blobRel(f.BlobSHA256))
+	if oerr != nil {
+		return nil, File{}, errCode("SV_FIL301", "blob content does not exist")
+	}
+	defer func() { _ = fh.Close() }()
+	if _, serr := fh.Seek(offset, io.SeekStart); serr != nil {
+		return nil, File{}, internalErr("files: seek blob failed")
+	}
+	buf := make([]byte, length)
+	n, rerr := io.ReadFull(fh, buf)
+	if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
+		return nil, File{}, internalErr("files: read blob failed")
+	}
+	return buf[:n], f, nil
 }
 
 // ReadFile returns the full content of a file generation up to maxBytes
