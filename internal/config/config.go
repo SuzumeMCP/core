@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,6 +32,9 @@ const (
 	// DefaultConsoleSocketPath is the local Console Unix domain socket
 	// (PR-09: mode 0600, owner suzumemcp, directory /run/suzumemcp 0750).
 	DefaultConsoleSocketPath = "/run/suzumemcp/console.sock"
+	// DefaultServerListen is the default HTTP listen address ([server] listen):
+	// loopback plaintext behind a TLS-terminating reverse proxy.
+	DefaultServerListen = "127.0.0.1:8080"
 	// MaxSocketPathBytes is the longest accepted Unix socket path (Linux
 	// sockaddr_un.sun_path is 108 bytes including the trailing NUL).
 	MaxSocketPathBytes = 107
@@ -104,6 +108,7 @@ const maxConfigFileBytes = 1 << 20
 // load time are the only supported ways to ask "is this feature enabled?" and
 // "which proxies are trusted?".
 type Config struct {
+	Server       Server
 	Experimental Experimental
 	OAuth        OAuth
 	Console      Console
@@ -121,6 +126,17 @@ type Config struct {
 
 	view       *FeatureView
 	proxyTrust *platform.ProxyTrust
+}
+
+// Server holds the TCP HTTP listener configuration ([server] in config.toml).
+//   - Listen is host:port (default 127.0.0.1:8080, loopback plaintext behind
+//     a TLS-terminating reverse proxy).
+//   - TLSCert and TLSKey are optional PEM file paths; when both are set serve
+//     terminates TLS directly. Setting only one of them is CO_CFG101.
+type Server struct {
+	Listen  string
+	TLSCert string
+	TLSKey  string
 }
 
 // Experimental holds the two-stage feature gate inputs. Features keeps the
@@ -211,6 +227,9 @@ type keySpec struct {
 // specs is the closed set of configuration keys. Any key not listed here is
 // rejected as CO_CFG101 (unknown key).
 var specs = map[string]keySpec{
+	"server.listen":                {kindString},
+	"server.tls_cert":              {kindString},
+	"server.tls_key":               {kindString},
 	"experimental.enabled":         {kindBool},
 	"experimental.features":        {kindBoolMap},
 	"oauth.dcr_mode":               {kindString},
@@ -246,6 +265,7 @@ var specs = map[string]keySpec{
 
 // knownTables is the closed set of table paths allowed in config.toml.
 var knownTables = map[string]bool{
+	"server":                true,
 	"experimental":          true,
 	"experimental.features": true,
 	"oauth":                 true,
@@ -261,6 +281,9 @@ var schemaKeys = sortedStringKeys(specs)
 // Default returns the configuration with every documented default applied.
 func Default() *Config {
 	cfg := &Config{
+		Server: Server{
+			Listen: DefaultServerListen,
+		},
 		Experimental: Experimental{
 			Enabled:  false,
 			Features: map[string]bool{},
@@ -718,6 +741,25 @@ func validFeatureName(name string) bool {
 
 func applyValue(cfg *Config, key string, val any) error {
 	switch key {
+	case "server.listen":
+		norm, reason := normalizeListenAddress(val.(string))
+		if reason != "" {
+			return invalid("configuration key %q: %s", key, reason)
+		}
+		cfg.Server.Listen = norm
+	case "server.tls_cert":
+		norm, reason := normalizeOptionalAbsPath(val.(string))
+		if reason != "" {
+			return invalid("configuration key %q: %s", key, reason)
+		}
+		cfg.Server.TLSCert = norm
+	case "server.tls_key":
+		norm, reason := normalizeOptionalAbsPath(val.(string))
+		if reason != "" {
+			return invalid("configuration key %q: %s", key, reason)
+		}
+		cfg.Server.TLSKey = norm
+
 	case "experimental.enabled":
 		cfg.Experimental.Enabled = val.(bool)
 	case "experimental.features":
@@ -928,6 +970,9 @@ func rangeInt(key string, val any, min, max int64) (int64, error) {
 }
 
 func validateCrossField(c *Config) error {
+	if (c.Server.TLSCert == "") != (c.Server.TLSKey == "") {
+		return invalid(`configuration keys "server.tls_cert" and "server.tls_key" must be set together`)
+	}
 	if c.Limits.ChunkMaxBytes > c.Limits.ContentMaxBytes {
 		return invalid(`configuration key "limits.chunk_max_bytes" must not exceed "limits.content_max_bytes"`)
 	}
@@ -1038,6 +1083,43 @@ func normalizeHostPort(u *url.URL, scheme string) (string, bool) {
 		host += ":" + port
 	}
 	return host, true
+}
+
+// normalizeListenAddress validates a host:port TCP listen address and returns
+// its canonical form (net.JoinHostPort). An empty host (":8080", all
+// interfaces) and the ephemeral port 0 (tests, 127.0.0.1:0) are accepted; a
+// missing port or a port outside 0..65535 is rejected. The reason never
+// contains the input value.
+func normalizeListenAddress(raw string) (string, string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "must be a non-empty host:port address"
+	}
+	if strings.ContainsAny(s, " \t\r\n") {
+		return "", "must not contain whitespace or control characters"
+	}
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		return "", "must be a host:port address"
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 0 || n > 65535 {
+		return "", "has an invalid port"
+	}
+	if strings.ContainsAny(host, "/\\?#@ ") {
+		return "", "has an invalid host"
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n)), ""
+}
+
+// normalizeOptionalAbsPath validates an optional absolute file path: an empty
+// value (unset) is allowed unchanged; otherwise validateAbsPath applies.
+func normalizeOptionalAbsPath(raw string) (string, string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+	return validateAbsPath(s)
 }
 
 func validateAbsPath(raw string) (string, string) {

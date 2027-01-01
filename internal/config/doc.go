@@ -6,6 +6,9 @@
 //
 // Configuration keys (canonical dotted names; unknown keys fail with CO_CFG101):
 //
+//	server.listen                    string  127.0.0.1:8080 (host:port; loopback plaintext behind a reverse proxy)
+//	server.tls_cert                  string  "" (PEM certificate path; direct TLS only when both tls_cert and tls_key are set)
+//	server.tls_key                   string  "" (PEM private key path; one of the pair alone is CO_CFG101)
 //	experimental.enabled             bool    default false
 //	experimental.features            table   feature name -> bool (stored; effective only when experimental.enabled is true)
 //	oauth.dcr_mode                   enum    disabled (default) | approval_required | open | initial_access_token
