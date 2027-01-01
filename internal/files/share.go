@@ -504,6 +504,30 @@ func (s *Service) CountShareHit(ctx context.Context, in ShareHitInput) (ShareHit
 	return out, nil
 }
 
+// PruneShareHitWindows deletes share_hit_windows rows whose 30 s window ended
+// more than 60 s ago (plan §2.4: window_start < now - 60) and returns how many
+// rows were removed. A nil Service or an unwired store is a no-op so the
+// periodic sweep can call it safely.
+func (s *Service) PruneShareHitWindows(ctx context.Context) (int64, *errors.Error) {
+	if s == nil || s.st == nil {
+		return 0, nil
+	}
+	now := s.nowUnix()
+	var deleted int64
+	txe := s.withTx(ctx, func(tx *store.DomainTx) error {
+		n, err := tx.Exec(ctx, sqlShareWindowPrune, now-2*shareWindowSec)
+		if err != nil {
+			return internalErr("files: prune share hit windows failed")
+		}
+		deleted = n
+		return nil
+	})
+	if txe != nil {
+		return 0, txe
+	}
+	return deleted, nil
+}
+
 // GetShare returns one share by id (admin view).
 func (s *Service) GetShare(ctx context.Context, id string) (ShareView, *errors.Error) {
 	var out ShareView
