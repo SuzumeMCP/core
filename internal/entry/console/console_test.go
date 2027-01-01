@@ -527,8 +527,10 @@ func TestEnrollmentAndWebAuthnHTTPFlow(t *testing.T) {
 	e.seedTOTP("totp_01JQZ0000000000000000001", secret)
 	ls := e.loginWithTOTP(secret)
 
-	// TOTP enrollment over HTTP.
-	rec := e.do(http.MethodPost, PathTOTPEnrollBegin, `{}`, ls.secureHeaders(), ls.cookie)
+	// TOTP enrollment over HTTP. Each enrollment request carries its own
+	// single-use keys.manage reauth token bound to target_id "new".
+	tok := e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec := e.do(http.MethodPost, PathTOTPEnrollBegin, `{}`, withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("totp enroll begin = %d %s", rec.Code, rec.Body.String())
 	}
@@ -541,13 +543,15 @@ func TestEnrollmentAndWebAuthnHTTPFlow(t *testing.T) {
 		t.Fatalf("totp enroll body = %s", rec.Body.String())
 	}
 	newSecret, _ := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(enroll.Secret)
-	rec = e.do(http.MethodPost, PathTOTPEnrollFinish, fmt.Sprintf(`{"challenge_id":%q,"code":%q}`, enroll.ChallengeID, totpAt(newSecret, e.clock.Now())), ls.secureHeaders(), ls.cookie)
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathTOTPEnrollFinish, fmt.Sprintf(`{"challenge_id":%q,"code":%q}`, enroll.ChallengeID, totpAt(newSecret, e.clock.Now())), withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("totp enroll finish = %d %s", rec.Code, rec.Body.String())
 	}
 
 	// WebAuthn registration over HTTP.
-	rec = e.do(http.MethodPost, PathWebAuthnRegBegin, `{"name":"my passkey"}`, ls.secureHeaders(), ls.cookie)
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathWebAuthnRegBegin, `{"name":"my passkey"}`, withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("webauthn reg begin = %d %s", rec.Code, rec.Body.String())
 	}
@@ -562,7 +566,8 @@ func TestEnrollmentAndWebAuthnHTTPFlow(t *testing.T) {
 	}
 	auth := newSoftAuth(t)
 	regBody := fmt.Sprintf(`{"challenge_id":%q,"credential":%s,"name":"my passkey"}`, regBegin.ChallengeID, auth.registration(regBegin.PublicKey.Challenge))
-	rec = e.do(http.MethodPost, PathWebAuthnRegFinish, regBody, ls.secureHeaders(), ls.cookie)
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathWebAuthnRegFinish, regBody, withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":"webauthn"`) {
 		t.Fatalf("webauthn reg finish = %d %s", rec.Code, rec.Body.String())
 	}
@@ -854,17 +859,22 @@ func TestLastCredentialProtectionHTTP(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), totpID) {
 		t.Fatalf("credentials list = %d %s", rec.Code, rec.Body.String())
 	}
-	// Deleting / disabling the only MFA factor -> 409 CO_RES402.
-	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/"+totpID, "", ls.secureHeaders(), ls.cookie)
+	// Deleting / disabling the only MFA factor -> 409 CO_RES402. Each request
+	// carries its own single-use admin.credential.manage reauth token bound to
+	// the credential id.
+	tok := e.reauth(ls, secret, consoleauth.ScopeAdminCredentialManage, totpID)
+	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/"+totpID, "", withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusConflict || errorCode(t, rec) != "CO_RES402" {
 		t.Fatalf("delete last credential = %d %s, want 409 CO_RES402", rec.Code, rec.Body.String())
 	}
-	rec = e.do(http.MethodPost, "/console/v0/auth/credentials/"+totpID+"/disable", `{}`, ls.secureHeaders(), ls.cookie)
+	tok = e.reauth(ls, secret, consoleauth.ScopeAdminCredentialManage, totpID)
+	rec = e.do(http.MethodPost, "/console/v0/auth/credentials/"+totpID+"/disable", `{}`, withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusConflict || errorCode(t, rec) != "CO_RES402" {
 		t.Fatalf("disable last credential = %d %s, want 409 CO_RES402", rec.Code, rec.Body.String())
 	}
 	// Unknown credential -> 404 CO_RES301.
-	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/totp_missing", "", ls.secureHeaders(), ls.cookie)
+	tok = e.reauth(ls, secret, consoleauth.ScopeAdminCredentialManage, "totp_missing")
+	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/totp_missing", "", withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusNotFound || errorCode(t, rec) != "CO_RES301" {
 		t.Fatalf("delete unknown credential = %d %s, want 404 CO_RES301", rec.Code, rec.Body.String())
 	}
@@ -877,11 +887,13 @@ func TestLastCredentialProtectionHTTP(t *testing.T) {
 	if f != nil {
 		t.Fatalf("RegisterDeviceKey: %v", f)
 	}
-	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/"+dk.ID, "", ls.secureHeaders(), ls.cookie)
+	tok = e.reauth(ls, secret, consoleauth.ScopeAdminCredentialManage, dk.ID)
+	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/"+dk.ID, "", withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete device key = %d %s", rec.Code, rec.Body.String())
 	}
-	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/"+totpID, "", ls.secureHeaders(), ls.cookie)
+	tok = e.reauth(ls, secret, consoleauth.ScopeAdminCredentialManage, totpID)
+	rec = e.do(http.MethodDelete, "/console/v0/auth/credentials/"+totpID, "", withReauth(ls, tok), ls.cookie)
 	if rec.Code != http.StatusConflict || errorCode(t, rec) != "CO_RES402" {
 		t.Fatalf("delete last MFA factor = %d %s, want 409 CO_RES402", rec.Code, rec.Body.String())
 	}
