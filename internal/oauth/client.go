@@ -314,8 +314,29 @@ func (s *Service) resolveCIMDClient(ctx context.Context, clientIDURL string) (*C
 		}
 	}
 	if !usedCache {
-		fetched, raw, etag, ferr := s.cimd.fetch(ctx, clientIDURL)
+		// Canonicalize the fetch target through cimd_cache: record the
+		// validated client_id URL as a pending fetch row (expires_at = 0),
+		// read it back and fetch only that stored, re-validated value. The
+		// outbound request therefore never uses the raw request parameter and
+		// every fetch has a database record before it happens.
+		if err := s.st.PutCIMDCache(ctx, store.CIMDCacheEntry{
+			ClientIDURL: clientIDURL, MetadataJSON: "", FetchedAt: now, ExpiresAt: 0,
+		}); err != nil {
+			return nil, internalErr("cimd fetch reservation failed")
+		}
+		pending, perr := s.st.GetCIMDCache(ctx, clientIDURL)
+		if perr != nil {
+			_ = s.st.DeleteCIMDCache(ctx, clientIDURL)
+			return nil, internalErr("cimd fetch reservation could not be read")
+		}
+		target := pending.ClientIDURL
+		if verr := validateCIMDURL(target); verr != nil {
+			_ = s.st.DeleteCIMDCache(ctx, clientIDURL)
+			return nil, verr
+		}
+		fetched, raw, etag, ferr := s.cimd.fetch(ctx, target)
 		if ferr != nil {
+			_ = s.st.DeleteCIMDCache(ctx, clientIDURL)
 			return nil, ferr
 		}
 		doc = fetched

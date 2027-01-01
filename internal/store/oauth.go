@@ -752,6 +752,17 @@ func (s *Store) PutCIMDCache(ctx context.Context, e CIMDCacheEntry) error {
 	})
 }
 
+// DeleteCIMDCache removes a CIMD cache row (used to clean up a pending fetch
+// reservation that failed).
+func (s *Store) DeleteCIMDCache(ctx context.Context, clientIDURL string) error {
+	return s.WithTx(ctx, func(tx *Tx) error {
+		if _, err := tx.q.ExecContext(ctx, `DELETE FROM cimd_cache WHERE client_id_url = ?`, clientIDURL); err != nil {
+			return convertError("delete cimd_cache", err)
+		}
+		return nil
+	})
+}
+
 // GetServerState reads a server_state row. found is false when absent.
 func (s *Store) GetServerState(ctx context.Context, key string) (value string, found bool, err error) {
 	err = s.read.QueryRowContext(ctx, `SELECT value FROM server_state WHERE key = ?`, key).Scan(&value)
