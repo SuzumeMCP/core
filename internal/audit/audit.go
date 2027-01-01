@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/store"
@@ -134,6 +135,11 @@ const (
 	// Console features document is audited.
 	ActionMCPToolCalled     = "mcp.tool.called"
 	ActionMCPToolsAiUpdated = "mcp.ai_tools.updated"
+
+	// Console AI activity review (POST /console/v0/activity/{id}/review): every
+	// review of an AI activity row is appended to audit_logs, which is also
+	// where the activity's review history is read from (no new table).
+	ActionActivityReviewed = "activity.reviewed"
 )
 
 var registeredActions = map[string]struct{}{
@@ -209,12 +215,25 @@ var registeredActions = map[string]struct{}{
 	ActionDAVAppPasswordRevoked:  {},
 	ActionMCPToolCalled:          {},
 	ActionMCPToolsAiUpdated:      {},
+	ActionActivityReviewed:       {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.
 func IsRegisteredAction(action string) bool {
 	_, ok := registeredActions[action]
 	return ok
+}
+
+// RegisteredActions returns every registered action type in ascending order.
+// It backs GET /console/v0/audit/action-types; the returned slice is a copy,
+// so callers cannot mutate the registry.
+func RegisteredActions() []string {
+	out := make([]string, 0, len(registeredActions))
+	for action := range registeredActions {
+		out = append(out, action)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ErrInvalidEntry marks an audit entry rejected before reaching the database.

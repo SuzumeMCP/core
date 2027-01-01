@@ -266,6 +266,15 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodGet, PathScreenshots, h.withSession(h.handleScreenshotsList))
 	r.HandleFunc(http.MethodGet, PathScreenshot, h.withSession(h.handleScreenshotGet))
 	r.HandleFunc(http.MethodDelete, PathScreenshot, h.withSession(h.handleScreenshotDelete))
+	// Console 監査・ログ area: audit log search and action types, merged
+	// system logs, and AI activity list/detail/review. This closes the last
+	// spec-only routes of §2.4 (spec-only 0).
+	r.HandleFunc(http.MethodGet, PathAudit, h.withSession(h.handleAuditList))
+	r.HandleFunc(http.MethodGet, PathAuditActionTypes, h.withSession(h.handleAuditActionTypes))
+	r.HandleFunc(http.MethodGet, PathLogs, h.withSession(h.handleLogsList))
+	r.HandleFunc(http.MethodGet, PathActivity, h.withSession(h.handleActivityList))
+	r.HandleFunc(http.MethodGet, PathActivityByID, h.withSession(h.handleActivityGet))
+	r.HandleFunc(http.MethodPost, PathActivityReview, h.withSession(h.handleActivityReview))
 	return nil
 }
 

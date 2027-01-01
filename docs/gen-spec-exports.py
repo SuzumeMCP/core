@@ -703,6 +703,18 @@ QUERY_DESC = {
     "folder": "フォルダパスで絞り込み",
     "include_deleted": "削除済みを含める（1/true/yes）",
     "reason": "失効理由",
+    "actor_type": "actor_type で絞り込み（owner/ai/node/client/system/cli）",
+    "actor_id": "actor_id（主体 ID）で絞り込み",
+    "action": "action で絞り込み（監査アクション種別）",
+    "target_type": "target_type で絞り込み",
+    "target_id": "target_id で絞り込み",
+    "outcome": "outcome で絞り込み（success/failure/denied）",
+    "request_id": "request_id で絞り込み",
+    "since": "この Unix 秒以降（含む）",
+    "until": "この Unix 秒以前（含む）",
+    "before_id": "この id より古い行（新しい順のカーソルページング）",
+    "source": "ログ源で絞り込み（job/node）",
+    "job_id": "ジョブ ID で絞り込み（node イベントは対象外）",
 }
 
 HTTP_METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]
@@ -865,8 +877,7 @@ def build_console_openapi():
                 "認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。AI 主体のトークンは 403 CO_AUT201。"
                 "不安全メソッド（POST/PUT/DELETE/PATCH）は Cookie セッション時 X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証が必須（403 CO_AUT203）。"
                 "単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\n"
-                "x-suzume-implementation=spec-only は正本 §2.4 に定義済みで実装が次段階のルート（監査・ログ・activity の 6 本）。"
-                "それ以外は registered（internal/entry/console に登録済み）。"
+                "x-suzume-implementation は全ルート registered（internal/entry/console に登録済み・spec-only は 0 本）。"
             ),
         },
         "servers": [{"url": "/", "description": "同一オリジン（public_url）"}],
