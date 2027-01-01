@@ -20,6 +20,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/guides"
 	"github.com/SuzumeMCP/server/internal/httpapi"
@@ -40,6 +41,7 @@ type adminEnv struct {
 	guardrails *guardrails.Service
 	guides     *guides.Service
 	jobs       *jobs.Service
+	files      *files.Service
 	core       *core.App
 }
 
@@ -105,9 +107,15 @@ func newAdminEnv(t *testing.T) *adminEnv {
 	if err != nil {
 		t.Fatalf("jobs.New: %v", err)
 	}
+	filesSvc, err := files.New(files.Options{
+		Store: st, Clock: clock, Authz: eng, Config: cfg, IPHashSalt: salt, Trust: cfg.ProxyTrust(),
+	})
+	if err != nil {
+		t.Fatalf("files.New: %v", err)
+	}
 	app, err := core.New(core.Options{
 		OAuth: oauthSvc, Principals: prSvc, ConsoleAuth: svc, Auditor: auditor, Clock: clock,
-		Guardrails: grSvc, Guides: gdSvc, Nodes: nodeSvc, Authz: eng, Store: st, Jobs: jobSvc,
+		Guardrails: grSvc, Guides: gdSvc, Nodes: nodeSvc, Authz: eng, Store: st, Jobs: jobSvc, Files: filesSvc,
 	})
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -117,7 +125,7 @@ func newAdminEnv(t *testing.T) *adminEnv {
 		t.Fatalf("Register: %v", err)
 	}
 	env := &consoleEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, kek: kek, svc: svc, oauth: oauthSvc, prSvc: prSvc, auditor: auditor, router: router}
-	return &adminEnv{consoleEnv: env, nodes: nodeSvc, guardrails: grSvc, guides: gdSvc, jobs: jobSvc, core: app}
+	return &adminEnv{consoleEnv: env, nodes: nodeSvc, guardrails: grSvc, guides: gdSvc, jobs: jobSvc, files: filesSvc, core: app}
 }
 
 // seedNode creates an active node through the pairing approval store path

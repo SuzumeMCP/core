@@ -1,7 +1,7 @@
 // Package apientry is the L4 entry package for the API Profile:
-// GET /api/v0/events (long-poll) and /api/v0/uploads*.
+// POST /api/v0/uploads, PUT /api/v0/uploads/{id}/parts/{n},
+// POST /api/v0/uploads/{id}/complete and DELETE /api/v0/uploads/{id}
+// (multipart uploads, PR-13). GET /api/v0/events lands in PR-14.
 //
 // Allowed internal imports: L0, core, httpapi.
-// PR-01 registers the package layout only; the implementation lands in
-// PR-13 and PR-14.
 package apientry

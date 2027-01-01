@@ -221,6 +221,17 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodGet, PathJobs, h.withSession(h.handleJobsList))
 	r.HandleFunc(http.MethodGet, PathJob, h.withSession(h.handleJobGet))
 	r.HandleFunc(http.MethodPost, PathJobCancel, h.withSession(h.handleJobCancel))
+	// PR-13: files, share links and upload sessions.
+	r.HandleFunc(http.MethodGet, PathFileStats, h.withSession(h.handleFileStats))
+	r.HandleFunc(http.MethodGet, PathFiles, h.withSession(h.handleFilesList))
+	r.HandleFunc(http.MethodGet, PathFile, h.withSession(h.handleFileGet))
+	r.HandleFunc(http.MethodGet, PathFileVersions, h.withSession(h.handleFileVersions))
+	r.HandleFunc(http.MethodPost, PathFileRestore, h.withSession(h.handleFileRestore))
+	r.HandleFunc(http.MethodDelete, PathFile, h.withSession(h.handleFileDelete))
+	r.HandleFunc(http.MethodGet, PathShares, h.withSession(h.handleSharesList))
+	r.HandleFunc(http.MethodDelete, PathShare, h.withSession(h.handleShareRevoke))
+	r.HandleFunc(http.MethodGet, PathUploads, h.withSession(h.handleUploadsList))
+	r.HandleFunc(http.MethodDelete, PathUpload, h.withSession(h.handleUploadAbort))
 	return nil
 }
 

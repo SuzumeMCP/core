@@ -38,6 +38,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/consoleipc"
 	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/guides"
 	"github.com/SuzumeMCP/server/internal/jobs"
@@ -478,6 +479,19 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
+	// PR-13: virtual POSIX FS / CAS / share links / multipart uploads.
+	filesSvc, err := files.New(files.Options{
+		Store:        st,
+		Clock:        clock,
+		Authz:        authzEngine,
+		Config:       cfg,
+		IPHashSalt:   secrets.Values["ip_hash_salt"],
+		Trust:        cfg.ProxyTrust(),
+		UploadTTLSec: 0,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
 	app, err := core.New(core.Options{
 		OAuth:       oauthSvc,
 		Principals:  prSvc,
@@ -491,6 +505,7 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		Authz:       authzEngine,
 		Store:       st,
 		Jobs:        jobSvc,
+		Files:       filesSvc,
 	})
 	if err != nil {
 		return fail(stderr, "serve", err)

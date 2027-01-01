@@ -515,3 +515,42 @@ func (s *Service) VerifyStaticBearer(ctx context.Context, raw string) (*AccessCo
 		Static:      true,
 	}, nil
 }
+
+// VerifyAPIToken verifies a credential presented to the API Profile: an OAuth
+// access token with aud=api (DPoP enforced when the token is sender
+// constrained) or a principal token (static_bearer) issued with audience api.
+// A token of any other type or audience is refused (SV_OAU202 / SV_AUT202).
+func (s *Service) VerifyAPIToken(ctx context.Context, raw string, dpop DPoPInput) (*AccessContext, *errors.Error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, oauthErr("SV_OAU201", "access token is missing")
+	}
+	now := s.nowUnix()
+	tok, err := s.st.GetTokenByHash(ctx, sha256Hex(raw))
+	if err != nil {
+		if store.IsKind(err, store.KindNotFound) {
+			return nil, oauthErr("SV_OAU202", "access token is invalid")
+		}
+		return nil, internalErr("access token lookup failed")
+	}
+	switch tok.TokenType {
+	case store.TokenTypeAccess:
+		return s.VerifyAccessToken(ctx, raw, AudienceAPI, dpop)
+	case store.TokenTypeStaticBearer:
+		if tok.RevokedAt != 0 || tok.ExpiresAt <= now {
+			return nil, oauthErr("SV_OAU202", "principal token is expired or revoked")
+		}
+		if tok.Audience != AudienceAPI {
+			return nil, oauthErr("SV_AUT202", "token audience does not match this profile")
+		}
+		return &AccessContext{
+			TokenID:     tok.ID,
+			PrincipalID: tok.PrincipalID,
+			Audience:    tok.Audience,
+			Scope:       tok.Scope,
+			ExpiresAt:   tok.ExpiresAt,
+			Static:      true,
+		}, nil
+	default:
+		return nil, oauthErr("SV_OAU202", "access token is invalid")
+	}
+}
