@@ -74,12 +74,13 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 1 || res.CurrentVersion != 3 {
-		t.Errorf("versions = %d -> %d, want 1 -> 3", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 1 || res.CurrentVersion != 4 {
+		t.Errorf("versions = %d -> %d, want 1 -> 4", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 2 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
-		res.Applied[1].Version != 3 || res.Applied[1].Name != "console_auth" {
-		t.Errorf("applied = %+v, want v2 oauth and v3 console_auth", res.Applied)
+	if len(res.Applied) != 3 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
+		res.Applied[1].Version != 3 || res.Applied[1].Name != "console_auth" ||
+		res.Applied[2].Version != 4 || res.Applied[2].Name != "console_oauth_admin" {
+		t.Errorf("applied = %+v, want v2 oauth, v3 console_auth and v4 console_oauth_admin", res.Applied)
 	}
 	if res.BackupPath == "" {
 		t.Errorf("upgrade of an existing database must write a pre-migration backup")
@@ -102,8 +103,8 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 3 || again.CurrentVersion != 3 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 3", again)
+	if again.PreviousVersion != 4 || again.CurrentVersion != 4 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 4", again)
 	}
 }
 

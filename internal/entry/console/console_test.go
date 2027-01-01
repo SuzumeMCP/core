@@ -23,11 +23,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/httpapi"
+	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
+	"github.com/SuzumeMCP/server/internal/principals"
 	"github.com/SuzumeMCP/server/internal/store"
 )
 
@@ -40,14 +43,17 @@ const (
 )
 
 type consoleEnv struct {
-	t      *testing.T
-	ctx    context.Context
-	clock  *platform.FakeClock
-	cfg    *config.Config
-	st     *store.Store
-	kek    *crypto.KEK
-	svc    *consoleauth.Service
-	router *httpapi.Router
+	t       *testing.T
+	ctx     context.Context
+	clock   *platform.FakeClock
+	cfg     *config.Config
+	st      *store.Store
+	kek     *crypto.KEK
+	svc     *consoleauth.Service
+	oauth   *oauth.Service
+	prSvc   *principals.Service
+	auditor *audit.Recorder
+	router  *httpapi.Router
 }
 
 func newEnv(t *testing.T, mutate func(*config.Config)) *consoleEnv {
@@ -88,11 +94,21 @@ func newEnv(t *testing.T, mutate func(*config.Config)) *consoleEnv {
 	if err != nil {
 		t.Fatalf("consoleauth.NewService: %v", err)
 	}
+	oauthSvc, err := oauth.NewService(oauth.Options{
+		Store: st, Config: cfg, Clock: clock,
+		Secrets: oauth.Secrets{CodeHMAC: bytes.Repeat([]byte{0x33}, 32)},
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("oauth.NewService: %v", err)
+	}
+	prSvc := principals.NewService(st, clock)
+	auditor := audit.NewRecorder(clock)
 	router := httpapi.NewRouter(httpapi.Options{Config: cfg, Clock: clock})
-	if err := Register(router, Options{Config: cfg, Clock: clock, Service: svc}); err != nil {
+	if err := Register(router, Options{Config: cfg, Clock: clock, Service: svc, OAuth: oauthSvc, Principals: prSvc, Auditor: auditor}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	return &consoleEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, kek: kek, svc: svc, router: router}
+	return &consoleEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, kek: kek, svc: svc, oauth: oauthSvc, prSvc: prSvc, auditor: auditor, router: router}
 }
 
 type header map[string]string

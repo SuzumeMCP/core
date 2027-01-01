@@ -76,7 +76,10 @@ function allowed_l4(rel, impRel) {
   if (index(rel, "internal/entry/") != 1) return 0
   if (impRel == "internal/core" || impRel == "internal/httpapi") return 1
   if (rel == "internal/entry/oauth") return impRel == "internal/oauth"
-  if (rel == "internal/entry/console") return impRel == "internal/consoleauth"
+  # PR-08: entry/console calls the oauth and principals domain services and the
+  # append-only audit recorder for the Console OAuth administration API.
+  if (rel == "internal/entry/console")
+    return impRel == "internal/consoleauth" || impRel == "internal/oauth" || impRel == "internal/principals" || impRel == "internal/audit"
   if (rel == "internal/entry/board") return impRel == "internal/board"
   if (rel == "internal/entry/nodev0")
     return impRel == "internal/snp" || impRel == "internal/nodes" || impRel == "internal/jobs"
@@ -99,7 +102,7 @@ BEGIN {
   LAYER["internal/consoleipc"] = 4
   split("discovery oauth console api board nodev0 share dav mcp", a, " ")
   for (i = 1; i <= 9; i++) LAYER["internal/entry/" a[i]] = 4
-  split("internal/nodes>internal/authz internal/jobs>internal/authz internal/jobs>internal/events internal/files>internal/authz internal/board>internal/events", a, " ")
+  split("internal/nodes>internal/authz internal/jobs>internal/authz internal/jobs>internal/events internal/files>internal/authz internal/board>internal/events internal/consoleauth>internal/audit", a, " ")
   for (i in a) SAME_L2[a[i]] = 1
   violations = 0
   checked = 0

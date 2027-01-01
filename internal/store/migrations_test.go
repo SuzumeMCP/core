@@ -130,13 +130,14 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 0 || res.CurrentVersion != 3 {
-		t.Errorf("versions = %d -> %d, want 0 -> 3", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 0 || res.CurrentVersion != 4 {
+		t.Errorf("versions = %d -> %d, want 0 -> 4", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 3 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
+	if len(res.Applied) != 4 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
 		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" ||
-		res.Applied[2].Version != 3 || res.Applied[2].Name != "console_auth" {
-		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth}]", res.Applied)
+		res.Applied[2].Version != 3 || res.Applied[2].Name != "console_auth" ||
+		res.Applied[3].Version != 4 || res.Applied[3].Name != "console_oauth_admin" {
+		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin}]", res.Applied)
 	}
 	if res.BackupPath != "" {
 		t.Errorf("fresh database should not be backed up, got %q", res.BackupPath)
@@ -168,7 +169,7 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 		"oauth_clients", "oauth_authorize_requests", "oauth_auth_codes", "token_families",
 		"tokens", "nonces", "dpop_nonces", "auth_failures", "cimd_cache",
 		"webauthn_credentials", "totp_credentials", "device_keys",
-		"console_sessions", "console_challenges", "reauth_tokens",
+		"console_sessions", "console_challenges", "reauth_tokens", "principal_grants",
 	} {
 		if !tableExists(t, st, table) {
 			t.Errorf("table %q was not created", table)
@@ -186,8 +187,8 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 3 || again.CurrentVersion != 3 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 3", again)
+	if again.PreviousVersion != 4 || again.CurrentVersion != 4 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 4", again)
 	}
 }
 

@@ -10,11 +10,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/httpapi"
+	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
+	"github.com/SuzumeMCP/server/internal/principals"
 )
 
 // Route paths of the Console authentication foundation.
@@ -41,13 +44,23 @@ type Options struct {
 	Clock   platform.Clock
 	Logger  *slog.Logger
 	Service *consoleauth.Service
+	// OAuth is the OAuth domain service used by the Console OAuth management
+	// API (code lookup/decide, DCR approval, clients CRUD). Required.
+	OAuth *oauth.Service
+	// Principals is the principal/token/session/grants domain service. Required.
+	Principals *principals.Service
+	// Auditor writes the append-only audit log; nil uses a Recorder on Clock.
+	Auditor *audit.Recorder
 }
 
 type handler struct {
-	cfg   *config.Config
-	clock platform.Clock
-	log   *slog.Logger
-	svc   *consoleauth.Service
+	cfg        *config.Config
+	clock      platform.Clock
+	log        *slog.Logger
+	svc        *consoleauth.Service
+	oauth      *oauth.Service
+	principals *principals.Service
+	auditor    *audit.Recorder
 }
 
 // Register adds the PR-07 Console authentication routes to r:
@@ -73,6 +86,12 @@ func Register(r *httpapi.Router, opts Options) error {
 	if opts.Service == nil {
 		return errors.NewInvalidConfig("consoleentry: consoleauth service is required")
 	}
+	if opts.OAuth == nil {
+		return errors.NewInvalidConfig("consoleentry: oauth service is required")
+	}
+	if opts.Principals == nil {
+		return errors.NewInvalidConfig("consoleentry: principals service is required")
+	}
 	cfg := opts.Config
 	if cfg == nil {
 		cfg = config.Default()
@@ -81,7 +100,14 @@ func Register(r *httpapi.Router, opts Options) error {
 	if clock == nil {
 		clock = platform.RealClock{}
 	}
-	h := &handler{cfg: cfg, clock: clock, log: opts.Logger, svc: opts.Service}
+	auditor := opts.Auditor
+	if auditor == nil {
+		auditor = audit.NewRecorder(clock)
+	}
+	h := &handler{
+		cfg: cfg, clock: clock, log: opts.Logger, svc: opts.Service,
+		oauth: opts.OAuth, principals: opts.Principals, auditor: auditor,
+	}
 
 	r.HandleFunc(http.MethodPost, PathLogin, h.handleLogin)
 	r.HandleFunc(http.MethodPost, PathLogout, h.withSession(h.handleLogout))
@@ -94,6 +120,39 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodPost, PathWebAuthnRegFinish, h.withSession(h.handleWebAuthnRegFinish))
 	r.HandleFunc(http.MethodPost, PathTOTPEnrollBegin, h.withSession(h.handleTOTPEnrollBegin))
 	r.HandleFunc(http.MethodPost, PathTOTPEnrollFinish, h.withSession(h.handleTOTPEnrollFinish))
+
+	// PR-08: Console OAuth administration API. There is deliberately NO
+	// listing endpoint for 8-digit approval codes (GET /console/v0/oauth/code
+	// etc. fall through to 404 SV_REQ301).
+	r.HandleFunc(http.MethodPost, PathOAuthCodeLookup, h.withSession(h.handleOAuthCodeLookup))
+	r.HandleFunc(http.MethodPost, PathOAuthCodeDecide, h.withSession(h.handleOAuthCodeDecide))
+	r.HandleFunc(http.MethodGet, PathOAuthDCRPending, h.withSession(h.handleDCRPending))
+	r.HandleFunc(http.MethodGet, PathOAuthDCRClient, h.withSession(h.handleDCRGet))
+	r.HandleFunc(http.MethodPost, PathOAuthDCRApprove, h.withSession(h.handleDCRApprove))
+	r.HandleFunc(http.MethodPost, PathOAuthDCRDeny, h.withSession(h.handleDCRDeny))
+	r.HandleFunc(http.MethodGet, PathOAuthClients, h.withSession(h.handleClientsList))
+	r.HandleFunc(http.MethodPost, PathOAuthClients, h.withSession(h.handleClientCreate))
+	r.HandleFunc(http.MethodGet, PathOAuthClient, h.withSession(h.handleClientGet))
+	r.HandleFunc(http.MethodPut, PathOAuthClient, h.withSession(h.handleClientUpdate))
+	r.HandleFunc(http.MethodDelete, PathOAuthClient, h.withSession(h.handleClientDelete))
+
+	// PR-08: principals, grants, tokens and sessions.
+	r.HandleFunc(http.MethodGet, PathPrincipals, h.withSession(h.handlePrincipalsList))
+	r.HandleFunc(http.MethodPost, PathPrincipals, h.withSession(h.handlePrincipalCreate))
+	r.HandleFunc(http.MethodGet, PathPrincipal, h.withSession(h.handlePrincipalGet))
+	r.HandleFunc(http.MethodPut, PathPrincipal, h.withSession(h.handlePrincipalUpdate))
+	r.HandleFunc(http.MethodDelete, PathPrincipal, h.withSession(h.handlePrincipalDelete))
+	r.HandleFunc(http.MethodPut, PathPrincipalNotify, h.withSession(h.handlePrincipalNotify))
+	r.HandleFunc(http.MethodPut, PathPrincipalWake, h.withSession(h.handlePrincipalWake))
+	r.HandleFunc(http.MethodGet, PathPrincipalGrants, h.withSession(h.handlePrincipalGrantsGet))
+	r.HandleFunc(http.MethodPut, PathPrincipalGrants, h.withSession(h.handlePrincipalGrantsPut))
+	r.HandleFunc(http.MethodPost, PathPrincipalRevokeAll, h.withSession(h.handlePrincipalRevokeAll))
+	r.HandleFunc(http.MethodGet, PathPrincipalTokens, h.withSession(h.handlePrincipalTokensList))
+	r.HandleFunc(http.MethodPost, PathPrincipalTokens, h.withSession(h.handlePrincipalTokenIssue))
+	r.HandleFunc(http.MethodDelete, PathPrincipalToken, h.withSession(h.handlePrincipalTokenDelete))
+	r.HandleFunc(http.MethodGet, PathTokens, h.withSession(h.handleTokensList))
+	r.HandleFunc(http.MethodGet, PathSessions, h.withSession(h.handleSessionsList))
+	r.HandleFunc(http.MethodDelete, PathSession, h.withSession(h.handleSessionDelete))
 	return nil
 }
 
@@ -103,6 +162,12 @@ func Register(r *httpapi.Router, opts Options) error {
 // consoleauth.Service.RequireReauth can consume it.
 func (h *handler) withSession(fn func(http.ResponseWriter, *http.Request, *consoleauth.SessionInfo)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// AI principal tokens and OAuth client tokens (Bearer) may never access
+		// the Console API: 403 CO_AUT201 before any session check.
+		if bf := h.svc.RejectBearerCredential(r.Context(), r); bf != nil {
+			writeFault(w, bf)
+			return
+		}
 		sess, f := h.svc.Authenticate(r.Context(), r)
 		if f != nil {
 			writeFault(w, f)
@@ -361,7 +426,7 @@ func writeFault(w http.ResponseWriter, f *consoleauth.Fault) {
 		w.Header().Set("Retry-After", strconv.Itoa(f.RetryAfter))
 	}
 	if f.Err != nil {
-		if f.Err.Code == "CO_AUT501" || f.Err.Code == "CO_AUT208" || f.Err.Code == "CO_AUT205" {
+		if f.Err.Code == "CO_AUT501" || f.Err.Code == "CO_AUT208" || f.Err.Code == "CO_AUT205" || f.Err.Code == "CO_AUT201" {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		httpapi.WriteError(w, f.Err)
