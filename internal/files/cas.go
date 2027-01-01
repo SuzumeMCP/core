@@ -644,6 +644,41 @@ func (s *Service) readBlob(sha string, maxBytes int64) ([]byte, *errors.Error) {
 	return data, nil
 }
 
+// rootFile couples an open CAS blob file with the os.Root it was opened from
+// so that both are closed together. It implements io.ReadSeekCloser.
+type rootFile struct {
+	*os.File
+	root *os.Root
+}
+
+func (f *rootFile) Close() error {
+	ferr := f.File.Close()
+	rerr := f.root.Close()
+	if ferr != nil {
+		return ferr
+	}
+	return rerr
+}
+
+// OpenBlob opens a CAS blob for streaming reads (share delivery and WebDAV
+// GET). The caller must Close the returned reader. A missing or malformed blob
+// is SV_FIL301.
+func (s *Service) OpenBlob(sha string) (io.ReadSeekCloser, *errors.Error) {
+	if !validBlobSHA(sha) {
+		return nil, errCode("SV_FIL301", "invalid blob digest")
+	}
+	root, err := s.blobRoot()
+	if err != nil {
+		return nil, internalErr("files: open blob storage failed")
+	}
+	f, err := root.Open(blobRel(sha))
+	if err != nil {
+		_ = root.Close()
+		return nil, errCode("SV_FIL301", "blob content does not exist")
+	}
+	return &rootFile{File: f, root: root}, nil
+}
+
 // Stats returns the storage/quota summary for GET /console/v0/files/stats.
 // The storage usage is SUM(blobs.size) + SUM(open uploads.reserved_bytes);
 // the dedicated screenshot area is reported separately and is not part of

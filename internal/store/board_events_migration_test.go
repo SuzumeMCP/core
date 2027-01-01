@@ -19,10 +19,10 @@ func TestBoardEventsMigration0009FreshAndUpgrade(t *testing.T) {
 		"stream_state", "events", "event_cursors", "rate_counters",
 	}
 
-	// Fresh database -> v9 with every table and the initial schema row.
+	// Fresh database -> v10 with every table and the initial schema row.
 	st := openMigratedStore(t)
-	if got := schemaVersion(t, st); got != 9 {
-		t.Fatalf("fresh schema version = %d, want 9", got)
+	if got := schemaVersion(t, st); got != 10 {
+		t.Fatalf("fresh schema version = %d, want 10", got)
 	}
 	for _, tbl := range tables {
 		if !tableExists(t, st, tbl) {
@@ -63,7 +63,7 @@ func TestBoardEventsMigration0009FreshAndUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade to v9: %v", err)
 	}
-	if res.PreviousVersion != 8 || res.CurrentVersion != 9 || len(res.Applied) != 1 || res.Applied[0].Name != "board_events" {
+	if res.PreviousVersion != 8 || res.CurrentVersion != 10 || len(res.Applied) != 2 || res.Applied[0].Name != "board_events" {
 		t.Fatalf("upgrade result = %+v", res)
 	}
 	if res.BackupPath == "" {

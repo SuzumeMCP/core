@@ -507,6 +507,9 @@ type Token struct {
 	UsedAt        int64
 	RevokedAt     int64
 	RevokedReason string
+	// Label is the optional human-readable name of a DAV app password
+	// (migration 0010). Empty for every OAuth / principal token.
+	Label string
 }
 
 // CreateTokenFamilyWithTokens inserts a token family and its initial tokens in
@@ -535,11 +538,11 @@ func (s *Store) CreateTokenFamilyWithTokens(ctx context.Context, family TokenFam
 func (tx *Tx) insertToken(ctx context.Context, t Token) error {
 	_, err := tx.q.ExecContext(ctx,
 		`INSERT INTO tokens (id, token_hash, token_type, family_id, parent_token_id, client_id,
-		   principal_id, audience, scope, cnf_jkt, issued_at, expires_at, used_at, revoked_at, revoked_reason)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   principal_id, audience, scope, cnf_jkt, issued_at, expires_at, used_at, revoked_at, revoked_reason, label)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.TokenHash, t.TokenType, nullIfEmpty(t.FamilyID), nullIfEmpty(t.ParentTokenID), nullIfEmpty(t.ClientID),
 		t.PrincipalID, t.Audience, t.Scope, nullIfEmpty(t.CnfJKT), t.IssuedAt, t.ExpiresAt,
-		nullIfZero(t.UsedAt), nullIfZero(t.RevokedAt), nullIfEmpty(t.RevokedReason))
+		nullIfZero(t.UsedAt), nullIfZero(t.RevokedAt), nullIfEmpty(t.RevokedReason), nullIfEmpty(t.Label))
 	if err != nil {
 		return convertError("insert tokens", err)
 	}
@@ -547,7 +550,7 @@ func (tx *Tx) insertToken(ctx context.Context, t Token) error {
 }
 
 const tokenColumns = `id, token_hash, token_type, family_id, parent_token_id, client_id,
-  principal_id, audience, scope, cnf_jkt, issued_at, expires_at, used_at, revoked_at, revoked_reason`
+  principal_id, audience, scope, cnf_jkt, issued_at, expires_at, used_at, revoked_at, revoked_reason, COALESCE(label,'')`
 
 func scanToken(row rowScanner) (Token, error) {
 	var t Token
@@ -555,7 +558,7 @@ func scanToken(row rowScanner) (Token, error) {
 	var usedAt, revokedAt sql.NullInt64
 	if err := row.Scan(&t.ID, &t.TokenHash, &t.TokenType, &familyID, &parentID, &clientID,
 		&t.PrincipalID, &t.Audience, &t.Scope, &cnfJKT, &t.IssuedAt, &t.ExpiresAt,
-		&usedAt, &revokedAt, &revokedReason); err != nil {
+		&usedAt, &revokedAt, &revokedReason, &t.Label); err != nil {
 		return Token{}, err
 	}
 	t.FamilyID = familyID.String

@@ -11,6 +11,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/SuzumeMCP/server/internal/authz"
 	"github.com/SuzumeMCP/server/internal/config"
@@ -82,6 +84,16 @@ type Options struct {
 	UploadTTLSec int64
 	// ScreenshotMaxBytes overrides DefaultScreenshotMaxBytes.
 	ScreenshotMaxBytes int64
+	// NodeFS is the optional bridge to Node filesystems for the read-only
+	// WebDAV /dav/ view (/nodes/<node_id>/<mount>/...). Nil means no node
+	// transport is wired: mount directories are listed but are empty and a
+	// direct GET of a node file answers 503 SV_SYS901.
+	NodeFS NodeFS
+	// NodeTimeout bounds one NodeFS List/Stat/Open call (default 2 s).
+	NodeTimeout time.Duration
+	// NodeCacheTTL is the listing cache lifetime for Node directories
+	// (default 15 s).
+	NodeCacheTTL time.Duration
 }
 
 // Service is the PR-13 files domain. It is safe for concurrent use; every
@@ -102,6 +114,12 @@ type Service struct {
 	shotDir string
 	uplTTL  int64
 	shotMax int64
+
+	nodeFS       NodeFS
+	nodeTimeout  time.Duration
+	nodeCacheTTL time.Duration
+	nodeMu       sync.Mutex
+	nodeCache    map[string]nodeCacheEntry
 }
 
 // New builds the files service. A nil Store is rejected so wiring fails fast.
@@ -163,11 +181,21 @@ func New(opts Options) (*Service, error) {
 	if shotMax <= 0 {
 		shotMax = DefaultScreenshotMaxBytes
 	}
+	nodeTimeout := opts.NodeTimeout
+	if nodeTimeout <= 0 {
+		nodeTimeout = DefaultNodeTimeout
+	}
+	nodeCacheTTL := opts.NodeCacheTTL
+	if nodeCacheTTL <= 0 {
+		nodeCacheTTL = DefaultNodeCacheTTL
+	}
 	return &Service{
 		st: opts.Store, clock: clock, authz: eng, cfg: opts.Config, gen: gen,
 		salt: salt, trust: trust,
 		blobDir: blobDir, uplDir: uplDir, shotDir: shotDir,
 		uplTTL: uplTTL, shotMax: shotMax,
+		nodeFS: opts.NodeFS, nodeTimeout: nodeTimeout, nodeCacheTTL: nodeCacheTTL,
+		nodeCache: map[string]nodeCacheEntry{},
 	}, nil
 }
 

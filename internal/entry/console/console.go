@@ -248,6 +248,10 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodGet, PathOverview, h.withSession(h.handleOverview))
 	r.HandleFunc(http.MethodGet, PathDashboard, h.withSession(h.handleDashboard))
 	r.HandleFunc(http.MethodGet, PathBadges, h.withSession(h.handleBadges))
+	// PR-15: read-only WebDAV (/dav/) app passwords (issue / list / revoke).
+	r.HandleFunc(http.MethodGet, PathDAVAppPasswords, h.withSession(h.handleDAVAppPasswordsList))
+	r.HandleFunc(http.MethodPost, PathDAVAppPasswords, h.withSession(h.handleDAVAppPasswordIssue))
+	r.HandleFunc(http.MethodDelete, PathDAVAppPassword, h.withSession(h.handleDAVAppPasswordRevoke))
 	return nil
 }
 
