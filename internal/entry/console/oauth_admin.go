@@ -265,14 +265,14 @@ func (h *handler) handleDCRDeny(w http.ResponseWriter, r *http.Request, sess *co
 		writeFault(w, f)
 		return
 	}
-	if _, e := h.core.DenyDCR(ctx, h.ownerActor(r, sess), clientID, req.Reason); e != nil {
+	res, e := h.core.DenyDCR(ctx, h.ownerActor(r, sess), clientID, req.Reason)
+	if e != nil {
 		writeAPIError(w, e, 0)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"client_id": clientID, "status": "denied", "deleted": true,
-	})
+	// res.ClientID is the canonical stored client_id, not the URL path fragment.
+	httpapi.WriteJSON(w, http.StatusOK, res)
 }
 
 // ---------------------------------------------------------------- clients CRUD

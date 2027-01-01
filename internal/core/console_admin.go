@@ -143,16 +143,24 @@ func (a *App) AdminRecover(ctx context.Context, actor Actor, principalID string)
 	if principalID == "" {
 		return nil, errors.New("SV_REQ102").WithDetail("principal_id is required")
 	}
-	tokens, sessions, e := a.principals.RevokeAll(ctx, principalID)
+	// Resolve the canonical principal from the store so the response and the
+	// audit record carry the stored ID, never a caller-supplied string echoed
+	// back. Missing principals are 404 CO_RES301 (same as RevokeAll).
+	p, e := a.principals.Get(ctx, principalID)
 	if e != nil {
 		return nil, e
 	}
-	a.recordAudit(ctx, actor, audit.ActionAdminRecoveryViaCLI, "principal", principalID, audit.OutcomeSuccess, map[string]any{
+	canonicalID := p.ID
+	tokens, sessions, e := a.principals.RevokeAll(ctx, canonicalID)
+	if e != nil {
+		return nil, e
+	}
+	a.recordAudit(ctx, actor, audit.ActionAdminRecoveryViaCLI, "principal", canonicalID, audit.OutcomeSuccess, map[string]any{
 		"tokens_revoked":   tokens,
 		"sessions_revoked": sessions,
 	})
 	return &RecoverResult{
-		PrincipalID:     principalID,
+		PrincipalID:     canonicalID,
 		TokensRevoked:   tokens,
 		SessionsRevoked: sessions,
 		Action:          audit.ActionAdminRecoveryViaCLI,
@@ -265,26 +273,43 @@ func (a *App) ApproveDCR(ctx context.Context, actor Actor, clientID string) (*oa
 	return view, nil
 }
 
+// DCRDenyResult is the response of the Console API deny endpoint and the
+// local `oauth dcr deny <client_id>` operation. ClientID is the canonical ID
+// read from the stored registration (never the caller-supplied path fragment).
+type DCRDenyResult struct {
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"-"`
+	Status     string `json:"status"`
+	Deleted    bool   `json:"deleted"`
+}
+
 // DenyDCR rejects a pending DCR client (deleted immediately so the client_id
 // can never be reused). Identical to POST /console/v0/oauth/dcr/{client_id}/deny
 // and the local `oauth dcr deny <client_id>` operation: state transition
 // through oauth.Service.DenyDCR and audit action oauth.dcr.denied.
-func (a *App) DenyDCR(ctx context.Context, actor Actor, clientID, reason string) (string, *errors.Error) {
+func (a *App) DenyDCR(ctx context.Context, actor Actor, clientID, reason string) (*DCRDenyResult, *errors.Error) {
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {
-		return "", errors.New("SV_REQ102").WithDetail("client_id is required")
+		return nil, errors.New("SV_REQ102").WithDetail("client_id is required")
 	}
 	if len(reason) > 1000 {
-		return "", errors.New("SV_REQ102").WithDetail("reason is too long")
+		return nil, errors.New("SV_REQ102").WithDetail("reason is too long")
 	}
-	clientName, e := a.oauth.DenyDCR(ctx, clientID, reason)
+	// Resolve the stored client first so the response and audit carry the
+	// canonical client_id from the database rather than echoing the path.
+	view, e := a.oauth.GetDCR(ctx, clientID)
 	if e != nil {
-		return "", e
+		return nil, e
 	}
-	a.recordAudit(ctx, actor, audit.ActionOAuthDCRDenied, "oauth_client", clientID, audit.OutcomeSuccess, map[string]any{
+	canonicalID := view.ClientID
+	clientName, e := a.oauth.DenyDCR(ctx, canonicalID, reason)
+	if e != nil {
+		return nil, e
+	}
+	a.recordAudit(ctx, actor, audit.ActionOAuthDCRDenied, "oauth_client", canonicalID, audit.OutcomeSuccess, map[string]any{
 		"client_name": clientName,
 		"reason":      reason,
 		"deleted":     true,
 	})
-	return clientName, nil
+	return &DCRDenyResult{ClientID: canonicalID, ClientName: clientName, Status: "denied", Deleted: true}, nil
 }

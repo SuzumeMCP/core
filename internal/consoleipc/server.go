@@ -420,13 +420,13 @@ func (s *Server) handleDCRDeny(w http.ResponseWriter, r *http.Request, actorID, 
 			return
 		}
 	}
-	if _, e := s.core.DenyDCR(r.Context(), core.Actor{Type: "cli", ID: actorID}, clientID, req.Reason); e != nil {
+	res, e := s.core.DenyDCR(r.Context(), core.Actor{Type: "cli", ID: actorID}, clientID, req.Reason)
+	if e != nil {
 		writeError(w, e)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"client_id": clientID, "status": "denied", "deleted": true,
-	})
+	// res.ClientID is the canonical stored client_id, not the URL path fragment.
+	writeJSON(w, http.StatusOK, res)
 }
 
 // ---------------------------------------------------------------- helpers
