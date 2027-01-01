@@ -11,6 +11,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/guides"
+	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/nodes"
 	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
@@ -36,6 +37,8 @@ type Options struct {
 	Nodes      *nodes.Service
 	Authz      *authz.Engine
 	Store      *store.Store
+	// Jobs is the PR-12 job queue service.
+	Jobs *jobs.Service
 }
 
 // App is the transport-independent use-case gateway shared by the HTTP
@@ -54,6 +57,7 @@ type App struct {
 	nodes      *nodes.Service
 	authz      *authz.Engine
 	st         *store.Store
+	jobs       *jobs.Service
 }
 
 // New builds an App. It fails with CO_CFG101 when a required service is nil.
@@ -88,6 +92,7 @@ func New(opts Options) (*App, error) {
 		nodes:       opts.Nodes,
 		authz:       opts.Authz,
 		st:          opts.Store,
+		jobs:        opts.Jobs,
 	}, nil
 }
 
@@ -115,6 +120,9 @@ func (a *App) Nodes() *nodes.Service { return a.nodes }
 
 // Authz returns the single authorization engine.
 func (a *App) Authz() *authz.Engine { return a.authz }
+
+// Jobs returns the wired job queue service.
+func (a *App) Jobs() *jobs.Service { return a.jobs }
 
 // Clock returns the time source of the gateway.
 func (a *App) Clock() platform.Clock { return a.clock }

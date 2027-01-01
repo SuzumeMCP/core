@@ -25,6 +25,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/httpapi"
+	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/nodes"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/snp"
@@ -49,6 +50,9 @@ const (
 type Options struct {
 	// Nodes is the required Node domain service.
 	Nodes *nodes.Service
+	// Jobs is the PR-12 job queue service. When nil the /node/v0/jobs* routes
+	// are not registered (PR-10/11 wiring only).
+	Jobs *jobs.Service
 	// Clock is the time source for signature freshness (default real clock).
 	Clock platform.Clock
 	// Logger receives non-secret access diagnostics.
@@ -65,6 +69,7 @@ type Options struct {
 
 type service struct {
 	nodes       *nodes.Service
+	jobs        *jobs.Service
 	clock       platform.Clock
 	log         *slog.Logger
 	authority   string
@@ -80,6 +85,7 @@ func Register(r *httpapi.Router, opts Options) error {
 	}
 	s := &service{
 		nodes:       opts.Nodes,
+		jobs:        opts.Jobs,
 		clock:       opts.Clock,
 		log:         opts.Logger,
 		authority:   strings.TrimSpace(opts.ExpectedAuthority),
@@ -112,6 +118,17 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodGet, PathRequest, s.handleGetRequest)
 	r.HandleFunc(http.MethodDelete, PathRequest, s.handleDeleteRequest)
 	r.HandleFunc(http.MethodPost, PathEvents, s.handlePostEvents)
+	// PR-12: job queue, ack, events, result, chunked content and live frames.
+	if s.jobs != nil {
+		r.HandleFunc(http.MethodGet, PathJobs, s.handleGetJobs)
+		r.HandleFunc(http.MethodPost, PathJobAck, s.handleJobAck)
+		r.HandleFunc(http.MethodPost, PathJobEvents, s.handleJobEvents)
+		r.HandleFunc(http.MethodPost, PathJobResult, s.handleJobResult)
+		r.HandleFunc(http.MethodHead, PathJobContent, s.handleJobContentHead)
+		r.HandleFunc(http.MethodPut, PathJobContent, s.handleJobContentPut)
+		r.HandleFunc(http.MethodGet, PathJobContent, s.handleJobContentGet)
+		r.HandleFunc(http.MethodPost, PathJobLive, s.handleJobLive)
+	}
 	// Middleware-level 413 NP_TRN103 responses under /node/v0 are signed too.
 	r.SetErrorSigner(s.signMiddlewareError)
 	return nil
@@ -173,14 +190,28 @@ func requestBinding(r *http.Request) *snp.ResponseBinding {
 // Content-Digest header and an RFC 9421 response signature from the active
 // server_key.
 func (s *service) writeResponse(w http.ResponseWriter, r *http.Request, status int, contentType string, body []byte, binding *snp.ResponseBinding, nodeE2EEHeader string) {
+	s.writeResponseExtra(w, r, status, contentType, body, binding, nodeE2EEHeader, nil)
+}
+
+// writeResponseExtra is writeResponse with additional response headers (for
+// example Node-Offset, Node-Range, Retry-After) that are covered by the
+// response signature when they are part of the SNP response component list.
+func (s *service) writeResponseExtra(w http.ResponseWriter, r *http.Request, status int, contentType string, body []byte, binding *snp.ResponseBinding, nodeE2EEHeader string, extra http.Header) {
 	keyID, priv := s.nodes.ServerKey()
 	h := http.Header{}
+	for k, vs := range extra {
+		for _, v := range vs {
+			h.Add(k, v)
+		}
+	}
 	h.Set("Cache-Control", "no-transform")
 	if nodeE2EEHeader != "" {
 		h.Set(snp.HeaderNodeE2EE, nodeE2EEHeader)
 	}
 	if status != http.StatusNoContent {
-		h.Set("Content-Type", contentType)
+		if contentType != "" {
+			h.Set("Content-Type", contentType)
+		}
 		h.Set(snp.HeaderContentDigest, snp.ContentDigestSHA256(body))
 	}
 	if e := snp.SignResponse(h, snp.ResponseSignInput{
@@ -201,6 +232,9 @@ func (s *service) writeResponse(w http.ResponseWriter, r *http.Request, status i
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
+	if r != nil && r.Method == http.MethodHead {
+		return
+	}
 	_, _ = w.Write(body)
 }
 
@@ -213,6 +247,12 @@ func writeUnsignedInternal(w http.ResponseWriter) {
 // writeError sends a signed JSON error response. Errors are always plaintext
 // so a peer that failed negotiation or authentication can read the code.
 func (s *service) writeError(w http.ResponseWriter, r *http.Request, e *errors.Error, binding *snp.ResponseBinding) {
+	s.writeErrorExtra(w, r, e, binding, nil)
+}
+
+// writeErrorExtra is writeError with additional signed response headers
+// (Node-Offset on 416 NP_DAT602, Retry-After on 429 NP_SYS801).
+func (s *service) writeErrorExtra(w http.ResponseWriter, r *http.Request, e *errors.Error, binding *snp.ResponseBinding, extra http.Header) {
 	if e == nil {
 		e = errors.New("NP_SYS803")
 	}
@@ -226,7 +266,7 @@ func (s *service) writeError(w http.ResponseWriter, r *http.Request, e *errors.E
 	if status < 100 || status > 599 {
 		status = http.StatusInternalServerError
 	}
-	s.writeResponse(w, r, status, httpapi.ContentTypeJSON, body, binding, "")
+	s.writeResponseExtra(w, r, status, httpapi.ContentTypeJSON, body, binding, "", extra)
 }
 
 // writeJSON marshals v and writes it as a signed JSON response.

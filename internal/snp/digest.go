@@ -79,6 +79,15 @@ func parseContentDigest(header string) ([]byte, bool) {
 // returned when "Content-Digest does not match wire octets"). detail never
 // includes digests or body bytes.
 func VerifyContentDigest(header string, body []byte) *errors.Error {
+	sum := sha256.Sum256(body)
+	return VerifyContentDigestSum(header, sum[:])
+}
+
+// VerifyContentDigestSum enforces the RFC 9530 Content-Digest against an
+// already-computed SHA-256 of the wire body (used when a streaming route has
+// hashed the body while writing it to storage without buffering it in
+// memory). It applies exactly the same rules as VerifyContentDigest.
+func VerifyContentDigestSum(header string, sha256Sum []byte) *errors.Error {
 	if strings.TrimSpace(header) == "" {
 		return npErr("NP_AUT202", "Content-Digest header is required and must be covered")
 	}
@@ -86,8 +95,10 @@ func VerifyContentDigest(header string, body []byte) *errors.Error {
 	if !ok {
 		return npErr("NP_AUT202", "Content-Digest is malformed or lacks a single sha-256 member")
 	}
-	sum := sha256.Sum256(body)
-	if subtle.ConstantTimeCompare(got, sum[:]) != 1 {
+	if len(sha256Sum) != sha256.Size {
+		return npErr("NP_AUT202", "Content-Digest does not match the request body")
+	}
+	if subtle.ConstantTimeCompare(got, sha256Sum) != 1 {
 		return npErr("NP_AUT202", "Content-Digest does not match the request body")
 	}
 	return nil

@@ -531,6 +531,16 @@ func requestComponentValue(r *http.Request, name string) (string, bool) {
 // server_time) and the raw 64-byte r||s signature itself. Nonce replay is
 // checked separately by CheckNonce after the signature authenticates.
 func VerifyRequestSignature(r *http.Request, body []byte, sig ParsedSignature, sigBytes []byte, auth RequestAuth) *errors.Error {
+	return verifyRequestSignatureWith(r, len(body) > 0, func(header string) *errors.Error {
+		return VerifyContentDigest(header, body)
+	}, sig, sigBytes, auth)
+}
+
+// verifyRequestSignatureWith is the shared core of request signature
+// verification. hasBody says whether the request carried a body; checkDigest
+// enforces the Content-Digest header against it (from the buffered bytes or a
+// precomputed streamed SHA-256).
+func verifyRequestSignatureWith(r *http.Request, hasBody bool, checkDigest func(header string) *errors.Error, sig ParsedSignature, sigBytes []byte, auth RequestAuth) *errors.Error {
 	if r == nil || auth.PublicKey == nil {
 		return npErr("NP_AUT201", "signature verification key is unavailable")
 	}
@@ -552,11 +562,11 @@ func VerifyRequestSignature(r *http.Request, body []byte, sig ParsedSignature, s
 		return npErr("NP_AUT202", "@authority does not match the configured base_url authority")
 	}
 	digestHeader := strings.TrimSpace(r.Header.Get(HeaderContentDigest))
-	if len(body) > 0 || digestHeader != "" {
+	if hasBody || digestHeader != "" {
 		if !covered["content-digest"] {
 			return npErr("NP_AUT202", "content-digest must be covered when a body or Content-Digest is present")
 		}
-		if e := VerifyContentDigest(digestHeader, body); e != nil {
+		if e := checkDigest(digestHeader); e != nil {
 			return e
 		}
 	}
@@ -615,6 +625,24 @@ type SignedRequest struct {
 // keyid is unknown (NP_AUT201). It does not check nonce replay: the caller
 // records the returned nonce with CheckNonce after authentication.
 func VerifyRequest(r *http.Request, body []byte, now time.Time, expectedAuthority string, keyFor func(r *http.Request, keyID string) (*ecdsa.PublicKey, *errors.Error)) (*SignedRequest, *errors.Error) {
+	return verifyRequest(r, len(body) > 0, func(header string) *errors.Error {
+		return VerifyContentDigest(header, body)
+	}, now, expectedAuthority, keyFor)
+}
+
+// VerifyRequestDigest authenticates a request whose body was consumed as a
+// stream: bodySHA256 is the SHA-256 of the exact wire body and hasBody says
+// whether a body was present. Every other rule is identical to VerifyRequest
+// (RFC 9421 components, Content-Digest against the streamed digest, clock
+// skew, raw r||s). The caller still records the nonce with CheckNonce and
+// calls AcceptNodeProtocol after this succeeds.
+func VerifyRequestDigest(r *http.Request, bodySHA256 []byte, hasBody bool, now time.Time, expectedAuthority string, keyFor func(r *http.Request, keyID string) (*ecdsa.PublicKey, *errors.Error)) (*SignedRequest, *errors.Error) {
+	return verifyRequest(r, hasBody, func(header string) *errors.Error {
+		return VerifyContentDigestSum(header, bodySHA256)
+	}, now, expectedAuthority, keyFor)
+}
+
+func verifyRequest(r *http.Request, hasBody bool, checkDigest func(header string) *errors.Error, now time.Time, expectedAuthority string, keyFor func(r *http.Request, keyID string) (*ecdsa.PublicKey, *errors.Error)) (*SignedRequest, *errors.Error) {
 	input, e := ParseSignatureInput(r.Header.Get(HeaderSignatureInput))
 	if e != nil {
 		return nil, e
@@ -650,7 +678,7 @@ func VerifyRequest(r *http.Request, body []byte, now time.Time, expectedAuthorit
 	if pub == nil {
 		return nil, npErr("NP_AUT201", "keyid is not bound to an approved node")
 	}
-	if e := VerifyRequestSignature(r, body, sig, sigBytes, RequestAuth{
+	if e := verifyRequestSignatureWith(r, hasBody, checkDigest, sig, sigBytes, RequestAuth{
 		Now: now, ExpectedAuthority: expectedAuthority, KeyID: sig.KeyID, PublicKey: pub,
 	}); e != nil {
 		return nil, e

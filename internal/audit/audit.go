@@ -99,6 +99,9 @@ const (
 	ActionNodeDocRejected      = "node.manifest.doc.rejected"
 	ActionSignSet              = "node.sign.set"
 	ActionSignCleared          = "node.sign.cleared"
+	// PR-12 job queue Console actions.
+	ActionJobEnqueued  = "job.enqueued"
+	ActionJobCancelled = "job.cancelled"
 )
 
 var registeredActions = map[string]struct{}{
@@ -155,6 +158,8 @@ var registeredActions = map[string]struct{}{
 	ActionNodeDocRejected:      {},
 	ActionSignSet:              {},
 	ActionSignCleared:          {},
+	ActionJobEnqueued:          {},
+	ActionJobCancelled:         {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.

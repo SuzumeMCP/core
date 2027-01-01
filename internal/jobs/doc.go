@@ -3,7 +3,8 @@
 // (<= 10 fps), exclusive locks with idle leases, approval hash binding, and
 // idempotency keys. Enqueue is the only path that inserts a job.
 //
-// Dependencies: store, authz, snp, events (authz and events are allow-listed
-// same-layer imports).
-// PR-01 registers the package layout only; the implementation lands in PR-12.
+// Dependencies: store, authz, snp (authz is an allow-listed same-layer
+// import). Every job-table SQL statement lives in this package and runs on
+// the single write connection through store.DomainTx; database/sql itself
+// stays inside internal/store (scripts/check-arch.sh).
 package jobs
