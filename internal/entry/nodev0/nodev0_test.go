@@ -20,6 +20,7 @@ import (
 
 	svcrypto "github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/errors"
+	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/httpapi"
 	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/nodes"
@@ -78,7 +79,11 @@ func newTestEnvOpts(t *testing.T, mutate func(*nodes.Options), receiveTimeout ti
 	if err != nil {
 		t.Fatalf("nodes.NewService: %v", err)
 	}
-	jobSvc, jerr := jobs.New(jobs.Options{Store: st, Clock: clock})
+	evSvc, eerr := events.New(events.Options{Store: st, Clock: clock})
+	if eerr != nil {
+		t.Fatalf("events.New: %v", eerr)
+	}
+	jobSvc, jerr := jobs.New(jobs.Options{Store: st, Clock: clock, Events: evSvc})
 	if jerr != nil {
 		t.Fatalf("jobs.New: %v", jerr)
 	}

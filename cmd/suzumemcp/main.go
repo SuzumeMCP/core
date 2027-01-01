@@ -480,9 +480,25 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	authzEngine := authz.New(st, clock)
 	guardrailSvc := guardrails.New(st, clock, nil)
 	guideSvc := guides.New(st, clock, nil)
+	// PR-14: event registry (seq / stream_epoch / long-poll / SSE hub). It is
+	// built before the job queue so jobs.Service can publish job.finished
+	// inside the same transaction as a terminal transition (PR-E3).
+	eventsSvc, err := events.New(events.Options{
+		Store: st, Clock: clock, Logger: logger,
+		Retention: func(ctx context.Context) (int, int64) {
+			v, e := guardrailSvc.GetSettings(ctx)
+			if e != nil {
+				return 0, 0
+			}
+			return v.Settings.EventsRetention.MaxCount, v.Settings.EventsRetention.MaxAgeSec
+		},
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
 	// PR-12: the single job queue service (Enqueue is the only way to insert a
 	// job; delivery-time re-evaluation runs on the same authz engine).
-	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: authzEngine})
+	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: authzEngine, Events: eventsSvc})
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
@@ -495,21 +511,6 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		IPHashSalt:   secrets.Values["ip_hash_salt"],
 		Trust:        cfg.ProxyTrust(),
 		UploadTTLSec: 0,
-	})
-	if err != nil {
-		return fail(stderr, "serve", err)
-	}
-	// PR-14: event registry (seq / stream_epoch / long-poll / SSE hub) and
-	// the Board / mail / attachments domain wired on the same store and authz.
-	eventsSvc, err := events.New(events.Options{
-		Store: st, Clock: clock, Logger: logger,
-		Retention: func(ctx context.Context) (int, int64) {
-			v, e := guardrailSvc.GetSettings(ctx)
-			if e != nil {
-				return 0, 0
-			}
-			return v.Settings.EventsRetention.MaxCount, v.Settings.EventsRetention.MaxAgeSec
-		},
 	})
 	if err != nil {
 		return fail(stderr, "serve", err)

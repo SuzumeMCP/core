@@ -74,6 +74,14 @@ func (s *Service) LiveFrame(ctx context.Context, nodeID, jobID string, in LiveFr
 			if rerr := txReleaseLock(ctx, tx, j.ID); rerr != nil {
 				return rerr
 			}
+			// Same terminal transition as the sweep/deliver lease expiry. The
+			// NP_DAT604 below rolls this transaction back, so nothing is
+			// published here unless the write commits.
+			next := j
+			next.State, next.ResultState, next.FinishedAt = StateUnknown, ResultUnknown, now
+			if perr := s.publishJobFinished(ctx, tx, next, j.State, "system"); perr != nil {
+				return perr
+			}
 			return jobErr("NP_DAT604", "live stream ended: the idle lease expired")
 		}
 		// Load or open the live session.

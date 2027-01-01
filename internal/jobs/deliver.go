@@ -40,7 +40,7 @@ func (s *Service) Deliver(ctx context.Context, nodeID string) (*DeliveryBatch, *
 	batch := &DeliveryBatch{Jobs: []DeliveryJob{}, Cancel: []string{}}
 	now := s.nowUnix()
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		if _, err := txExpireLeases(ctx, tx, now); err != nil {
+		if _, err := s.txExpireLeases(ctx, tx, now); err != nil {
 			return err
 		}
 		if _, err := txRequeueExpiredAcks(ctx, tx, now); err != nil {
@@ -82,46 +82,55 @@ func (s *Service) tryDeliverJob(ctx context.Context, tx *store.DomainTx, j Job, 
 	if j.ApprovalID != "" {
 		a, ok := s.approvalByID(ctx, j.ApprovalID)
 		if !ok {
-			return false, txCancelJob(ctx, tx, j.ID, "SV_APR301", now)
+			return false, s.txCancelJob(ctx, tx, j.ID, "SV_APR301", now, "system")
 		}
 		switch a.Status {
 		case store.ApprovalPending:
 			if a.ExpiresAt <= now {
-				if _, err := tx.JobApprovalExpire(ctx, a.ID, now); err != nil {
+				// The pending approval ran out before a decision: expire it
+				// (approval.resolved, once) and cancel the bound job
+				// (job.finished) in this same transaction.
+				n, err := tx.JobApprovalExpire(ctx, a.ID, now)
+				if err != nil {
 					return false, err
 				}
-				return false, txCancelJob(ctx, tx, j.ID, "SV_APR302", now)
+				if n > 0 {
+					if perr := s.publishApprovalResolved(ctx, tx, a, store.ApprovalExpired, "system", ""); perr != nil {
+						return false, perr
+					}
+				}
+				return false, s.txCancelJob(ctx, tx, j.ID, "SV_APR302", now, "system")
 			}
 			return false, nil // awaiting approval: stays queued
 		case store.ApprovalDenied:
-			return false, txCancelJob(ctx, tx, j.ID, "SV_APR201", now)
+			return false, s.txCancelJob(ctx, tx, j.ID, "SV_APR201", now, "system")
 		case store.ApprovalExpired:
-			return false, txCancelJob(ctx, tx, j.ID, "SV_APR302", now)
+			return false, s.txCancelJob(ctx, tx, j.ID, "SV_APR302", now, "system")
 		case store.ApprovalApproved, store.ApprovalConsumed:
 			// The approval binds command, cwd, env, node_id, args and
 			// operation_hash through request_hash; any drift after approval is
 			// rejected and the job is cancelled.
 			rh, herr := requestHashFor(j.NodeID, j.OperationHash, []byte(j.ArgsJSON))
 			if herr != nil || rh != a.RequestHash {
-				return false, txCancelJob(ctx, tx, j.ID, "SV_APR201", now)
+				return false, s.txCancelJob(ctx, tx, j.ID, "SV_APR201", now, "system")
 			}
 			approvalState = authz.ApprovalApproved
 		default:
-			return false, txCancelJob(ctx, tx, j.ID, "SV_APR201", now)
+			return false, s.txCancelJob(ctx, tx, j.ID, "SV_APR201", now, "system")
 		}
 	}
 
 	principal, perr := s.st.GetPrincipal(ctx, j.PrincipalID)
 	if perr != nil {
 		if store.IsKind(perr, store.KindNotFound) {
-			return false, txCancelJob(ctx, tx, j.ID, "SV_AUT203", now)
+			return false, s.txCancelJob(ctx, tx, j.ID, "SV_AUT203", now, "system")
 		}
 		return false, perr
 	}
 	node, nerr := s.st.NodeGet(ctx, j.NodeID)
 	if nerr != nil {
 		if store.IsKind(nerr, store.KindNotFound) {
-			return false, txCancelJob(ctx, tx, j.ID, "NP_AUT205", now)
+			return false, s.txCancelJob(ctx, tx, j.ID, "NP_AUT205", now, "system")
 		}
 		return false, nerr
 	}
@@ -157,7 +166,7 @@ func (s *Service) tryDeliverJob(ctx context.Context, tx *store.DomainTx, j Job, 
 		if code == "" {
 			code = "NP_AUT205"
 		}
-		return false, txCancelJob(ctx, tx, j.ID, code, now)
+		return false, s.txCancelJob(ctx, tx, j.ID, code, now, "system")
 	}
 
 	if j.ExclusiveKey != "" {
@@ -314,6 +323,12 @@ func (s *Service) Ack(ctx context.Context, nodeID, jobID string, in AckInput) (*
 				if err := txReleaseLock(ctx, tx, j.ID); err != nil {
 					return err
 				}
+				// The Node rejected the job: delivered -> failed is terminal.
+				next := j
+				next.State, next.ResultState, next.ErrorCode, next.FinishedAt = StateFailed, ResultFailed, code, now
+				if perr := s.publishJobFinished(ctx, tx, next, j.State, "node"); perr != nil {
+					return perr
+				}
 				v := j.View()
 				v.State, v.ResultState, v.ErrorCode, v.FinishedAt = StateFailed, ResultFailed, code, now
 				out = &v
@@ -373,8 +388,21 @@ func (s *Service) Ack(ctx context.Context, nodeID, jobID string, in AckInput) (*
 // The job becomes cancelled with NP_JOB505, its exclusive lock is released and
 // a live session ends; cancelling an already cancelled job is idempotent.
 func (s *Service) Cancel(ctx context.Context, jobID string) (*JobView, *errors.Error) {
+	return s.CancelBy(ctx, jobID, "owner")
+}
+
+// CancelBy cancels a job on behalf of actorType (the audit actor type of the
+// caller: "owner" for a Console session, "cli" for the local socket, "ai"
+// when a requesting AI cancels its own job through job_cancel). The value is
+// recorded as job.finished actor_type. Only a job that actually moves to
+// cancelled publishes the event; an already cancelled job is an idempotent
+// no-op that publishes nothing.
+func (s *Service) CancelBy(ctx context.Context, jobID, actorType string) (*JobView, *errors.Error) {
 	if !validJobID(jobID) {
 		return nil, errors.New("CO_RES301").WithDetail("job does not exist")
+	}
+	if actorType == "" {
+		actorType = "owner"
 	}
 	now := s.nowUnix()
 	var out *JobView
@@ -394,14 +422,25 @@ func (s *Service) Cancel(ctx context.Context, jobID string) (*JobView, *errors.E
 		case StateSucceeded, StateFailed, StateUnknown, StateExpired:
 			return errors.New("SV_REQ402").WithDetail("job is already terminal")
 		}
-		if err := txCancelJob(ctx, tx, j.ID, "NP_JOB505", now); err != nil {
+		if err := s.txCancelJob(ctx, tx, j.ID, "NP_JOB505", now, actorType); err != nil {
 			return err
 		}
 		// A pending approval of the cancelled job is denied so it cannot be
-		// used to re-run anything.
+		// used to re-run anything; only an approval that actually moved from
+		// pending emits approval.resolved (once).
 		if j.ApprovalID != "" {
-			if _, err := tx.JobApprovalDenyCancelled(ctx, now, j.ApprovalID); err != nil {
-				return err
+			apr, found, aerr := tx.ApprovalGetTx(ctx, j.ApprovalID)
+			if aerr != nil {
+				return aerr
+			}
+			n, derr := tx.JobApprovalDenyCancelled(ctx, now, j.ApprovalID)
+			if derr != nil {
+				return derr
+			}
+			if found && n > 0 {
+				if perr := s.publishApprovalResolved(ctx, tx, apr, store.ApprovalDenied, "system", ""); perr != nil {
+					return perr
+				}
 			}
 		}
 		v := j.View()
@@ -432,7 +471,7 @@ func (s *Service) ApprovalDecided(ctx context.Context, approvalID string, approv
 			return err
 		}
 		for _, id := range ids {
-			if err := txCancelJob(ctx, tx, id, "SV_APR201", now); err != nil {
+			if err := s.txCancelJob(ctx, tx, id, "SV_APR201", now, "system"); err != nil {
 				return err
 			}
 		}

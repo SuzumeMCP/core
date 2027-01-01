@@ -403,6 +403,15 @@ func (s *Service) Result(ctx context.Context, nodeID, jobID string, raw []byte) 
 				return perr
 			}
 		}
+		// The result is the Node-reported terminal state: publish job.finished
+		// in this same transaction. The replay path above returns before here,
+		// and a job already in the same terminal state (for example cancelled
+		// -> cancelled) is a no-op that publishes nothing.
+		next := j
+		next.State, next.ResultState, next.ErrorCode, next.FinishedAt = parsed.state, parsed.state, parsed.errorCode, now
+		if perr := s.publishJobFinished(ctx, tx, next, j.State, "node"); perr != nil {
+			return perr
+		}
 		return nil
 	})
 	if err != nil {

@@ -23,7 +23,9 @@ import (
 	"github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/files"
+	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/httpapi"
+	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/principals"
@@ -38,6 +40,7 @@ type apiEnv struct {
 	st    *store.Store
 	app   *core.App
 	ev    *events.Service
+	jobs  *jobs.Service
 	board *board.Service
 	tok   string
 }
@@ -113,9 +116,16 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	if err != nil {
 		t.Fatalf("board.New: %v", err)
 	}
+	// PR-E3: the job queue shares the event registry so terminal job
+	// transitions publish job.finished inside the same transaction.
+	grSvc := guardrails.New(st, clock, nil)
+	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: eng, Events: evSvc})
+	if err != nil {
+		t.Fatalf("jobs.New: %v", err)
+	}
 	app, err := core.New(core.Options{
 		OAuth: oauthSvc, Principals: prSvc, ConsoleAuth: csvc, Auditor: audit.NewRecorder(clock),
-		Clock: clock, Authz: eng, Store: st, Files: filesSvc, Events: evSvc, Board: boardSvc,
+		Clock: clock, Guardrails: grSvc, Authz: eng, Store: st, Jobs: jobSvc, Files: filesSvc, Events: evSvc, Board: boardSvc,
 	})
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -124,7 +134,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	if perr != nil {
 		t.Fatalf("IssueToken: %v", perr)
 	}
-	return &apiEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, app: app, ev: evSvc, board: boardSvc, tok: issued.Token}
+	return &apiEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, app: app, ev: evSvc, jobs: jobSvc, board: boardSvc, tok: issued.Token}
 }
 
 func (e *apiEnv) issueToken(principalID, audience string) string {

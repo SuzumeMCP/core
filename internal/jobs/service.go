@@ -32,6 +32,9 @@ type Options struct {
 	ContentDir string
 	// ApprovalTTL overrides the default pending-approval lifetime (seconds).
 	ApprovalTTL int64
+	// Events publishes job.finished / approval.resolved inside the same
+	// DomainTx as the state change (required; *events.Service satisfies it).
+	Events EventPublisher
 }
 
 // Service is the PR-12 job domain. It is safe for concurrent use; every state
@@ -43,6 +46,7 @@ type Service struct {
 	gen         *platform.Generator
 	contentDir  string
 	approvalTTL int64
+	events      EventPublisher
 
 	hookMu   sync.RWMutex
 	onResult ResultHook
@@ -78,6 +82,12 @@ func New(opts Options) (*Service, error) {
 	if opts.Store == nil {
 		return nil, errors.New("CO_CFG101").WithDetail("jobs: store is required")
 	}
+	if opts.Events == nil {
+		// PR-E3: a job that reaches a terminal state must publish its
+		// job.finished event in the same transaction; refusing a nil
+		// publisher keeps a wiring mistake from silently dropping events.
+		return nil, errors.New("CO_CFG101").WithDetail("jobs: events publisher is required")
+	}
 	clock := opts.Clock
 	if clock == nil {
 		clock = platform.RealClock{}
@@ -98,7 +108,7 @@ func New(opts Options) (*Service, error) {
 	if ttl <= 0 {
 		ttl = DefaultApprovalTTLSeconds
 	}
-	return &Service{st: opts.Store, clock: clock, authz: eng, gen: gen, contentDir: dir, approvalTTL: ttl}, nil
+	return &Service{st: opts.Store, clock: clock, authz: eng, gen: gen, contentDir: dir, approvalTTL: ttl, events: opts.Events}, nil
 }
 
 func (s *Service) nowUnix() int64 { return s.clock.Now().Unix() }
@@ -166,27 +176,48 @@ func txExtendLease(ctx context.Context, tx *store.DomainTx, j Job, now int64) er
 	return err
 }
 
-// txCancelJob cancels jobID with error code code, releases its exclusive lock
-// and ends any live session.
-func txCancelJob(ctx context.Context, tx *store.DomainTx, jobID, code string, now int64) error {
+// txCancelJob cancels jobID with error code code, releases its exclusive lock,
+// ends any live session and, when the job actually moved to cancelled, appends
+// the job.finished event in the same transaction. actorType names what caused
+// the cancellation (owner for a Console cancel, system for a delivery-time
+// re-evaluation, an approval decision or a sweep). A job that was already
+// cancelled is not published again.
+func (s *Service) txCancelJob(ctx context.Context, tx *store.DomainTx, jobID, code string, now int64, actorType string) error {
+	prev, found, err := txGetJob(ctx, tx, jobID)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.JobMarkCancelled(ctx, code, now, jobID); err != nil {
 		return err
 	}
 	if err := txReleaseLock(ctx, tx, jobID); err != nil {
 		return err
 	}
-	return txStopLive(ctx, tx, jobID, "cancelled", now)
+	if err := txStopLive(ctx, tx, jobID, "cancelled", now); err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	next := prev
+	next.State, next.ResultState, next.ErrorCode, next.FinishedAt = StateCancelled, ResultCancelled, code, now
+	return s.publishJobFinished(ctx, tx, next, prev.State, actorType)
 }
 
 // txExpireLeases applies the 30-second idle-lease expiry: the lock is released
-// and the job is marked unknown (never auto-retried). Late results are still
+// and the job is marked unknown (never auto-retried) with one job.finished
+// event per expired job in the same transaction. Late results are still
 // accepted as the terminal state. It returns the number of expired jobs.
-func txExpireLeases(ctx context.Context, tx *store.DomainTx, now int64) (int, error) {
+func (s *Service) txExpireLeases(ctx context.Context, tx *store.DomainTx, now int64) (int, error) {
 	ids, err := tx.JobLeaseExpiredIDs(ctx, now)
 	if err != nil {
 		return 0, err
 	}
 	for _, id := range ids {
+		prev, found, gerr := txGetJob(ctx, tx, id)
+		if gerr != nil {
+			return 0, gerr
+		}
 		if _, err := tx.JobMarkUnknown(ctx, now, id); err != nil {
 			return 0, err
 		}
@@ -195,6 +226,13 @@ func txExpireLeases(ctx context.Context, tx *store.DomainTx, now int64) (int, er
 		}
 		if err := txStopLive(ctx, tx, id, "live_gone", now); err != nil {
 			return 0, err
+		}
+		if found {
+			next := prev
+			next.State, next.ResultState, next.FinishedAt = StateUnknown, ResultUnknown, now
+			if perr := s.publishJobFinished(ctx, tx, next, prev.State, "system"); perr != nil {
+				return 0, perr
+			}
 		}
 	}
 	return len(ids), nil

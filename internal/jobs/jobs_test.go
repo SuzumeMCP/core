@@ -11,6 +11,7 @@ import (
 
 	"github.com/SuzumeMCP/server/internal/authz"
 	"github.com/SuzumeMCP/server/internal/errors"
+	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/snp"
 	"github.com/SuzumeMCP/server/internal/store"
@@ -21,6 +22,7 @@ type testEnv struct {
 	st    *store.Store
 	clock *platform.FakeClock
 	svc   *Service
+	ev    *events.Service
 	eng   *authz.Engine
 }
 
@@ -37,11 +39,15 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("Migrate: %v", err)
 	}
 	eng := authz.New(st, clock)
-	svc, err := New(Options{Store: st, Clock: clock, Authz: eng})
+	ev, eerr := events.New(events.Options{Store: st, Clock: clock})
+	if eerr != nil {
+		t.Fatalf("events.New: %v", eerr)
+	}
+	svc, err := New(Options{Store: st, Clock: clock, Authz: eng, Events: ev})
 	if err != nil {
 		t.Fatalf("jobs.New: %v", err)
 	}
-	return &testEnv{t: t, st: st, clock: clock, svc: svc, eng: eng}
+	return &testEnv{t: t, st: st, clock: clock, svc: svc, ev: ev, eng: eng}
 }
 
 // seedPrincipal creates an active AI principal with grants that allow every

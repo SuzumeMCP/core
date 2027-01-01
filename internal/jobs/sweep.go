@@ -46,7 +46,7 @@ func (s *Service) Sweep(ctx context.Context) (SweepResult, *errors.Error) {
 	cutoff := now - FinishedJobRetentionSeconds
 	var deletedIDs []string
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		expired, lerr := txExpireLeases(ctx, tx, now)
+		expired, lerr := s.txExpireLeases(ctx, tx, now)
 		if lerr != nil {
 			return lerr
 		}

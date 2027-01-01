@@ -352,7 +352,7 @@ func (a *App) ListApprovals(ctx context.Context, status string) ([]ApprovalView,
 		return nil, notWired("store")
 	}
 	now := a.clock.Now().Unix()
-	_, _ = a.st.ApprovalExpireDue(ctx, now)
+	_, _ = a.expireDueApprovals(ctx, now)
 	rows, err := a.st.ApprovalList(ctx, status, 0)
 	if err != nil {
 		return nil, errors.New("SV_SYS902").WithDetail("approval listing failed")
@@ -382,6 +382,10 @@ func (a *App) GetApproval(ctx context.Context, id string) (*ApprovalView, *error
 
 // DecideApproval approves or denies a pending approval. A decided approval is
 // 409 SV_APR401; an expired one is 410 SV_APR302.
+//
+// PR-E3: the pending -> approved/denied/expired status change and the
+// approval.resolved event are written in the same DomainTx. An approval that
+// is already decided or already expired changes no row and publishes nothing.
 func (a *App) DecideApproval(ctx context.Context, actor Actor, id string, approve bool, reason string) (*ApprovalView, *errors.Error) {
 	if a.st == nil {
 		return nil, notWired("store")
@@ -394,12 +398,60 @@ func (a *App) DecideApproval(ctx context.Context, actor Actor, id string, approv
 	if approve {
 		status = store.ApprovalApproved
 	}
-	row, decided, err := a.st.ApprovalDecide(ctx, id, status, actor.ID, reason, now)
+	actorType := actor.Type
+	if actorType == "" {
+		actorType = "owner"
+	}
+	var (
+		row     store.Approval
+		decided bool
+		missing bool
+	)
+	err := a.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
+		cur, found, gerr := tx.ApprovalGetTx(ctx, id)
+		if gerr != nil {
+			return gerr
+		}
+		if !found {
+			missing = true
+			return nil
+		}
+		row = cur
+		if cur.Status != store.ApprovalPending {
+			return nil
+		}
+		if cur.ExpiresAt <= now {
+			// Pending but past expires_at: record the expiry and publish it
+			// once, then answer 410 SV_APR302 below.
+			n, uerr := tx.ApprovalMarkExpired(ctx, id, now)
+			if uerr != nil {
+				return uerr
+			}
+			if n == 0 {
+				return nil
+			}
+			row.Status = store.ApprovalExpired
+			return a.publishApprovalResolved(ctx, tx, cur, store.ApprovalExpired, "system", "")
+		}
+		n, uerr := tx.ApprovalMarkDecided(ctx, id, status, actor.ID, reason, now)
+		if uerr != nil {
+			return uerr
+		}
+		if n == 0 {
+			return nil
+		}
+		decided = true
+		row.Status, row.DecidedAt, row.DecidedBy, row.DecisionReason = status, now, actor.ID, reason
+		return a.publishApprovalResolved(ctx, tx, cur, status, actorType, actor.ID)
+	})
 	if err != nil {
-		if store.IsKind(err, store.KindNotFound) {
-			return nil, errors.New("SV_APR301").WithDetail("approval does not exist")
+		if e, ok := errors.As(err); ok {
+			return nil, e
 		}
 		return nil, errors.New("SV_SYS902").WithDetail("approval decision failed")
+	}
+	if missing {
+		return nil, errors.New("SV_APR301").WithDetail("approval does not exist")
 	}
 	if !decided {
 		if row.Status == store.ApprovalExpired {
