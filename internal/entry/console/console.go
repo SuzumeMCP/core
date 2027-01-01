@@ -36,6 +36,11 @@ const (
 	PathTOTPEnrollFinish  = "/console/v0/auth/totp/enroll/finish"
 )
 
+// reauthNewCredentialTarget is the fixed target_id of the single-use
+// keys.manage reauth scope for registering a new credential or MFA factor
+// (Q8 確定仕様: keys.manage の target_id は "new").
+const reauthNewCredentialTarget = "new"
+
 // maxRequestBodyBytes bounds every Console authentication request body.
 const maxRequestBodyBytes int64 = 64 * 1024
 
@@ -76,12 +81,16 @@ type handler struct {
 //	POST   /console/v0/auth/reauth                     short-lived reauth token
 //	GET    /console/v0/auth/me                         session + credential summary
 //	GET    /console/v0/auth/credentials                credential list
-//	DELETE /console/v0/auth/credentials/{id}           credential deletion (409 CO_RES402 on last)
-//	POST   /console/v0/auth/credentials/{id}/disable   credential disable (409 CO_RES402 on last)
-//	POST   /console/v0/auth/webauthn/register/begin    passkey enrollment begin
-//	POST   /console/v0/auth/webauthn/register/finish   passkey enrollment finish
-//	POST   /console/v0/auth/totp/enroll/begin          TOTP enrollment begin
-//	POST   /console/v0/auth/totp/enroll/finish         TOTP enrollment finish
+//	DELETE /console/v0/auth/credentials/{id}           credential deletion (single-use reauth admin.credential.manage, target_id={id}; 409 CO_RES402 on last)
+//	POST   /console/v0/auth/credentials/{id}/disable   credential disable (same reauth; 409 CO_RES402 on last)
+//	POST   /console/v0/auth/webauthn/register/begin    passkey enrollment begin (single-use reauth keys.manage, target_id="new")
+//	POST   /console/v0/auth/webauthn/register/finish   passkey enrollment finish (same reauth)
+//	POST   /console/v0/auth/totp/enroll/begin          TOTP enrollment begin (same reauth)
+//	POST   /console/v0/auth/totp/enroll/finish         TOTP enrollment finish (same reauth)
+//
+// Every single-use token is consumed by the one request that presents it, so
+// begin and finish each require their own reauth token (the spec attaches
+// "同上の reauth" to both members of each begin/finish pair).
 //
 // Unknown /console/v0 paths answer 404 SV_REQ301 and unsupported methods on a
 // registered path answer 405 SV_REQ302 with an Allow header (httpapi.Router).
@@ -405,6 +414,11 @@ func (h *handler) handleCredentials(w http.ResponseWriter, r *http.Request, sess
 
 func (h *handler) handleCredentialDelete(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
 	id := r.PathValue("id")
+	// Single-use reauth scope admin.credential.manage bound to the credential
+	// id: a missing, mismatched, expired or reused token is 403 CO_AUT202.
+	if !h.requireReauth(w, r, sess, consoleauth.ScopeAdminCredentialManage, id) {
+		return
+	}
 	if f := h.svc.DeleteCredential(r.Context(), sess, id); f != nil {
 		writeFault(w, f)
 		return
@@ -414,6 +428,11 @@ func (h *handler) handleCredentialDelete(w http.ResponseWriter, r *http.Request,
 
 func (h *handler) handleCredentialDisable(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
 	id := r.PathValue("id")
+	// Single-use reauth scope admin.credential.manage bound to the credential
+	// id (same rule as DELETE /auth/credentials/{id}).
+	if !h.requireReauth(w, r, sess, consoleauth.ScopeAdminCredentialManage, id) {
+		return
+	}
 	if f := h.svc.DisableCredential(r.Context(), sess, id); f != nil {
 		writeFault(w, f)
 		return
@@ -433,6 +452,10 @@ func (h *handler) handleWebAuthnRegBegin(w http.ResponseWriter, r *http.Request,
 			writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
 			return
 		}
+	}
+	// Single-use reauth scope keys.manage with target_id "new".
+	if !h.requireReauth(w, r, sess, consoleauth.ScopeKeysManage, reauthNewCredentialTarget) {
+		return
 	}
 	res, f := h.svc.BeginWebAuthnRegistration(r.Context(), sess, req.Name, r)
 	if f != nil {
@@ -458,6 +481,11 @@ func (h *handler) handleWebAuthnRegFinish(w http.ResponseWriter, r *http.Request
 		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
 		return
 	}
+	// Single-use reauth scope keys.manage with target_id "new": finish spends
+	// its own token, separate from the one begin spent.
+	if !h.requireReauth(w, r, sess, consoleauth.ScopeKeysManage, reauthNewCredentialTarget) {
+		return
+	}
 	view, vf := h.svc.FinishWebAuthnRegistration(r.Context(), sess, req.ChallengeID, req.Credential, req.Name, r)
 	if vf != nil {
 		writeFault(w, vf)
@@ -467,6 +495,10 @@ func (h *handler) handleWebAuthnRegFinish(w http.ResponseWriter, r *http.Request
 }
 
 func (h *handler) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	// Single-use reauth scope keys.manage with target_id "new".
+	if !h.requireReauth(w, r, sess, consoleauth.ScopeKeysManage, reauthNewCredentialTarget) {
+		return
+	}
 	res, f := h.svc.BeginTOTPEnrollment(r.Context(), sess, r)
 	if f != nil {
 		writeFault(w, f)
@@ -488,6 +520,11 @@ func (h *handler) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request,
 	}
 	if err := decodeJSON(body, &req); err != nil {
 		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
+		return
+	}
+	// Single-use reauth scope keys.manage with target_id "new": finish spends
+	// its own token, separate from the one begin spent.
+	if !h.requireReauth(w, r, sess, consoleauth.ScopeKeysManage, reauthNewCredentialTarget) {
 		return
 	}
 	view, vf := h.svc.FinishTOTPEnrollment(r.Context(), sess, req.ChallengeID, req.Code)
