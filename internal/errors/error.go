@@ -64,6 +64,10 @@ type Error struct {
 	Retryable  bool   `json:"retryable"`
 	Detail     string `json:"detail,omitempty"`
 	Location   string `json:"location,omitempty"`
+	// ServerTime carries the RFC 3339 UTC server clock on SNP NP_AUT204
+	// CLOCK_SKEW responses (SNP v0.2.0 §4: "Out of range returns 401 AUT204
+	// (CLOCK_SKEW) with server_time in the error object").
+	ServerTime string `json:"server_time,omitempty"`
 }
 
 // Error implements the error interface. The code is part of the text so a
@@ -95,6 +99,17 @@ func (e *Error) WithLocation(location string) *Error {
 	}
 	cp := *e
 	cp.Location = location
+	return &cp
+}
+
+// WithServerTime returns a copy of e with ServerTime replaced (NP_AUT204
+// CLOCK_SKEW carries the RFC 3339 UTC server clock).
+func (e *Error) WithServerTime(rfc3339 string) *Error {
+	if e == nil {
+		return nil
+	}
+	cp := *e
+	cp.ServerTime = rfc3339
 	return &cp
 }
 

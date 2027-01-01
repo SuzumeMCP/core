@@ -22,7 +22,7 @@ func (rt *Router) buildChain(next http.Handler) http.Handler {
 	return apply(next,
 		panicRecover(rt.opts.Logger),
 		requestID(rt.opts.Logger),
-		preSignatureBodyLimit(rt.opts.Config.PreSignatureBodyMaxBytes),
+		preSignatureBodyLimit(rt.opts.Config.PreSignatureBodyMaxBytes, rt.currentErrorSigner),
 		deprecationSunset(rt.opts.Lifecycle, rt.opts.Clock),
 		securityHeaders(),
 		profileGate(rt.opts.Gate),

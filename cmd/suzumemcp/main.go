@@ -37,6 +37,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/consoleipc"
 	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/nodes"
 	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/principals"
@@ -422,6 +423,21 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 
 	clock := platform.RealClock{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	// PR-10 startup gate (fail-closed): verify the embedded SNP v0.2.0 signed
+	// bundle (syncing snp_kill_switch / snp_bundle_state, refusing downgrades)
+	// and load or create the Server SNP signing key. An unverifiable bundle,
+	// a revoked release key or an undecryptable signing key stops serve here.
+	nodeSvc, err := nodes.NewService(nodes.Options{
+		Store:      st,
+		Clock:      clock,
+		KEK:        kek,
+		ServerKeys: keys,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	fmt.Fprintf(stdout, "snp bundle verified: protocol=%s bundle=%s disabled=%d\n",
+		nodeSvc.Bundle().ProtocolVersionString(), nodeSvc.Bundle().BundleSHA256, len(nodeSvc.Disabled()))
 	oauthSvc, err := oauth.NewService(oauth.Options{
 		Store:  st,
 		Config: cfg,

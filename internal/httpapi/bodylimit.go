@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"net/http"
@@ -75,12 +76,24 @@ func IsBodyTooLarge(err error) bool {
 	return stderrors.As(err, &mbe)
 }
 
+// ErrorResponseSigner lets a signed entry (entry/nodev0) sign an error
+// response produced by the middleware before any handler ran (for example
+// the 413 NP_TRN103 pre-signature body limit). It receives the request, the
+// response header map to populate, the HTTP status and the exact JSON error
+// body. Returning true means signature headers were set and the middleware
+// writes the response itself.
+type ErrorResponseSigner func(r *http.Request, h http.Header, status int, body []byte) bool
+
 // preSignatureBodyLimit is middleware 3 of §1.6: the route-specific body limit
 // is enforced before any authentication or signature verification. A declared
 // Content-Length above the limit is rejected immediately without reading a
 // single byte; otherwise the body is wrapped in http.MaxBytesReader so a
 // chunked or understated body cannot exceed the limit either.
-func preSignatureBodyLimit(defaultMax int64) middleware {
+//
+// When signer is non-nil (the /node/v0 entry registers one) the 413 error
+// response is signed before it is written so every /node/v0 response carries
+// a server_key signature.
+func preSignatureBodyLimit(defaultMax int64, signer func() ErrorResponseSigner) middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			limit, code, streaming := BodyLimitForPath(r.URL.Path, defaultMax)
@@ -90,7 +103,27 @@ func preSignatureBodyLimit(defaultMax int64) middleware {
 			}
 			if r.ContentLength > limit {
 				setSecurityHeaders(w.Header(), SecurityPolicyFor(ProfileOfPath(r.URL.Path)))
-				errors.WriteHTTP(w, errors.New(code).WithDetail(fmt.Sprintf("request body limit is %d bytes", limit)))
+				e := errors.New(code).WithDetail(fmt.Sprintf("request body limit is %d bytes", limit))
+				if signer != nil {
+					if s := signer(); s != nil && strings.HasPrefix(r.URL.Path, "/node/v0/") {
+						if body, err := json.Marshal(e); err == nil {
+							body = append(body, '\n')
+							status := e.HTTPStatus
+							if status < 100 || status > 599 {
+								status = http.StatusInternalServerError
+							}
+							h := w.Header()
+							h.Set("Cache-Control", "no-transform")
+							if s(r, h, status, body) {
+								h.Set("Content-Type", "application/json; charset=utf-8")
+								w.WriteHeader(status)
+								_, _ = w.Write(body)
+								return
+							}
+						}
+					}
+				}
+				errors.WriteHTTP(w, e)
 				return
 			}
 			if r.Body != nil {

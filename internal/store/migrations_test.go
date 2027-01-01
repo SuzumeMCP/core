@@ -130,14 +130,15 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 0 || res.CurrentVersion != 4 {
-		t.Errorf("versions = %d -> %d, want 0 -> 4", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 0 || res.CurrentVersion != 5 {
+		t.Errorf("versions = %d -> %d, want 0 -> 5", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 4 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
+	if len(res.Applied) != 5 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
 		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" ||
 		res.Applied[2].Version != 3 || res.Applied[2].Name != "console_auth" ||
-		res.Applied[3].Version != 4 || res.Applied[3].Name != "console_oauth_admin" {
-		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin}]", res.Applied)
+		res.Applied[3].Version != 4 || res.Applied[3].Name != "console_oauth_admin" ||
+		res.Applied[4].Version != 5 || res.Applied[4].Name != "snp_nodes" {
+		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin} {5 snp_nodes}]", res.Applied)
 	}
 	if res.BackupPath != "" {
 		t.Errorf("fresh database should not be backed up, got %q", res.BackupPath)
@@ -170,6 +171,9 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 		"tokens", "nonces", "dpop_nonces", "auth_failures", "cimd_cache",
 		"webauthn_credentials", "totp_credentials", "device_keys",
 		"console_sessions", "console_challenges", "reauth_tokens", "principal_grants",
+		"node_pairings", "node_groups", "nodes", "node_keys", "node_e2ee", "node_mounts",
+		"node_manifests", "node_operations", "node_docs", "signs", "node_requests",
+		"snp_kill_switch", "snp_bundle_state", "snp_server_keys",
 	} {
 		if !tableExists(t, st, table) {
 			t.Errorf("table %q was not created", table)
@@ -187,8 +191,8 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 4 || again.CurrentVersion != 4 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 4", again)
+	if again.PreviousVersion != 5 || again.CurrentVersion != 5 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 5", again)
 	}
 }
 
