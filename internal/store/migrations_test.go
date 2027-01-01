@@ -130,11 +130,12 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 0 || res.CurrentVersion != 1 {
-		t.Errorf("versions = %d -> %d, want 0 -> 1", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 0 || res.CurrentVersion != 2 {
+		t.Errorf("versions = %d -> %d, want 0 -> 2", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 1 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" {
-		t.Errorf("applied = %+v, want [{1 init}]", res.Applied)
+	if len(res.Applied) != 2 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
+		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" {
+		t.Errorf("applied = %+v, want [{1 init} {2 oauth}]", res.Applied)
 	}
 	if res.BackupPath != "" {
 		t.Errorf("fresh database should not be backed up, got %q", res.BackupPath)
@@ -163,6 +164,8 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	for _, table := range []string{
 		"schema_migrations", "server_state", "server_keys", "revoked_key_ids",
 		"server_secrets", "audit_logs", "config_docs", "principals",
+		"oauth_clients", "oauth_authorize_requests", "oauth_auth_codes", "token_families",
+		"tokens", "nonces", "dpop_nonces", "auth_failures", "cimd_cache",
 	} {
 		if !tableExists(t, st, table) {
 			t.Errorf("table %q was not created", table)
@@ -180,8 +183,8 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 1 || again.CurrentVersion != 1 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 1", again)
+	if again.PreviousVersion != 2 || again.CurrentVersion != 2 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 2", again)
 	}
 }
 
@@ -371,13 +374,24 @@ INSERT INTO no_such_table (id) VALUES (1);`}
 // TestMigrateChecksumTamperRejected covers acceptance 1 (checksum tampering is
 // refused): an applied migration whose stored checksum (or name) differs from
 // the embedded SQL stops Migrate before anything is applied.
+// openV1Store returns a store with only migration 0001 applied (the
+// "previous version" fixture for checksum tampering tests).
+func openV1Store(t *testing.T) *Store {
+	t.Helper()
+	st := openTestStore(t)
+	if _, err := st.MigrateWith(context.Background(), []Migration{mustEmbedded(t)[0]}); err != nil {
+		t.Fatalf("MigrateWith(v1): %v", err)
+	}
+	return st
+}
+
 func TestMigrateChecksumTamperRejected(t *testing.T) {
 	ctx := context.Background()
 	v1 := mustEmbedded(t)[0]
 	v2 := Migration{Version: 2, Name: "fixture", SQL: fixtureV2SQL}
 
 	t.Run("stored checksum tampered", func(t *testing.T) {
-		st := openMigratedStore(t)
+		st := openV1Store(t)
 		if _, err := st.write.ExecContext(ctx, `UPDATE schema_migrations SET checksum = 'deadbeef' WHERE version = 1`); err != nil {
 			t.Fatalf("tamper checksum: %v", err)
 		}
@@ -397,7 +411,7 @@ func TestMigrateChecksumTamperRejected(t *testing.T) {
 	})
 
 	t.Run("embedded sql modified", func(t *testing.T) {
-		st := openMigratedStore(t)
+		st := openV1Store(t)
 		modified := v1
 		modified.SQL = v1.SQL + "\n-- tampered\n"
 		_, err := st.MigrateWith(ctx, []Migration{modified, v2})
@@ -410,7 +424,7 @@ func TestMigrateChecksumTamperRejected(t *testing.T) {
 	})
 
 	t.Run("applied name differs", func(t *testing.T) {
-		st := openMigratedStore(t)
+		st := openV1Store(t)
 		if _, err := st.write.ExecContext(ctx, `UPDATE schema_migrations SET name = 'renamed' WHERE version = 1`); err != nil {
 			t.Fatalf("tamper name: %v", err)
 		}
@@ -420,7 +434,7 @@ func TestMigrateChecksumTamperRejected(t *testing.T) {
 	})
 
 	t.Run("database newer than binary", func(t *testing.T) {
-		st := openMigratedStore(t)
+		st := openV1Store(t)
 		if _, err := st.MigrateWith(ctx, []Migration{v1, v2}); err != nil {
 			t.Fatalf("apply v2: %v", err)
 		}

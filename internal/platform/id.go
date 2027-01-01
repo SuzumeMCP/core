@@ -36,6 +36,8 @@ const (
 	PrefixGuide          Prefix = "gd_"
 	PrefixTokenFamily    Prefix = "tf_"
 	PrefixToken          Prefix = "tok_"
+	PrefixOAuthClient    Prefix = "cli_"
+	PrefixAuthRequest    Prefix = "oar_"
 	PrefixConsoleSession Prefix = "cs_"
 	PrefixChallenge      Prefix = "chl_"
 	PrefixStreamEpoch    Prefix = "ep_"
@@ -46,7 +48,7 @@ var AllPrefixes = []Prefix{
 	PrefixOwner, PrefixAI, PrefixNode, PrefixJob, PrefixFile, PrefixShare,
 	PrefixUpload, PrefixPairing, PrefixNodeRequest, PrefixApproval, PrefixThread,
 	PrefixPost, PrefixMail, PrefixAttachment, PrefixGrant, PrefixStop, PrefixGuide,
-	PrefixTokenFamily, PrefixToken, PrefixConsoleSession, PrefixChallenge, PrefixStreamEpoch,
+	PrefixTokenFamily, PrefixToken, PrefixOAuthClient, PrefixAuthRequest, PrefixConsoleSession, PrefixChallenge, PrefixStreamEpoch,
 }
 
 var prefixSet = func() map[Prefix]struct{} {
