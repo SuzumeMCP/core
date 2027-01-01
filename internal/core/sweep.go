@@ -42,6 +42,8 @@ type sweepStep struct {
 //	oauth.authorize_requests expired -> 'expired', terminal rows > 24 h deleted
 //	oauth.auth_codes       expires_at + 600 < now deleted
 //	oauth.pending_clients  pending DCR clients past expires_at deleted
+//	oauth.unused_clients   approved DCR clients never used (last_used_at IS
+//	                       NULL) past approved_at + 30 days deleted
 //	oauth.tokens           tokens / token_families > 30 days past expiry/revocation
 //	oauth.nonces           expired nonces and dpop_nonces deleted
 //	console.sessions       console_sessions / reauth_tokens > 7 days past expiry
@@ -127,6 +129,12 @@ func (a *App) sweepSteps() []sweepStep {
 				return 0, nil
 			}
 			return a.st.DeleteExpiredPendingOAuthClients(ctx, now)
+		}},
+		{name: "oauth.unused_clients", run: func(ctx context.Context, now int64) (int64, error) {
+			if a.st == nil {
+				return 0, nil
+			}
+			return a.st.SweepOAuthUnusedClients(ctx, now)
 		}},
 		{name: "oauth.tokens", run: func(ctx context.Context, now int64) (int64, error) {
 			if a.st == nil {

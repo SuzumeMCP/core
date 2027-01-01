@@ -22,6 +22,10 @@ const (
 	SweepLockoutRetentionSec int64 = 86400
 	// SweepPairingRetentionSec keeps expired / completed node_pairings 24 h.
 	SweepPairingRetentionSec int64 = 86400
+	// SweepOAuthDCRUnusedTTLSec is oauth_dcr_unused_ttl_sec (default 2592000 =
+	// 30 days): an approved DCR client that never completed a /token exchange
+	// (last_used_at IS NULL) is deleted once approved_at + this window < now.
+	SweepOAuthDCRUnusedTTLSec int64 = 30 * 86400
 )
 
 // SweepOAuthAuthorizeRequests applies the oauth_authorize_requests cleanup
@@ -59,6 +63,42 @@ func (s *Store) SweepOAuthAuthorizeRequests(ctx context.Context, now int64) (exp
 		return 0, 0, txErr
 	}
 	return expired, deleted, nil
+}
+
+// SweepOAuthUnusedClients deletes approved DCR clients that were never used
+// (implementation plan §2.4 "oauth_clients（承認済み DCR 未使用）", Q8):
+// registration_method='dcr' AND registration_status='approved' AND
+// last_used_at IS NULL AND approved_at + SweepOAuthDCRUnusedTTLSec < now.
+// last_used_at is set by a successful /token (TouchOAuthClient), so a client
+// that ever completed a token exchange is out of scope. Pre-registered and
+// CIMD clients are never deleted here. A client still referenced by an
+// oauth_authorize_requests row is kept for a later pass so the foreign key
+// never fails; those rows are swept on their own schedule.
+func (s *Store) SweepOAuthUnusedClients(ctx context.Context, now int64) (deleted int64, err error) {
+	txErr := s.WithImmediateTx(ctx, func(tx *Tx) error {
+		if err := tx.active(); err != nil {
+			return err
+		}
+		res, eerr := tx.q.ExecContext(ctx,
+			`DELETE FROM oauth_clients
+			  WHERE registration_method = 'dcr'
+			    AND registration_status = 'approved'
+			    AND last_used_at IS NULL
+			    AND approved_at IS NOT NULL
+			    AND approved_at + ? < ?
+			    AND NOT EXISTS (SELECT 1 FROM oauth_authorize_requests r
+			                     WHERE r.client_id = oauth_clients.client_id)`,
+			SweepOAuthDCRUnusedTTLSec, now)
+		if eerr != nil {
+			return convertError("delete unused oauth_clients", eerr)
+		}
+		deleted, _ = res.RowsAffected()
+		return nil
+	})
+	if txErr != nil {
+		return 0, txErr
+	}
+	return deleted, nil
 }
 
 // SweepOAuthAuthCodes deletes oauth_auth_codes rows whose expiry plus the

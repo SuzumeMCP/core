@@ -206,6 +206,20 @@ func TestSweepWithFakeClock(t *testing.T) {
 		RegistrationStatus: store.OAuthStatusPendingApproval, CreatedAt: now - 90100, ExpiresAt: now - 1})
 	mkClient(store.OAuthClient{ClientID: "cli_pending_fresh", ClientName: "p-fresh", RegistrationMethod: store.OAuthMethodDCR,
 		RegistrationStatus: store.OAuthStatusPendingApproval, CreatedAt: now, ExpiresAt: now + 3600})
+	// Approved DCR clients for the unused TTL (oauth_dcr_unused_ttl_sec = 30
+	// days): never used and past 30 days -> deleted; within 30 days or used by
+	// a successful /token (last_used_at set) -> kept; pre-registered and CIMD
+	// clients -> never deleted.
+	mkClient(store.OAuthClient{ClientID: "cli_dcr_unused_old", ClientName: "dcr-unused-old", RegistrationMethod: store.OAuthMethodDCR,
+		RegistrationStatus: store.OAuthStatusApproved, CreatedAt: now - 40*day, ApprovedAt: now - 40*day})
+	mkClient(store.OAuthClient{ClientID: "cli_dcr_unused_fresh", ClientName: "dcr-unused-fresh", RegistrationMethod: store.OAuthMethodDCR,
+		RegistrationStatus: store.OAuthStatusApproved, CreatedAt: now - 5*day, ApprovedAt: now - 5*day})
+	mkClient(store.OAuthClient{ClientID: "cli_dcr_used", ClientName: "dcr-used", RegistrationMethod: store.OAuthMethodDCR,
+		RegistrationStatus: store.OAuthStatusApproved, CreatedAt: now - 120*day, ApprovedAt: now - 120*day, LastUsedAt: now - day})
+	mkClient(store.OAuthClient{ClientID: "cli_prereg_unused", ClientName: "prereg-unused", RegistrationMethod: store.OAuthMethodPreRegistered,
+		RegistrationStatus: store.OAuthStatusApproved, CreatedAt: now - 400*day, ApprovedAt: now - 400*day})
+	mkClient(store.OAuthClient{ClientID: "cli_cimd_unused", ClientName: "cimd-unused", RegistrationMethod: store.OAuthMethodCIMD,
+		RegistrationStatus: store.OAuthStatusApproved, CreatedAt: now - 400*day, ApprovedAt: now - 400*day})
 
 	mkRequest := func(id, hmac, status string, createdAt, expiresAt int64) {
 		t.Helper()
@@ -359,7 +373,7 @@ func TestSweepWithFakeClock(t *testing.T) {
 	// Every sub-sweep runs in one Sweep, in execution order.
 	wantSteps := []string{
 		"files.uploads", "files.screenshots", "files.share_hit_windows",
-		"oauth.authorize_requests", "oauth.auth_codes", "oauth.pending_clients", "oauth.tokens", "oauth.nonces",
+		"oauth.authorize_requests", "oauth.auth_codes", "oauth.pending_clients", "oauth.unused_clients", "oauth.tokens", "oauth.nonces",
 		"console.sessions", "console.challenges", "console.lockouts", "nodes.pairings", "jobs",
 	}
 	if len(res.Steps) != len(wantSteps) {
@@ -369,6 +383,12 @@ func TestSweepWithFakeClock(t *testing.T) {
 		got := res.Steps[i]
 		if got.Name != want || got.Err != nil {
 			t.Errorf("step %d = %q (err %v), want %q with no error", i, got.Name, got.Err, want)
+		}
+	}
+	// oauth.unused_clients reported the single swept DCR client.
+	for _, s := range res.Steps {
+		if s.Name == "oauth.unused_clients" && s.Rows != 1 {
+			t.Errorf("oauth.unused_clients rows = %d, want 1", s.Rows)
 		}
 	}
 
@@ -411,6 +431,15 @@ func TestSweepWithFakeClock(t *testing.T) {
 			}
 			if n := e.count(`SELECT COUNT(*) FROM oauth_clients WHERE client_id IN ('cli_pending_fresh','cli_core')`); n != 2 {
 				t.Errorf("in-window clients = %d, want 2", n)
+			}
+		}},
+		{"oauth.unused_clients", func(t *testing.T) {
+			if n := e.count(`SELECT COUNT(*) FROM oauth_clients WHERE client_id = 'cli_dcr_unused_old'`); n != 0 {
+				t.Errorf("unused approved DCR client past 30 days remains")
+			}
+			if n := e.count(`SELECT COUNT(*) FROM oauth_clients WHERE client_id IN
+				('cli_dcr_unused_fresh','cli_dcr_used','cli_prereg_unused','cli_cimd_unused','cli_core')`); n != 5 {
+				t.Errorf("clients that must stay = %d, want 5 (fresh / used DCR, pre-registered, CIMD, console)", n)
 			}
 		}},
 		{"oauth.authorize_requests", func(t *testing.T) {

@@ -886,3 +886,157 @@ func TestResourceAudienceMapping(t *testing.T) {
 		t.Errorf("foreign resource must not redirect")
 	}
 }
+
+// --- DCR unused TTL: last_used_at (PR-D6, M-04) ------------------------------
+
+func (e *testEnv) clientLastUsedAt(clientID string) int64 {
+	e.t.Helper()
+	row, err := e.st.GetOAuthClient(e.ctx, clientID)
+	if err != nil {
+		e.t.Fatalf("GetOAuthClient(%s): %v", clientID, err)
+	}
+	return row.LastUsedAt
+}
+
+// TestTokenSuccessUpdatesClientLastUsedAt proves the DCR unused-TTL signal
+// (implementation plan §2.4, Q8): a DCR client starts with last_used_at NULL,
+// failed /token exchanges leave it untouched, and a successful /token sets it
+// to the success time for both the authorization_code and the refresh_token
+// grant.
+func TestTokenSuccessUpdatesClientLastUsedAt(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	client := env.mustDCR(map[string]any{
+		"client_name": "last-used-client", "redirect_uris": []string{testRedirectURI}, "scope": "mcp.read",
+	})
+	clientID := client["client_id"].(string)
+	verifier := newVerifier()
+
+	row, err := env.st.GetOAuthClient(env.ctx, clientID)
+	if err != nil {
+		t.Fatalf("GetOAuthClient: %v", err)
+	}
+	if row.RegistrationMethod != store.OAuthMethodDCR || row.RegistrationStatus != store.OAuthStatusApproved {
+		t.Fatalf("client method/status = %s/%s, want dcr/approved", row.RegistrationMethod, row.RegistrationStatus)
+	}
+	if row.ApprovedAt == 0 {
+		t.Fatalf("approved DCR client has no approved_at")
+	}
+	if row.LastUsedAt != 0 {
+		t.Fatalf("fresh DCR client last_used_at = %d, want 0 (NULL)", row.LastUsedAt)
+	}
+
+	// Failed /token: PKCE verifier mismatch -> 400 SV_OAU102.
+	code1, _ := env.authCode(clientID, testRedirectURI, "lu-fail-pkce", verifier, "", "mcp.read")
+	rec := env.exchangeCode(code1, testRedirectURI, newVerifier(), clientID, nil)
+	if rec.Code != http.StatusBadRequest || rec.rfcError(t).Code != "SV_OAU102" {
+		t.Fatalf("PKCE mismatch: %d %s, want 400 SV_OAU102", rec.Code, rec.Body)
+	}
+	if got := env.clientLastUsedAt(clientID); got != 0 {
+		t.Errorf("last_used_at after PKCE failure = %d, want 0 (unchanged)", got)
+	}
+
+	// Failed /token: unknown authorization code -> 400 SV_OAU301.
+	rec = env.exchangeCode("unknown-code", testRedirectURI, verifier, clientID, nil)
+	if rec.Code != http.StatusBadRequest || rec.rfcError(t).Code != "SV_OAU301" {
+		t.Fatalf("unknown code: %d %s, want 400 SV_OAU301", rec.Code, rec.Body)
+	}
+	if got := env.clientLastUsedAt(clientID); got != 0 {
+		t.Errorf("last_used_at after unknown-code failure = %d, want 0 (unchanged)", got)
+	}
+
+	// Failed /token: client authentication failure (unknown client) must not
+	// touch any client row either.
+	badClientRec := env.doForm(PathToken, url.Values{
+		"grant_type": {"authorization_code"}, "code": {"x"}, "redirect_uri": {testRedirectURI},
+		"code_verifier": {verifier}, "client_id": {"cli_does_not_exist"},
+	}, nil)
+	if badClientRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown client status = %d body=%s, want 401", badClientRec.Code, badClientRec.Body.String())
+	}
+	if got := env.clientLastUsedAt(clientID); got != 0 {
+		t.Errorf("last_used_at after failed client auth = %d, want 0 (unchanged)", got)
+	}
+
+	// Successful authorization_code grant: last_used_at = success time.
+	env.clock.Advance(60 * time.Second)
+	tSuccess := env.clock.Now().Unix()
+	code2, _ := env.authCode(clientID, testRedirectURI, "lu-ok", verifier, "", "mcp.read")
+	rec = env.exchangeCode(code2, testRedirectURI, verifier, clientID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("token status = %d body=%s", rec.Code, rec.Body)
+	}
+	tok := rec.token(t)
+	if got := env.clientLastUsedAt(clientID); got != tSuccess {
+		t.Fatalf("last_used_at after successful code grant = %d, want %d", got, tSuccess)
+	}
+
+	// Successful refresh_token grant moves last_used_at to the new time.
+	env.clock.Advance(30 * time.Second)
+	tRefresh := env.clock.Now().Unix()
+	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}, "client_id": {clientID}}
+	rr := env.doForm(PathToken, refreshForm, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if got := env.clientLastUsedAt(clientID); got != tRefresh {
+		t.Fatalf("last_used_at after successful refresh = %d, want %d", got, tRefresh)
+	}
+
+	// Failed refresh (reuse of the rotated refresh token -> SV_OAU101) leaves
+	// last_used_at at the last success time.
+	env.clock.Advance(5 * time.Second)
+	rr = env.doForm(PathToken, refreshForm, nil)
+	if rr.Code != http.StatusBadRequest || decodeRFCError(t, rr.Body.Bytes()).Code != "SV_OAU101" {
+		t.Fatalf("refresh reuse: %d %s, want 400 SV_OAU101", rr.Code, rr.Body.String())
+	}
+	if got := env.clientLastUsedAt(clientID); got != tRefresh {
+		t.Fatalf("last_used_at after failed refresh = %d, want %d (unchanged)", got, tRefresh)
+	}
+}
+
+// TestDCRUnusedSweepHonoursLastUsedAt drives the periodic sweep on a fake
+// clock over real DCR registrations: a never-used DCR client past
+// oauth_dcr_unused_ttl_sec (30 days) is removed, while a DCR client that
+// completed /token once stays even after its created_at / approved_at are far
+// past 30 days, because last_used_at is no longer NULL.
+func TestDCRUnusedSweepHonoursLastUsedAt(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	unused := env.mustDCR(map[string]any{
+		"client_name": "never-used", "redirect_uris": []string{testRedirectURI}, "scope": "mcp.read",
+	})["client_id"].(string)
+	used := env.mustDCR(map[string]any{
+		"client_name": "used-once", "redirect_uris": []string{testRedirectURI}, "scope": "mcp.read",
+	})["client_id"].(string)
+
+	// The used client completes one authorization_code exchange at T0.
+	verifier := newVerifier()
+	code, _ := env.authCode(used, testRedirectURI, "sweep-used", verifier, "", "mcp.read")
+	if rec := env.exchangeCode(code, testRedirectURI, verifier, used, nil); rec.Code != http.StatusOK {
+		t.Fatalf("token status = %d body=%s", rec.Code, rec.Body)
+	}
+	tUsed := env.clock.Now().Unix()
+	if got := env.clientLastUsedAt(used); got != tUsed {
+		t.Fatalf("used client last_used_at = %d, want %d", got, tUsed)
+	}
+
+	// 30 days + 1 s later: the unused client is past approved_at + TTL and
+	// is swept; the used client (created_at / approved_at also past TTL) stays.
+	env.clock.Advance(time.Duration(store.SweepOAuthDCRUnusedTTLSec+1) * time.Second)
+	now := env.clock.Now().Unix()
+	deleted, derr := env.st.SweepOAuthUnusedClients(env.ctx, now)
+	if derr != nil {
+		t.Fatalf("SweepOAuthUnusedClients: %v", derr)
+	}
+	if deleted != 1 {
+		t.Fatalf("swept %d clients, want 1 (the never-used DCR client)", deleted)
+	}
+	if _, err := env.st.GetOAuthClient(env.ctx, unused); !store.IsKind(err, store.KindNotFound) {
+		t.Errorf("unused DCR client still present after sweep: err=%v", err)
+	}
+	if _, err := env.st.GetOAuthClient(env.ctx, used); err != nil {
+		t.Errorf("used DCR client was deleted: %v", err)
+	}
+	if got := env.clientLastUsedAt(used); got != tUsed {
+		t.Errorf("last_used_at changed by sweep: %d, want %d", got, tUsed)
+	}
+}

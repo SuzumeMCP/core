@@ -143,6 +143,80 @@ func TestSweepRetentionTable(t *testing.T) {
 			},
 		},
 		{
+			name: "oauth_clients_unused_dcr",
+			seed: func(t *testing.T, st *Store) {
+				const ttl = SweepOAuthDCRUnusedTTLSec
+				mk := func(id, method, status string, created int64, approved, lastUsed any) {
+					t.Helper()
+					seedSweepRow(t, st, `INSERT INTO oauth_clients (client_id, client_name, redirect_uris, redirect_hosts,
+						grant_types, response_types, scope, token_endpoint_auth_method, registration_method,
+						registration_status, is_trusted_console, created_at, approved_at, last_used_at)
+						VALUES (?, ?, '["https://u.example/cb"]', '["https://u.example"]',
+						'["authorization_code"]', '["code"]', '', 'none', ?, ?, 0, ?, ?, ?)`,
+						id, id, method, status, created, approved, lastUsed)
+				}
+				// Approved DCR, never used, approved past approved_at + 30 days -> deleted.
+				mk("cli_unused_old", OAuthMethodDCR, OAuthStatusApproved, now-100*day, now-ttl-1, nil)
+				// Exactly at the boundary (approved_at + ttl == now): kept.
+				mk("cli_unused_exact", OAuthMethodDCR, OAuthStatusApproved, now-100*day, now-ttl, nil)
+				// Approved DCR, never used, within the 30 day window: kept.
+				mk("cli_unused_fresh", OAuthMethodDCR, OAuthStatusApproved, now-10*day, now-10*day, nil)
+				// Used DCR: created / approved long ago but last_used_at was set by a
+				// successful /token: kept.
+				mk("cli_used_recent", OAuthMethodDCR, OAuthStatusApproved, now-100*day, now-100*day, now-day)
+				// Used DCR whose last use is itself old: the unused TTL never applies
+				// to a client that completed a token exchange, so it stays.
+				mk("cli_used_stale", OAuthMethodDCR, OAuthStatusApproved, now-200*day, now-200*day, now-60*day)
+				// Pre-registered client, never used, far past 30 days: never deleted.
+				mk("cli_prereg_unused", OAuthMethodPreRegistered, OAuthStatusApproved, now-400*day, now-400*day, nil)
+				// CIMD client, never used, far past 30 days: never deleted.
+				mk("cli_cimd_unused", OAuthMethodCIMD, OAuthStatusApproved, now-400*day, now-400*day, nil)
+				// Pending / denied DCR clients are not approved: kept by this sweep.
+				mk("cli_dcr_pending", OAuthMethodDCR, OAuthStatusPendingApproval, now-90100, nil, nil)
+				mk("cli_dcr_denied", OAuthMethodDCR, OAuthStatusDenied, now-100*day, nil, nil)
+				// Approved DCR never used, but still referenced by an
+				// oauth_authorize_requests row: kept this pass (FK safety).
+				mk("cli_dcr_referenced", OAuthMethodDCR, OAuthStatusApproved, now-100*day, now-100*day, nil)
+				seedSweepRow(t, st, `INSERT INTO oauth_authorize_requests (request_id, code_hmac, client_id, redirect_uri,
+					redirect_host, resource, scope, code_challenge, code_challenge_method, status, wait_cookie_hash,
+					created_at, expires_at)
+					VALUES ('oar_dcr_ref', 'hmac_dcr_ref', 'cli_dcr_referenced', 'https://u.example/cb', 'https://u.example',
+					'mcp', '', 'cc', 'S256', 'issued', 'wc_dcr_ref', ?, ?)`, now, now+600)
+			},
+			sweep: func(t *testing.T, st *Store) {
+				deleted, err := st.SweepOAuthUnusedClients(context.Background(), now)
+				if err != nil {
+					t.Fatalf("SweepOAuthUnusedClients: %v", err)
+				}
+				if deleted != 1 {
+					t.Fatalf("deleted = %d, want 1 (only cli_unused_old)", deleted)
+				}
+			},
+			check: func(t *testing.T, st *Store) {
+				if n := sweepCount(t, st, `SELECT COUNT(*) FROM oauth_clients WHERE client_id = 'cli_unused_old'`); n != 0 {
+					t.Errorf("unused approved DCR client past 30 days was not deleted")
+				}
+				if n := sweepCount(t, st, `SELECT COUNT(*) FROM oauth_clients
+					WHERE client_id IN ('cli_unused_exact','cli_unused_fresh','cli_used_recent','cli_used_stale',
+					  'cli_prereg_unused','cli_cimd_unused','cli_dcr_pending','cli_dcr_denied','cli_dcr_referenced')`); n != 9 {
+					t.Errorf("clients that must stay = %d, want 9", n)
+				}
+				// Once the referencing authorize request is gone, the next pass
+				// deletes the client.
+				seedSweepRow(t, st, `DELETE FROM oauth_authorize_requests WHERE request_id = 'oar_dcr_ref'`)
+				deleted, err := st.SweepOAuthUnusedClients(context.Background(), now)
+				if err != nil {
+					t.Fatalf("SweepOAuthUnusedClients (2nd): %v", err)
+				}
+				if deleted != 1 {
+					t.Errorf("second pass deleted = %d, want 1 (cli_dcr_referenced)", deleted)
+				}
+				if n := sweepCount(t, st, `SELECT COUNT(*) FROM oauth_clients WHERE client_id = 'cli_dcr_referenced'`); n != 0 {
+					t.Errorf("referenced client was not deleted after the request was swept")
+				}
+			},
+		},
+		{
 			name: "oauth_tokens",
 			seed: func(t *testing.T, st *Store) {
 				seedOAuthSweepFixtures(t, st)
