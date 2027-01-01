@@ -422,16 +422,30 @@ func (s *Service) DeleteRule(ctx context.Context, id string) *errors.Error {
 
 // Settings is the settings document body. Unknown keys are rejected.
 type Settings struct {
-	ShareEnabled       bool  `json:"share_enabled"`
-	ShareMaxHits       int   `json:"share_max_hits"`
-	ShareTTLSec        int   `json:"share_ttl_sec"`
-	StorageMaxBytes    int64 `json:"storage_max_bytes"`
-	ScreenshotTTLSec   int   `json:"screenshot_ttl_sec"`
-	ScreenshotMaxCount int   `json:"screenshot_max_count"`
-	ContentMaxBytes    int64 `json:"content_max_bytes"`
-	EventsMaxBytes     int64 `json:"events_max_bytes_per_job"`
-	MaxEventsPerJob    int   `json:"max_events_per_job"`
-	AuditRetentionSec  int64 `json:"audit_retention_sec"`
+	ShareEnabled       bool            `json:"share_enabled"`
+	ShareMaxHits       int             `json:"share_max_hits"`
+	ShareTTLSec        int             `json:"share_ttl_sec"`
+	StorageMaxBytes    int64           `json:"storage_max_bytes"`
+	ScreenshotTTLSec   int             `json:"screenshot_ttl_sec"`
+	ScreenshotMaxCount int             `json:"screenshot_max_count"`
+	ContentMaxBytes    int64           `json:"content_max_bytes"`
+	EventsMaxBytes     int64           `json:"events_max_bytes_per_job"`
+	MaxEventsPerJob    int             `json:"max_events_per_job"`
+	AuditRetentionSec  int64           `json:"audit_retention_sec"`
+	EventsRetention    EventsRetention `json:"events_retention"`
+}
+
+// EventsRetention is the event registry retention window (plan §2.3.9:
+// "保持窓（件数・日数の既定は settings.events_retention）"): at most MaxCount
+// events and nothing older than MaxAgeSec seconds are retained.
+type EventsRetention struct {
+	MaxCount  int   `json:"max_count"`
+	MaxAgeSec int64 `json:"max_age_sec"`
+}
+
+// DefaultEventsRetention is the default events retention window.
+func DefaultEventsRetention() EventsRetention {
+	return EventsRetention{MaxCount: 10000, MaxAgeSec: 7 * 86400}
 }
 
 // DefaultSettings returns the settings a never-written document reports.
@@ -447,6 +461,7 @@ func DefaultSettings() Settings {
 		EventsMaxBytes:     1 << 20,
 		MaxEventsPerJob:    10000,
 		AuditRetentionSec:  0,
+		EventsRetention:    DefaultEventsRetention(),
 	}
 }
 
@@ -492,6 +507,17 @@ func validateSettings(v Settings) *errors.Error {
 		return e
 	}
 	if e := checkInt("audit_retention_sec", v.AuditRetentionSec, 0, int64(maxSettingInt)); e != nil {
+		return e
+	}
+	if v.EventsRetention.MaxCount == 0 && v.EventsRetention.MaxAgeSec == 0 {
+		// Zero value keeps the defaults (a document written before the field
+		// existed decodes to zero values).
+		return nil
+	}
+	if e := checkInt("events_retention.max_count", int64(v.EventsRetention.MaxCount), 1, 10000000); e != nil {
+		return e
+	}
+	if e := checkInt("events_retention.max_age_sec", v.EventsRetention.MaxAgeSec, 1, int64(maxSettingInt)); e != nil {
 		return e
 	}
 	return nil

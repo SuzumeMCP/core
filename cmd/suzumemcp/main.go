@@ -33,11 +33,13 @@ import (
 
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/authz"
+	"github.com/SuzumeMCP/server/internal/board"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/consoleipc"
 	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/guides"
@@ -492,6 +494,27 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
+	// PR-14: event registry (seq / stream_epoch / long-poll / SSE hub) and
+	// the Board / mail / attachments domain wired on the same store and authz.
+	eventsSvc, err := events.New(events.Options{
+		Store: st, Clock: clock, Logger: logger,
+		Retention: func(ctx context.Context) (int, int64) {
+			v, e := guardrailSvc.GetSettings(ctx)
+			if e != nil {
+				return 0, 0
+			}
+			return v.Settings.EventsRetention.MaxCount, v.Settings.EventsRetention.MaxAgeSec
+		},
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	boardSvc, err := board.New(board.Options{
+		Store: st, Clock: clock, Events: eventsSvc, Authz: authzEngine, Logger: logger,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
 	app, err := core.New(core.Options{
 		OAuth:       oauthSvc,
 		Principals:  prSvc,
@@ -506,6 +529,8 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		Store:       st,
 		Jobs:        jobSvc,
 		Files:       filesSvc,
+		Events:      eventsSvc,
+		Board:       boardSvc,
 	})
 	if err != nil {
 		return fail(stderr, "serve", err)
@@ -514,6 +539,21 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	if socketPath == "" {
 		socketPath = consoleipc.DefaultSocketPath
 	}
+	// PR-14 retention cleanup: every 60 s apply settings.events_retention
+	// (delete old events, raise min_retained_seq, rotate the epoch when the
+	// window expired in full) while serve runs.
+	go func() {
+		t := time.NewTicker(60 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				_, _ = eventsSvc.Prune(ctx)
+			}
+		}
+	}()
 	srv, err := consoleipc.Listen(consoleipc.Options{Path: socketPath, Core: app, Logger: logger})
 	if err != nil {
 		return fail(stderr, "serve", err)

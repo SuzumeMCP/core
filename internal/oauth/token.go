@@ -521,6 +521,20 @@ func (s *Service) VerifyStaticBearer(ctx context.Context, raw string) (*AccessCo
 // constrained) or a principal token (static_bearer) issued with audience api.
 // A token of any other type or audience is refused (SV_OAU202 / SV_AUT202).
 func (s *Service) VerifyAPIToken(ctx context.Context, raw string, dpop DPoPInput) (*AccessContext, *errors.Error) {
+	return s.verifyProfileToken(ctx, raw, AudienceAPI, dpop)
+}
+
+// VerifyBoardToken verifies a credential presented to the Board Profile: an
+// OAuth access token with aud=board (DPoP enforced when sender constrained) or
+// a principal token issued with audience board. Any other audience is refused
+// with SV_AUT202.
+func (s *Service) VerifyBoardToken(ctx context.Context, raw string, dpop DPoPInput) (*AccessContext, *errors.Error) {
+	return s.verifyProfileToken(ctx, raw, AudienceBoard, dpop)
+}
+
+// verifyProfileToken is the shared Audience-separated verification for the
+// API and Board Profiles.
+func (s *Service) verifyProfileToken(ctx context.Context, raw, audience string, dpop DPoPInput) (*AccessContext, *errors.Error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, oauthErr("SV_OAU201", "access token is missing")
 	}
@@ -534,12 +548,12 @@ func (s *Service) VerifyAPIToken(ctx context.Context, raw string, dpop DPoPInput
 	}
 	switch tok.TokenType {
 	case store.TokenTypeAccess:
-		return s.VerifyAccessToken(ctx, raw, AudienceAPI, dpop)
+		return s.VerifyAccessToken(ctx, raw, audience, dpop)
 	case store.TokenTypeStaticBearer:
 		if tok.RevokedAt != 0 || tok.ExpiresAt <= now {
 			return nil, oauthErr("SV_OAU202", "principal token is expired or revoked")
 		}
-		if tok.Audience != AudienceAPI {
+		if tok.Audience != audience {
 			return nil, oauthErr("SV_AUT202", "token audience does not match this profile")
 		}
 		return &AccessContext{

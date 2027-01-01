@@ -20,12 +20,13 @@ import (
 	"github.com/SuzumeMCP/server/internal/platform"
 )
 
-// API Profile upload route paths (plan §3 PR-13).
+// API Profile route paths (plan §3 PR-13 and PR-14).
 const (
 	PathUploads        = "/api/v0/uploads"
 	PathUploadPart     = "/api/v0/uploads/{id}/parts/{n}"
 	PathUploadComplete = "/api/v0/uploads/{id}/complete"
 	PathUpload         = "/api/v0/uploads/{id}"
+	PathEvents         = "/api/v0/events"
 )
 
 // maxUploadJSONBytes bounds the POST /api/v0/uploads JSON body.
@@ -70,6 +71,7 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodPut, PathUploadPart, h.handlePutPart)
 	r.HandleFunc(http.MethodPost, PathUploadComplete, h.handleComplete)
 	r.HandleFunc(http.MethodDelete, PathUpload, h.handleDelete)
+	r.HandleFunc(http.MethodGet, PathEvents, h.handleEvents)
 	return nil
 }
 
@@ -81,13 +83,21 @@ func requestURL(r *http.Request) string {
 	return scheme + "://" + r.Host + r.URL.RequestURI()
 }
 
-// authenticate enforces the API bearer credential and the uploads feature
-// flag. It writes the error response itself and returns ok=false on failure.
+// authenticate enforces the uploads feature flag and the API bearer
+// credential. It writes the error response itself and returns ok=false on
+// failure.
 func (h *handler) authenticate(w http.ResponseWriter, r *http.Request) (core.APIIdentity, bool) {
 	if !h.cfg.API.UploadsEnabled {
 		errors.WriteHTTP(w, errors.New("SV_AUT204").WithDetail("api.uploads_enabled=false"))
 		return core.APIIdentity{}, false
 	}
+	return h.authenticateBearer(w, r)
+}
+
+// authenticateBearer verifies an aud=api OAuth access token or principal token
+// (DPoP aud=api supported). Missing token answers 401 SV_OAU201 with the API
+// WWW-Authenticate challenge.
+func (h *handler) authenticateBearer(w http.ResponseWriter, r *http.Request) (core.APIIdentity, bool) {
 	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 	bearer := ""
 	if len(authHeader) > 7 && strings.EqualFold(authHeader[:7], "Bearer ") {

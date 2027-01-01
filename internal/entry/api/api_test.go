@@ -16,10 +16,12 @@ import (
 
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/authz"
+	"github.com/SuzumeMCP/server/internal/board"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/httpapi"
 	"github.com/SuzumeMCP/server/internal/oauth"
@@ -35,6 +37,8 @@ type apiEnv struct {
 	cfg   *config.Config
 	st    *store.Store
 	app   *core.App
+	ev    *events.Service
+	board *board.Service
 	tok   string
 }
 
@@ -98,9 +102,20 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	if err != nil {
 		t.Fatalf("files.New: %v", err)
 	}
+	evSvc, err := events.New(events.Options{
+		Store: st, Clock: clock,
+		Retention: func(context.Context) (int, int64) { return 2, 0 },
+	})
+	if err != nil {
+		t.Fatalf("events.New: %v", err)
+	}
+	boardSvc, err := board.New(board.Options{Store: st, Clock: clock, Events: evSvc, Authz: eng})
+	if err != nil {
+		t.Fatalf("board.New: %v", err)
+	}
 	app, err := core.New(core.Options{
 		OAuth: oauthSvc, Principals: prSvc, ConsoleAuth: csvc, Auditor: audit.NewRecorder(clock),
-		Clock: clock, Authz: eng, Store: st, Files: filesSvc,
+		Clock: clock, Authz: eng, Store: st, Files: filesSvc, Events: evSvc, Board: boardSvc,
 	})
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -109,7 +124,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	if perr != nil {
 		t.Fatalf("IssueToken: %v", perr)
 	}
-	return &apiEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, app: app, tok: issued.Token}
+	return &apiEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, app: app, ev: evSvc, board: boardSvc, tok: issued.Token}
 }
 
 func (e *apiEnv) issueToken(principalID, audience string) string {

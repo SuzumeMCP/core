@@ -102,7 +102,7 @@ BEGIN {
   LAYER["internal/consoleipc"] = 4
   split("discovery oauth console api board nodev0 share dav mcp", a, " ")
   for (i = 1; i <= 9; i++) LAYER["internal/entry/" a[i]] = 4
-  split("internal/nodes>internal/authz internal/jobs>internal/authz internal/jobs>internal/events internal/files>internal/authz internal/board>internal/events internal/consoleauth>internal/audit", a, " ")
+  split("internal/nodes>internal/authz internal/jobs>internal/authz internal/jobs>internal/events internal/files>internal/authz internal/board>internal/events internal/board>internal/authz internal/consoleauth>internal/audit", a, " ")
   for (i in a) SAME_L2[a[i]] = 1
   violations = 0
   checked = 0

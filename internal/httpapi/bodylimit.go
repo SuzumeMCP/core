@@ -55,7 +55,9 @@ func BodyLimitForPath(path string, defaultMax int64) (limit int64, code string, 
 
 // IsStreamingBodyRoute reports whether path is a streaming upload route whose
 // body is read incrementally only after authentication (never buffered before
-// signature verification).
+// signature verification). Board Profile routes enforce their own per-route
+// limits after authentication and answer 413 BO_REQ501, so the generic
+// pre-signature limit does not apply to them.
 func IsStreamingBodyRoute(path string) bool {
 	if strings.HasPrefix(path, "/node/v0/jobs/") {
 		if strings.HasSuffix(path, "/content") || strings.HasSuffix(path, "/live") {
@@ -63,6 +65,9 @@ func IsStreamingBodyRoute(path string) bool {
 		}
 	}
 	if strings.HasPrefix(path, "/api/v0/uploads/") && strings.Contains(path, "/parts/") {
+		return true
+	}
+	if strings.HasPrefix(path, "/board/v0/") {
 		return true
 	}
 	return false
