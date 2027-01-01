@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -34,6 +35,76 @@ func (s *Service) screenshotRoot() (*os.Root, error) {
 	return os.OpenRoot(s.shotDir)
 }
 
+// Screenshot area path helpers. The screenshot area is the read-only
+// /server/screenshots/<node_id>/<name> subtree; writes happen only through
+// SaveScreenshot and deletions only through DeleteScreenshot.
+const screenshotAreaPrefix = "/server/screenshots/"
+
+// ScreenshotAreaPath is the fixed virtual directory of the screenshot area.
+const ScreenshotAreaPath = "/server/screenshots"
+
+// ScreenshotPublicPath returns the canonical /server/screenshots/<node_id>/<name>
+// virtual path of a stored screenshot.
+func ScreenshotPublicPath(m ScreenshotMeta) string {
+	return screenshotAreaPrefix + m.NodeID + "/" + m.Name
+}
+
+// IsScreenshotAreaPath reports whether a normalized virtual path lies in the
+// screenshot area (/server/screenshots or below it).
+func IsScreenshotAreaPath(norm string) bool {
+	return norm == ScreenshotAreaPath || strings.HasPrefix(norm, screenshotAreaPrefix)
+}
+
+// ParseScreenshotPath splits a normalized /server/screenshots/<node_id>/<name>
+// path into its node id and file name. It fails closed (SV_FIL101) on a path
+// outside the screenshot area, on traversal and on any extra or missing
+// segment; the raw request text is validated with ValidatePath first.
+func ParseScreenshotPath(raw string) (nodeID, name string, ok bool, e *errors.Error) {
+	norm, ve := ValidatePath(raw, PathInput{Mode: "posix", CaseSensitive: true})
+	if ve != nil {
+		return "", "", false, ve
+	}
+	if !strings.HasPrefix(norm, screenshotAreaPrefix) {
+		return "", "", false, errCode("SV_FIL101", "path is outside the screenshot area")
+	}
+	rest := strings.TrimPrefix(norm, screenshotAreaPrefix)
+	i := strings.IndexByte(rest, '/')
+	if i <= 0 || i == len(rest)-1 {
+		return "", "", false, errCode("SV_FIL101", "screenshot path must be /server/screenshots/<node_id>/<name>")
+	}
+	nodeID, name = rest[:i], rest[i+1:]
+	if !validNodeRefID(nodeID) || !validScreenshotName(name) {
+		return "", "", false, errCode("SV_FIL101", "screenshot path must be /server/screenshots/<node_id>/<name>")
+	}
+	if norm != screenshotAreaPrefix+nodeID+"/"+name {
+		return "", "", false, errCode("SV_FIL101", "screenshot path is not canonical")
+	}
+	return nodeID, name, true, nil
+}
+
+// validScreenshotName requires a single plain file-name segment: no
+// separators, no dot segments.
+func validScreenshotName(name string) bool {
+	if name == "" || name == "." || name == ".." || len(name) > 200 {
+		return false
+	}
+	return !strings.ContainsAny(name, "/\\") && !strings.ContainsRune(name, 0)
+}
+
+// ScreenshotMimeType maps a stored screenshot file name to its image MIME
+// type (extension based; octet-stream when unknown).
+func ScreenshotMimeType(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	}
+	return "application/octet-stream"
+}
+
 // SaveScreenshot stores the actual bytes of a screenshot under the dedicated
 // /server/screenshots/<node_id>/<name> area. The area has its own byte quota
 // (ScreenshotMaxBytes) and LRU capacity (settings.screenshot_max_count +
@@ -43,11 +114,16 @@ func (s *Service) SaveScreenshot(ctx context.Context, nodeID, name string, data 
 	if !validNodeRefID(nodeID) {
 		return ScreenshotMeta{}, errCode("SV_FIL101", "invalid node_id for screenshot path")
 	}
-	norm, e := ValidatePath("/server/screenshots/"+nodeID+"/"+name, PathInput{Mode: "posix"})
+	if !validScreenshotName(name) {
+		return ScreenshotMeta{}, errCode("SV_FIL101", "screenshot name must be a file name")
+	}
+	norm, e := ValidatePath(screenshotAreaPrefix+nodeID+"/"+name, PathInput{Mode: "posix"})
 	if e != nil {
 		return ScreenshotMeta{}, e
 	}
-	if _, _, ok := parentAndBase(norm); !ok {
+	// The normalized path must be exactly the requested one: any rewrite
+	// (extra segment, cleaned separator, trailing dot) is refused.
+	if norm != screenshotAreaPrefix+nodeID+"/"+name {
 		return ScreenshotMeta{}, errCode("SV_FIL101", "screenshot name must be a file name")
 	}
 	if int64(len(data)) > s.shotMax {
@@ -118,6 +194,10 @@ func (s *Service) TouchScreenshot(nodeID, sha string) *errors.Error {
 	return nil
 }
 
+// ScreenshotByteQuota returns the dedicated screenshot-area byte quota
+// (ScreenshotMaxBytes).
+func (s *Service) ScreenshotByteQuota() int64 { return s.shotMax }
+
 // ScreenshotList returns every stored screenshot metadata, newest access
 // first. It is a domain-level helper (no Console/MCP exposure in PR-13).
 func (s *Service) ScreenshotList(ctx context.Context) ([]ScreenshotMeta, *errors.Error) {
@@ -144,6 +224,136 @@ func (s *Service) PruneScreenshots(ctx context.Context) {
 	}
 	defer func() { _ = root.Close() }()
 	s.pruneScreenshots(root, s.settings(ctx), s.nowUnix())
+}
+
+// ScreenshotByNodeSHA returns the metadata of the stored screenshot with the
+// given content digest under nodeID (found=false when none exists).
+func (s *Service) ScreenshotByNodeSHA(ctx context.Context, nodeID, sha string) (ScreenshotMeta, bool, *errors.Error) {
+	if !validNodeRefID(nodeID) || !validSHA256Hex(sha) {
+		return ScreenshotMeta{}, false, errCode("SV_FIL101", "invalid screenshot reference")
+	}
+	root, rerr := s.screenshotRoot()
+	if rerr != nil {
+		return ScreenshotMeta{}, false, internalErr("files: open screenshot area failed")
+	}
+	defer func() { _ = root.Close() }()
+	m, ok := readScreenshotMeta(root, nodeID+"/"+sha+".json")
+	if !ok || !validScreenshotName(m.Name) {
+		return ScreenshotMeta{}, false, nil
+	}
+	return m, true, nil
+}
+
+// ScreenshotByName returns the metadata of the stored screenshot with the
+// given file name under nodeID.
+func (s *Service) ScreenshotByName(ctx context.Context, nodeID, name string) (ScreenshotMeta, bool, *errors.Error) {
+	if !validNodeRefID(nodeID) || !validScreenshotName(name) {
+		return ScreenshotMeta{}, false, errCode("SV_FIL101", "invalid screenshot reference")
+	}
+	root, rerr := s.screenshotRoot()
+	if rerr != nil {
+		return ScreenshotMeta{}, false, internalErr("files: open screenshot area failed")
+	}
+	defer func() { _ = root.Close() }()
+	for _, m := range listScreenshots(root) {
+		if m.NodeID == nodeID && m.Name == name {
+			return m, true, nil
+		}
+	}
+	return ScreenshotMeta{}, false, nil
+}
+
+// ScreenshotListForNode returns the stored screenshots of one node, newest
+// access first.
+func (s *Service) ScreenshotListForNode(ctx context.Context, nodeID string) ([]ScreenshotMeta, *errors.Error) {
+	if !validNodeRefID(nodeID) {
+		return nil, errCode("SV_FIL101", "invalid screenshot reference")
+	}
+	root, rerr := s.screenshotRoot()
+	if rerr != nil {
+		return nil, internalErr("files: open screenshot area failed")
+	}
+	defer func() { _ = root.Close() }()
+	var out []ScreenshotMeta
+	for _, m := range listScreenshots(root) {
+		if m.NodeID == nodeID {
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastAccessedAt != out[j].LastAccessedAt {
+			return out[i].LastAccessedAt > out[j].LastAccessedAt
+		}
+		return out[i].SHA256 < out[j].SHA256
+	})
+	return out, nil
+}
+
+// ReadScreenshot returns the stored bytes and metadata of a screenshot. The
+// access updates the LRU timestamp (best effort). A missing screenshot is
+// SV_FIL301.
+func (s *Service) ReadScreenshot(ctx context.Context, nodeID, sha string) ([]byte, ScreenshotMeta, *errors.Error) {
+	if !validNodeRefID(nodeID) || !validSHA256Hex(sha) {
+		return nil, ScreenshotMeta{}, errCode("SV_FIL101", "invalid screenshot reference")
+	}
+	root, rerr := s.screenshotRoot()
+	if rerr != nil {
+		return nil, ScreenshotMeta{}, internalErr("files: open screenshot area failed")
+	}
+	defer func() { _ = root.Close() }()
+	meta, ok := readScreenshotMeta(root, nodeID+"/"+sha+".json")
+	if !ok {
+		return nil, ScreenshotMeta{}, errCode("SV_FIL301", "screenshot does not exist")
+	}
+	data, rerr := root.ReadFile(nodeID + "/" + sha + ".bin")
+	if rerr != nil || sha256Hex(data) != sha {
+		return nil, ScreenshotMeta{}, errCode("SV_FIL301", "screenshot does not exist")
+	}
+	meta.LastAccessedAt = s.nowUnix()
+	_ = writeScreenshotMeta(root, nodeID+"/"+sha+".json", meta)
+	return data, meta, nil
+}
+
+// DeleteScreenshot removes one stored screenshot (bytes and metadata).
+// found=false means no such screenshot exists.
+func (s *Service) DeleteScreenshot(ctx context.Context, nodeID, sha string) (ScreenshotMeta, bool, *errors.Error) {
+	if !validNodeRefID(nodeID) || !validSHA256Hex(sha) {
+		return ScreenshotMeta{}, false, errCode("SV_FIL101", "invalid screenshot reference")
+	}
+	root, rerr := s.screenshotRoot()
+	if rerr != nil {
+		return ScreenshotMeta{}, false, internalErr("files: open screenshot area failed")
+	}
+	defer func() { _ = root.Close() }()
+	meta, ok := readScreenshotMeta(root, nodeID+"/"+sha+".json")
+	if !ok {
+		return ScreenshotMeta{}, false, nil
+	}
+	if err := root.Remove(nodeID + "/" + sha + ".bin"); err != nil && !os.IsNotExist(err) {
+		return ScreenshotMeta{}, false, internalErr("files: delete screenshot failed")
+	}
+	if err := root.Remove(nodeID + "/" + sha + ".json"); err != nil && !os.IsNotExist(err) {
+		return ScreenshotMeta{}, false, internalErr("files: delete screenshot metadata failed")
+	}
+	return meta, true, nil
+}
+
+// openScreenshotFile opens the stored bytes of a screenshot for streaming
+// reads (DAV). The path is built only from validated identifiers.
+func (s *Service) openScreenshotFile(nodeID, sha string) (io.ReadCloser, *errors.Error) {
+	if !validNodeRefID(nodeID) || !validSHA256Hex(sha) {
+		return nil, errCode("SV_FIL101", "invalid screenshot reference")
+	}
+	root, rerr := s.screenshotRoot()
+	if rerr != nil {
+		return nil, internalErr("files: open screenshot area failed")
+	}
+	f, oerr := root.Open(nodeID + "/" + sha + ".bin")
+	_ = root.Close()
+	if oerr != nil {
+		return nil, errCode("SV_FIL301", "screenshot does not exist")
+	}
+	return f, nil
 }
 
 func (s *Service) screenshotUsage() screenshotUsageInfo {

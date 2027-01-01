@@ -159,6 +159,10 @@ type JobView struct {
 	// ServerTruncated is recorded when event storage was head-dropped (owned by
 	// the Server; never written into result.truncated).
 	ServerTruncated bool `json:"server_truncated,omitempty"`
+	// ScreenshotPath is the stored /server/screenshots/<node_id>/<name> path of
+	// a finished std.desktop.screenshot job (set by the core result hook; never
+	// stored in the database and never part of the Node result JSON).
+	ScreenshotPath string `json:"screenshot_path,omitempty"`
 }
 
 // View converts a stored job to its Console document (canonical stored values

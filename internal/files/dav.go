@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -71,6 +72,10 @@ type DAVEntry struct {
 	ETag     string
 	// NodeID is non-empty for every entry below /nodes/.
 	NodeID string
+	// screenshotNode is set for entries of the /server/screenshots area so
+	// DAVOpen streams them from the screenshot store instead of the CAS
+	// blobs (which never hold screenshot bytes).
+	screenshotNode string
 }
 
 type nodeCacheEntry struct {
@@ -166,7 +171,101 @@ func (s *Service) DAVStat(ctx context.Context, vpath string) (DAVEntry, bool, *e
 	}
 }
 
+func (s *Service) davScreenshotStat(ctx context.Context, vpath string) (DAVEntry, bool, *errors.Error) {
+	if vpath == ScreenshotAreaPath {
+		metas, e := s.ScreenshotList(ctx)
+		if e != nil {
+			return DAVEntry{}, false, e
+		}
+		if len(metas) == 0 {
+			return DAVEntry{}, false, nil
+		}
+		return DAVEntry{Path: ScreenshotAreaPath, Name: "screenshots", IsDir: true}, true, nil
+	}
+	if !strings.HasPrefix(vpath, screenshotAreaPrefix) {
+		return DAVEntry{}, false, nil
+	}
+	rest := strings.TrimPrefix(vpath, screenshotAreaPrefix)
+	i := strings.IndexByte(rest, '/')
+	if i < 0 {
+		// /server/screenshots/<node_id>
+		if !validNodeRefID(rest) {
+			return DAVEntry{}, false, nil
+		}
+		metas, e := s.ScreenshotListForNode(ctx, rest)
+		if e != nil {
+			return DAVEntry{}, false, e
+		}
+		if len(metas) == 0 {
+			return DAVEntry{}, false, nil
+		}
+		return DAVEntry{Path: ScreenshotAreaPath + "/" + rest, Name: rest, IsDir: true}, true, nil
+	}
+	nodeID, name := rest[:i], rest[i+1:]
+	if !validNodeRefID(nodeID) || !validScreenshotName(name) {
+		return DAVEntry{}, false, nil
+	}
+	meta, found, e := s.ScreenshotByName(ctx, nodeID, name)
+	if e != nil {
+		return DAVEntry{}, false, e
+	}
+	if !found {
+		return DAVEntry{}, false, nil
+	}
+	return screenshotDAVEntry(meta), true, nil
+}
+
+func screenshotDAVEntry(m ScreenshotMeta) DAVEntry {
+	return DAVEntry{
+		Path: ScreenshotPublicPath(m), Name: m.Name, IsDir: false, Size: m.Size,
+		ModTime: m.CreatedAt, MimeType: ScreenshotMimeType(m.Name), SHA256: m.SHA256,
+		ETag: `"` + m.SHA256 + `"`, screenshotNode: m.NodeID,
+	}
+}
+
+func (s *Service) davScreenshotList(ctx context.Context, vpath string) ([]DAVEntry, bool, *errors.Error) {
+	if vpath == ScreenshotAreaPath {
+		metas, e := s.ScreenshotList(ctx)
+		if e != nil {
+			return nil, false, e
+		}
+		if len(metas) == 0 {
+			return nil, false, nil
+		}
+		seen := map[string]bool{}
+		out := make([]DAVEntry, 0, len(metas))
+		for _, m := range metas {
+			if m.NodeID == "" || seen[m.NodeID] {
+				continue
+			}
+			seen[m.NodeID] = true
+			out = append(out, DAVEntry{Path: ScreenshotAreaPath + "/" + m.NodeID, Name: m.NodeID, IsDir: true})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+		return out, true, nil
+	}
+	rest := strings.TrimPrefix(vpath, screenshotAreaPrefix)
+	if rest == "" || strings.Contains(rest, "/") || !validNodeRefID(rest) {
+		return nil, false, nil
+	}
+	metas, e := s.ScreenshotListForNode(ctx, rest)
+	if e != nil {
+		return nil, false, e
+	}
+	if len(metas) == 0 {
+		return nil, false, nil
+	}
+	out := make([]DAVEntry, 0, len(metas))
+	for _, m := range metas {
+		out = append(out, screenshotDAVEntry(m))
+	}
+	return out, true, nil
+}
+
 func (s *Service) davServerStat(ctx context.Context, vpath string) (DAVEntry, bool, *errors.Error) {
+	if IsScreenshotAreaPath(vpath) {
+		return s.davScreenshotStat(ctx, vpath)
+	}
 	folder, name, ok := parentAndBase(vpath)
 	var out DAVEntry
 	found := false
@@ -334,6 +433,9 @@ func (s *Service) DAVList(ctx context.Context, vpath string) ([]DAVEntry, bool, 
 }
 
 func (s *Service) davServerList(ctx context.Context, vpath string, isRoot bool) ([]DAVEntry, bool, *errors.Error) {
+	if IsScreenshotAreaPath(vpath) {
+		return s.davScreenshotList(ctx, vpath)
+	}
 	var folders []string
 	var files []File
 	exists := isRoot
@@ -401,6 +503,13 @@ func (s *Service) davServerList(ctx context.Context, vpath string, isRoot bool) 
 			Path: f.Path, Name: f.Name, IsDir: false, Size: f.Size, ModTime: f.UpdatedAt,
 			MimeType: f.MimeType, SHA256: f.BlobSHA256, ETag: f.ETag(),
 		})
+	}
+	if isRoot {
+		// The dedicated screenshot area appears under /server only while at
+		// least one screenshot exists (an empty area is not advertised).
+		if metas, me := s.ScreenshotList(ctx); me == nil && len(metas) > 0 {
+			out = append(out, DAVEntry{Path: ScreenshotAreaPath, Name: "screenshots", IsDir: true})
+		}
 	}
 	return out, true, nil
 }
@@ -539,6 +648,9 @@ func nodeEntryToDAV(childPath string, ne NodeEntry, nodeID string) DAVEntry {
 func (s *Service) DAVOpen(ctx context.Context, entry DAVEntry) (io.ReadCloser, *errors.Error) {
 	if entry.IsDir {
 		return nil, errCode("SV_FIL301", "entry is a collection")
+	}
+	if entry.screenshotNode != "" {
+		return s.openScreenshotFile(entry.screenshotNode, entry.SHA256)
 	}
 	if entry.NodeID != "" {
 		if s.nodeFS == nil {

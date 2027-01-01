@@ -44,7 +44,14 @@ func (a *App) ListJobs(ctx context.Context, state, nodeID, principalID string, l
 	if e := a.requireJobs(); e != nil {
 		return nil, e
 	}
-	return a.jobs.List(ctx, jobs.JobFilter{State: state, NodeID: nodeID, PrincipalID: principalID, Limit: limit})
+	views, e := a.jobs.List(ctx, jobs.JobFilter{State: state, NodeID: nodeID, PrincipalID: principalID, Limit: limit})
+	if e != nil {
+		return nil, e
+	}
+	for i := range views {
+		a.extendJobView(ctx, &views[i])
+	}
+	return views, nil
 }
 
 // GetJob returns one job (Console GET /console/v0/jobs/{id}).
@@ -52,7 +59,12 @@ func (a *App) GetJob(ctx context.Context, id string) (*jobs.JobView, *errors.Err
 	if e := a.requireJobs(); e != nil {
 		return nil, e
 	}
-	return a.jobs.Job(ctx, id)
+	v, e := a.jobs.Job(ctx, id)
+	if e != nil {
+		return nil, e
+	}
+	a.extendJobView(ctx, v)
+	return v, nil
 }
 
 // CancelJob cancels a job (Console POST /console/v0/jobs/{id}/cancel).
