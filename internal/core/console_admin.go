@@ -70,6 +70,10 @@ type App struct {
 	files      *files.Service
 	events     *events.Service
 	board      *board.Service
+
+	// nodeEdits holds the pending Server-side continuations of file_edit on
+	// Node paths (PR-D1, in-process only).
+	nodeEdits *nodeEditRegistry
 }
 
 // New builds an App. It fails with CO_CFG101 when a required service is nil.
@@ -91,7 +95,7 @@ func New(opts Options) (*App, error) {
 	if auditor == nil {
 		auditor = audit.NewRecorder(clock)
 	}
-	return &App{
+	app := &App{
 		oauth:       opts.OAuth,
 		principals:  opts.Principals,
 		consoleauth: opts.ConsoleAuth,
@@ -108,7 +112,14 @@ func New(opts Options) (*App, error) {
 		files:       opts.Files,
 		events:      opts.Events,
 		board:       opts.Board,
-	}, nil
+		nodeEdits:   &nodeEditRegistry{pending: map[string]nodeFileEdit{}},
+	}
+	if app.jobs != nil {
+		// PR-D1: resume a pending Node file_edit after its std.fs.read job
+		// result is accepted (std.fs.read -> Server diff -> std.fs.write).
+		app.jobs.SetResultHook(app.onJobResult)
+	}
+	return app, nil
 }
 
 // OAuth returns the wired OAuth domain service (lookups the Console API and

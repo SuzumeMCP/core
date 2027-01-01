@@ -349,6 +349,7 @@ func (s *Service) Result(ctx context.Context, nodeID, jobID string, raw []byte) 
 		return pe
 	}
 	now := s.nowUnix()
+	applied := false
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
 		j, found, gerr := txGetJob(ctx, tx, jobID)
 		if gerr != nil {
@@ -389,6 +390,7 @@ func (s *Service) Result(ctx context.Context, nodeID, jobID string, raw []byte) 
 			nullStr(parsed.errorCode), now, framesSent, framesSent, lastFrame, lastFrame, j.ID); uerr != nil {
 			return uerr
 		}
+		applied = true
 		if err := txReleaseLock(ctx, tx, j.ID); err != nil {
 			return err
 		}
@@ -408,6 +410,11 @@ func (s *Service) Result(ctx context.Context, nodeID, jobID string, raw []byte) 
 			return e
 		}
 		return jobErr("NP_SYS803", "result persistence failed")
+	}
+	// A newly accepted result is announced to the optional result hook after
+	// the transaction committed (PR-D1: Server-side file_edit continuation).
+	if applied {
+		s.notifyResult(ctx, nodeID, jobID, parsed.state)
 	}
 	return nil
 }

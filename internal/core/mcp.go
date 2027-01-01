@@ -136,6 +136,7 @@ var auditPlainKeys = map[string]bool{
 	"after": true, "stream_epoch": true, "status": true, "idempotency_key": true,
 	"model": true, "urgency": true, "folder": true, "sha256": true,
 	"ttl_sec": true, "max_hits": true, "command_category": true,
+	"line_start": true, "line_count": true, "encoding": true, "charset_hint": true, "mime_type": true,
 }
 
 // redactMCPArgs prepares tool arguments for the audit detail: secret-looking
@@ -1227,7 +1228,43 @@ func (a *App) mcpFileRead(ctx context.Context, principalID string, args map[stri
 	}
 	offset, hasOff := mcpInt(args, "offset")
 	length, hasLen := mcpInt(args, "length")
+	lineStart, hasLineStart := mcpInt(args, "line_start")
+	lineCount, hasLineCount := mcpInt(args, "line_count")
+	lineMode := hasLineStart || hasLineCount
+	enc, ee := files.ParseContentEncoding(mcpStr(args, "encoding"))
+	if ee != nil {
+		return nil, ee
+	}
+	// Argument validation (PR-D1): line ranges and byte ranges are mutually
+	// exclusive and every boundary is rejected with SV_REQ102, never clamped.
+	if hasOff && offset < 0 {
+		return nil, errors.New("SV_REQ102").WithDetail("offset must be >= 0")
+	}
+	if hasLen && length < 1 {
+		return nil, errors.New("SV_REQ102").WithDetail("length must be >= 1")
+	}
+	if lineMode && (hasOff || hasLen) {
+		return nil, errors.New("SV_REQ102").WithDetail("line_start/line_count cannot be combined with offset/length")
+	}
+	if hasLineStart && lineStart < 1 {
+		return nil, errors.New("SV_REQ102").WithDetail("line_start must be >= 1")
+	}
+	if hasLineCount && lineCount < 1 {
+		return nil, errors.New("SV_REQ102").WithDetail("line_count must be >= 1")
+	}
+	if lineMode && enc == files.EncodingBase64 {
+		return nil, errors.New("SV_REQ102").WithDetail("line_start/line_count cannot be combined with encoding=base64")
+	}
 	if t.Node {
+		// Node paths keep the existing job contract (std.fs.read via
+		// jobs.Enqueue -> {status, job}). The Server can only slice lines or
+		// transcode after the Node delivers /content, which this release does
+		// not await synchronously, so those arguments are refused explicitly
+		// instead of being silently ignored. encoding=base64 is raw byte
+		// passthrough and needs no Server-side conversion.
+		if lineMode || enc.IsText() {
+			return nil, errors.New("SV_REQ102").WithDetail("line_start/line_count and text encodings are not available for Node paths in this release; use offset/length or encoding=base64")
+		}
 		opArgs := t.pathRef()
 		if hasOff {
 			opArgs["offset"] = offset
@@ -1247,48 +1284,91 @@ func (a *App) mcpFileRead(ctx context.Context, principalID string, args map[stri
 	if !found {
 		return nil, errors.New("SV_FIL301").WithDetail("file does not exist")
 	}
-	if offset < 0 {
-		offset = 0
+	if lineMode {
+		return a.mcpFileReadLines(ctx, latest, lineStart, hasLineStart, lineCount, hasLineCount, enc)
 	}
 	const maxReadWindow int64 = 8 << 20
-	maxBytes := int64(1 << 20)
-	if hasLen && length > 0 {
-		if offset < maxReadWindow {
-			maxBytes = offset + length
-			if maxBytes > maxReadWindow {
-				maxBytes = maxReadWindow
-			}
-		} else {
-			maxBytes = 1
+	window := int64(1 << 20)
+	if hasLen {
+		window = length
+	}
+	if offset > latest.Size {
+		offset = latest.Size
+	}
+	if offset+window > maxReadWindow {
+		window = maxReadWindow - offset
+	}
+	var slice []byte
+	if window > 0 {
+		var re *errors.Error
+		slice, _, re = a.files.ReadRange(ctx, latest.ID, offset, window)
+		if re != nil {
+			return nil, re
 		}
-	} else if latest.Size > 0 && latest.Size < maxBytes {
-		maxBytes = latest.Size
-	}
-	if maxBytes <= 0 {
-		maxBytes = 1
-	}
-	data, _, re := a.files.ReadFile(ctx, latest.ID, maxBytes)
-	if re != nil {
-		return nil, re
-	}
-	if offset > int64(len(data)) {
-		offset = int64(len(data))
-	}
-	slice := data[offset:]
-	if hasLen && length >= 0 && int64(len(slice)) > length {
-		slice = slice[:length]
 	}
 	out := map[string]any{
 		"path": latest.Path, "file_id": latest.ID, "size": latest.Size, "mime_type": latest.MimeType,
 		"sha256": latest.BlobSHA256, "offset": offset, "length": len(slice),
 		"eof": offset+int64(len(slice)) >= latest.Size,
 	}
-	if utf8.Valid(slice) {
-		out["content"] = string(slice)
-	} else {
+	switch {
+	case enc == files.EncodingDefault:
+		if utf8.Valid(slice) {
+			out["content"] = string(slice)
+		} else {
+			out["content_base64"] = base64.StdEncoding.EncodeToString(slice)
+		}
+	case enc == files.EncodingBase64:
+		// Raw byte passthrough: no conversion.
+		out["encoding"] = string(files.EncodingBase64)
 		out["content_base64"] = base64.StdEncoding.EncodeToString(slice)
+	default:
+		text, de := files.DecodeContentToText(slice, enc)
+		if de != nil {
+			return nil, de
+		}
+		out["encoding"] = string(enc)
+		out["content"] = string(text)
 	}
 	return out, nil
+}
+
+// mcpFileReadLines implements the line-range form of file_read on a /server
+// file: the whole file is strictly decoded into UTF-8 text (explicit encoding
+// or charset detection) and lines [line_start, line_start+line_count) are
+// returned. Each line keeps its terminating newline exactly as stored.
+func (a *App) mcpFileReadLines(ctx context.Context, latest files.File, lineStart int64, hasLineStart bool,
+	lineCount int64, hasLineCount bool, enc files.ContentEncoding) (any, *errors.Error) {
+	const maxLineReadBytes int64 = 8 << 20
+	if latest.Size > maxLineReadBytes {
+		return nil, errors.New("SV_REQ501").WithDetail("file is too large for a line-based read (8 MiB limit); use offset/length")
+	}
+	data, _, re := a.files.ReadFile(ctx, latest.ID, latest.Size)
+	if re != nil {
+		return nil, re
+	}
+	if enc == files.EncodingDefault {
+		detected, ok := files.ContentEncodingOf(files.DetectCharset(data))
+		if !ok {
+			return nil, errors.New("NP_ENC402").WithDetail("content is not decodable text; use encoding=base64 for raw bytes")
+		}
+		enc = detected
+	}
+	text, de := files.DecodeContentToText(data, enc)
+	if de != nil {
+		return nil, de
+	}
+	start := 1
+	if hasLineStart {
+		start = int(lineStart)
+	}
+	ls := files.SliceLines(text, start, int(lineCount), hasLineCount)
+	return map[string]any{
+		"path": latest.Path, "file_id": latest.ID, "size": latest.Size, "mime_type": latest.MimeType,
+		"sha256": latest.BlobSHA256, "encoding": string(enc),
+		"line_start": start, "line_count": ls.LineCount, "total_lines": ls.Total, "eof": ls.EOF,
+		"content": string(ls.Content),
+	}, nil
 }
 
 func (a *App) mcpFileWrite(ctx context.Context, principalID string, args map[string]any) (any, *errors.Error) {
@@ -1304,11 +1384,31 @@ func (a *App) mcpFileWrite(ctx context.Context, principalID string, args map[str
 	if mode == "" {
 		mode = "overwrite"
 	}
+	enc, ee := files.ParseContentEncoding(mcpStr(args, "encoding"))
+	if ee != nil {
+		return nil, ee
+	}
+	if mode == "append" && enc != files.EncodingDefault {
+		// Append keeps the existing file's charset (CRLF and BOM included);
+		// an explicit encoding would double-encode it.
+		return nil, errors.New("SV_REQ102").WithDetail("encoding cannot be combined with mode=append")
+	}
 	if t.Node {
-		sum := sha256.Sum256([]byte(content))
+		// The stored bytes depend on the encoding: base64 content is decoded
+		// to raw bytes, text encodings are encoded into the charset (strict:
+		// NP_ENC402 on an unrepresentable rune).
+		payload, pe := files.DecodeContentBytes(content, enc)
+		if pe != nil {
+			return nil, pe
+		}
+		sum := sha256.Sum256(payload)
 		mime := strings.TrimSpace(mcpStr(args, "mime_type"))
 		if mime == "" {
-			mime = "application/octet-stream"
+			if enc.IsText() {
+				mime = "text/plain; charset=" + enc.IANA()
+			} else {
+				mime = "application/octet-stream"
+			}
 		}
 		opArgs := t.pathRef()
 		switch mode {
@@ -1324,8 +1424,11 @@ func (a *App) mcpFileWrite(ctx context.Context, principalID string, args map[str
 			opArgs["if_match"] = im
 		}
 		opArgs["content"] = map[string]any{
-			"direction": "upload", "size": len(content),
+			"direction": "upload", "size": len(payload),
 			"sha256": hex.EncodeToString(sum[:]), "mime_type": mime,
+		}
+		if enc.IsText() {
+			opArgs["charset_hint"] = enc.IANA()
 		}
 		return a.mcpEnqueueNodeOp(ctx, principalID, "file_write", t.NodeID, "std.fs.write", opArgs, mcpStr(args, "idempotency_key"), 0, false, nil, nil)
 	}
@@ -1347,9 +1450,17 @@ func (a *App) mcpFileWrite(ctx context.Context, principalID string, args map[str
 		default:
 			return nil, errors.New("MC_TOL101").WithDetail("mode must be create, overwrite or append")
 		}
+		payload, pe := files.DecodeContentBytes(content, enc)
+		if pe != nil {
+			return nil, pe
+		}
+		mime := strings.TrimSpace(mcpStr(args, "mime_type"))
+		if mime == "" && enc.IsText() {
+			mime = "text/plain; charset=" + enc.IANA()
+		}
 		in := files.WriteInput{
-			PrincipalID: principalID, Path: norm, Content: []byte(content),
-			IfMatch: strings.TrimSpace(mcpStr(args, "if_match")), MimeType: mcpStr(args, "mime_type"),
+			PrincipalID: principalID, Path: norm, Content: payload,
+			IfMatch: strings.TrimSpace(mcpStr(args, "if_match")), MimeType: mime,
 			Append: mode == "append", Mode: authz.PathModePOSIX, CaseSensitive: true,
 		}
 		return a.files.WriteFile(ctx, in)
@@ -1369,18 +1480,38 @@ func (a *App) mcpFileEdit(ctx context.Context, principalID string, args map[stri
 	if oldStr == "" {
 		return nil, errors.New("MC_TOL101").WithDetail("old_string must not be empty")
 	}
+	enc, ee := files.ParseContentEncoding(mcpStr(args, "encoding"))
+	if ee != nil {
+		return nil, ee
+	}
 	if t.Node {
-		sum := sha256.Sum256([]byte(newStr))
-		opArgs := t.pathRef()
-		opArgs["if_mode"] = "if_match"
-		if im := strings.TrimSpace(mcpStr(args, "if_match")); im != "" {
-			opArgs["if_match"] = im
+		// PR-D1: Node file_edit follows std.fs.read -> Server-side diff ->
+		// std.fs.write + if_match. Phase 1 enqueues the std.fs.read job with a
+		// download content descriptor; the pending edit is resumed by the jobs
+		// result hook once the Node delivers the content (ApplyNodeFileEdit).
+		req := NodeFileEditInput{
+			OldString: oldStr, NewString: newStr, Encoding: string(enc),
+			IfMatch:        strings.TrimSpace(mcpStr(args, "if_match")),
+			IdempotencyKey: strings.TrimSpace(mcpStr(args, "idempotency_key")),
 		}
-		opArgs["content"] = map[string]any{
-			"direction": "upload", "size": len(newStr),
-			"sha256": hex.EncodeToString(sum[:]), "mime_type": "text/plain; charset=utf-8",
+		readArgs := t.pathRef()
+		readArgs["content"] = map[string]any{"direction": "download"}
+		res, re := a.mcpEnqueueNodeOp(ctx, principalID, "file_edit", t.NodeID, "std.fs.read", readArgs, req.IdempotencyKey, 0, false, nil, nil)
+		if re != nil {
+			return nil, re
 		}
-		return a.mcpEnqueueNodeOp(ctx, principalID, "file_edit", t.NodeID, "std.fs.write", opArgs, mcpStr(args, "idempotency_key"), 0, false, nil, nil)
+		enq, ok := res.(*jobs.EnqueueResult)
+		if !ok || enq == nil {
+			return res, nil
+		}
+		a.registerNodeFileEdit(enq.Job.ID, nodeFileEdit{
+			PrincipalID: principalID, NodeID: t.NodeID, OldString: oldStr, NewString: newStr,
+			Encoding: enc, IfMatch: req.IfMatch, IdempotencyKey: req.IdempotencyKey,
+		})
+		return &NodeFileEditPhase{
+			Status: enq.Status, Job: enq.Job, Approval: enq.Approval, Phase: "read",
+			FollowUp: "the Server applies the diff after the read result and enqueues std.fs.write with if_match",
+		}, nil
 	}
 	return a.mcpWithIdem(ctx, principalID, "file_edit", args, func() (any, *errors.Error) {
 		if e := a.mcpServerFileAuth(ctx, principalID, "server_file.write", t.Raw, "std.fs.write"); e != nil {
@@ -1407,15 +1538,12 @@ func (a *App) mcpFileEdit(ctx context.Context, principalID string, args map[stri
 		if re != nil {
 			return nil, re
 		}
-		if !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
-			return nil, errors.New("MC_TOL401").WithDetail("binary files cannot be edited inline")
+		updated, ae := applyFileEdit(data, oldStr, newStr, enc)
+		if ae != nil {
+			return nil, ae
 		}
-		if strings.Count(string(data), oldStr) != 1 {
-			return nil, errors.New("MC_TOL401").WithDetail("old_string must match exactly one occurrence")
-		}
-		updated := strings.Replace(string(data), oldStr, newStr, 1)
 		return a.files.WriteFile(ctx, files.WriteInput{
-			PrincipalID: principalID, Path: norm, Content: []byte(updated),
+			PrincipalID: principalID, Path: norm, Content: updated,
 			IfMatch: latest.BlobSHA256, MimeType: latest.MimeType,
 			Mode: authz.PathModePOSIX, CaseSensitive: true,
 		})

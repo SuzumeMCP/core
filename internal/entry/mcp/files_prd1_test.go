@@ -1,0 +1,695 @@
+package mcpentry
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/SuzumeMCP/server/internal/core"
+	"github.com/SuzumeMCP/server/internal/files"
+	"github.com/SuzumeMCP/server/internal/jobs"
+)
+
+// prd1Read calls file_read and decodes the tool result JSON.
+func prd1Read(t *testing.T, e *mcpEnv, args map[string]any) map[string]any {
+	t.Helper()
+	rec, env := e.modernCall("ai_1", "file_read", args, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("file_read %v: %d %s", args, rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	parseToolJSON(t, env, &out)
+	return out
+}
+
+// prd1Seed writes raw bytes directly through the files domain.
+func prd1Seed(t *testing.T, e *mcpEnv, path string, content []byte, mime string) {
+	t.Helper()
+	if _, fe := e.core.Files().WriteFile(e.ctx, files.WriteInput{
+		PrincipalID: "ai_1", Path: path, Content: content, MimeType: mime,
+		Mode: "posix", CaseSensitive: true,
+	}); fe != nil {
+		t.Fatalf("seed %s: %v", path, fe)
+	}
+}
+
+// TestFileReadLineSlicing covers PR-D1 line_start/line_count boundaries and the
+// exclusivity with offset/length (400 SV_REQ102).
+func TestFileReadLineSlicing(t *testing.T) {
+	e := newMCPEnv(t)
+	prd1Seed(t, e, "/server/docs/lines.txt", []byte("l1\nl2\nl3\n"), "text/plain; charset=utf-8")
+	prd1Seed(t, e, "/server/docs/noeol.txt", []byte("a\nb"), "text/plain; charset=utf-8")
+
+	// line_start=1 with no count -> the whole file.
+	out := prd1Read(t, e, map[string]any{"path": "/server/docs/lines.txt", "line_start": 1})
+	if out["content"] != "l1\nl2\nl3\n" || out["line_start"] != float64(1) || out["line_count"] != float64(3) ||
+		out["total_lines"] != float64(3) || out["eof"] != true || out["encoding"] != "utf8" {
+		t.Fatalf("line_start=1 = %v", out)
+	}
+	// First line only.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/lines.txt", "line_start": 1, "line_count": 1})
+	if out["content"] != "l1\n" || out["line_count"] != float64(1) || out["eof"] != false {
+		t.Fatalf("line_start=1 count=1 = %v", out)
+	}
+	// Last line.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/lines.txt", "line_start": 3})
+	if out["content"] != "l3\n" || out["line_count"] != float64(1) || out["eof"] != true || out["total_lines"] != float64(3) {
+		t.Fatalf("last line = %v", out)
+	}
+	// Count past the end is clamped to the last line.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/lines.txt", "line_start": 2, "line_count": 9})
+	if out["content"] != "l2\nl3\n" || out["line_count"] != float64(2) || out["eof"] != true {
+		t.Fatalf("count past end = %v", out)
+	}
+	// line_count without line_start starts at line 1.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/lines.txt", "line_count": 2})
+	if out["content"] != "l1\nl2\n" || out["line_start"] != float64(1) || out["eof"] != false {
+		t.Fatalf("line_count only = %v", out)
+	}
+	// Out of range: empty content, zero lines, eof.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/lines.txt", "line_start": 4})
+	if out["content"] != "" || out["line_count"] != float64(0) || out["eof"] != true || out["total_lines"] != float64(3) {
+		t.Fatalf("out of range = %v", out)
+	}
+	// A file without a trailing newline: the last line still counts.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/noeol.txt", "line_start": 2})
+	if out["content"] != "b" || out["total_lines"] != float64(2) || out["eof"] != true {
+		t.Fatalf("no trailing newline = %v", out)
+	}
+
+	// Boundary violations -> result.isError with SV_REQ102.
+	bad := []map[string]any{
+		{"path": "/server/docs/lines.txt", "line_start": 0},
+		{"path": "/server/docs/lines.txt", "line_start": -1},
+		{"path": "/server/docs/lines.txt", "line_count": 0},
+		{"path": "/server/docs/lines.txt", "line_count": -5},
+		{"path": "/server/docs/lines.txt", "line_start": 0, "line_count": 1},
+		{"path": "/server/docs/lines.txt", "line_start": 1, "offset": 0},
+		{"path": "/server/docs/lines.txt", "line_start": 1, "length": 2},
+		{"path": "/server/docs/lines.txt", "line_count": 1, "offset": 0},
+		{"path": "/server/docs/lines.txt", "line_count": 1, "length": 2},
+		{"path": "/server/docs/lines.txt", "line_start": 1, "encoding": "base64"},
+	}
+	for _, args := range bad {
+		_, env := e.modernCall("ai_1", "file_read", args, nil)
+		if code := toolErrorCode(t, env); code != "SV_REQ102" {
+			t.Fatalf("file_read %v = %s, want SV_REQ102", args, code)
+		}
+	}
+	// The core use case rejects the same boundaries even when called directly
+	// (bypassing the JSON-RPC layer).
+	coreBad := []struct {
+		args map[string]any
+		code string
+	}{
+		{map[string]any{"path": "/server/docs/lines.txt", "line_start": 0}, "SV_REQ102"},
+		{map[string]any{"path": "/server/docs/lines.txt", "line_start": -4}, "SV_REQ102"},
+		{map[string]any{"path": "/server/docs/lines.txt", "line_start": 1, "offset": 0}, "SV_REQ102"},
+		{map[string]any{"path": "/server/docs/lines.txt", "line_start": 1, "length": 2}, "SV_REQ102"},
+		{map[string]any{"path": "/server/docs/lines.txt", "offset": -1}, "SV_REQ102"},
+		{map[string]any{"path": "/server/docs/lines.txt", "length": 0}, "SV_REQ102"},
+		{map[string]any{"path": "/server/docs/lines.txt", "encoding": "latin1"}, "NP_ENC401"},
+	}
+	for _, tc := range coreBad {
+		_, ee := e.core.MCPCallTool(context.Background(), "ai_1", "file_read", tc.args)
+		if ee == nil || ee.Code != tc.code {
+			t.Fatalf("core file_read %v = %v, want %s", tc.args, ee, tc.code)
+		}
+	}
+	// Byte-range reads are unchanged (offset/length still work).
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/lines.txt", "offset": 3, "length": 2})
+	if out["content"] != "l2" || out["offset"] != float64(3) || out["length"] != float64(2) || out["eof"] != false {
+		t.Fatalf("byte range = %v", out)
+	}
+}
+
+// TestFileReadEncoding covers explicit content encodings, NP_ENC401/402 and
+// base64 raw passthrough.
+func TestFileReadEncoding(t *testing.T) {
+	e := newMCPEnv(t)
+	cp932Text := "こんにちは\n二行目\n"
+	cp932Data, ee := files.EncodeContentFromText([]byte(cp932Text), files.EncodingCP932)
+	if ee != nil {
+		t.Fatalf("EncodeContentFromText: %v", ee)
+	}
+	prd1Seed(t, e, "/server/docs/sjis.txt", cp932Data, "text/plain; charset=cp932")
+	utf16Data, _ := files.EncodeContentFromText([]byte(cp932Text), files.EncodingUTF16LE)
+	prd1Seed(t, e, "/server/docs/u16.txt", utf16Data, "text/plain; charset=utf-16le")
+	bomData := append([]byte{0xEF, 0xBB, 0xBF}, []byte("bom text")...)
+	prd1Seed(t, e, "/server/docs/bom.txt", bomData, "text/plain; charset=utf-8")
+	bin := []byte{0x89, 'P', 'N', 'G', 0x00, 0xFF, 0x10}
+	prd1Seed(t, e, "/server/docs/pic.bin", bin, "application/octet-stream")
+
+	// cp932 and its shift_jis alias decode to UTF-8 text.
+	for _, encName := range []string{"cp932", "shift_jis"} {
+		out := prd1Read(t, e, map[string]any{"path": "/server/docs/sjis.txt", "encoding": encName})
+		if out["content"] != cp932Text || out["encoding"] != "cp932" {
+			t.Fatalf("read %s = %v", encName, out)
+		}
+		if _, has := out["content_base64"]; has {
+			t.Fatalf("read %s returned content_base64: %v", encName, out)
+		}
+	}
+	// shift_jis alias also works for line slicing.
+	out := prd1Read(t, e, map[string]any{"path": "/server/docs/sjis.txt", "encoding": "shift_jis", "line_start": 2})
+	if out["content"] != "二行目\n" || out["encoding"] != "cp932" || out["eof"] != true {
+		t.Fatalf("line read shift_jis = %v", out)
+	}
+	// utf16le with BOM.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/u16.txt", "encoding": "utf16le", "line_start": 1, "line_count": 1})
+	if out["content"] != "こんにちは\n" || out["encoding"] != "utf16le" || out["eof"] != false {
+		t.Fatalf("utf16le line read = %v", out)
+	}
+	// Line slicing without an explicit encoding auto-detects UTF-16LE.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/u16.txt", "line_start": 2})
+	if out["content"] != "二行目\n" || out["encoding"] != "utf16le" || out["total_lines"] != float64(2) {
+		t.Fatalf("auto-detected utf16le = %v", out)
+	}
+	// utf8_bom strips the BOM; plain utf8 keeps it.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/bom.txt", "encoding": "utf8_bom"})
+	if out["content"] != "bom text" || out["encoding"] != "utf8_bom" {
+		t.Fatalf("utf8_bom read = %v", out)
+	}
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/bom.txt", "encoding": "utf8"})
+	if out["content"] != "\ufeffbom text" {
+		t.Fatalf("utf8 read with BOM = %q", out["content"])
+	}
+	// base64 is raw byte passthrough: no conversion, content_base64 carries
+	// the exact bytes.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/sjis.txt", "encoding": "base64"})
+	if out["encoding"] != "base64" || out["content_base64"] != base64.StdEncoding.EncodeToString(cp932Data) {
+		t.Fatalf("base64 read = %v", out)
+	}
+	if _, has := out["content"]; has {
+		t.Fatalf("base64 read must not return content: %v", out)
+	}
+	// base64 with a byte range.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/pic.bin", "encoding": "base64", "offset": 1, "length": 3})
+	raw, _ := base64.StdEncoding.DecodeString(out["content_base64"].(string))
+	if string(raw) != "PNG" {
+		t.Fatalf("base64 slice = %x", raw)
+	}
+	// Unsupported charset -> NP_ENC401.
+	for _, bad := range []string{"latin1", "euc-jp", "utf32", "foo"} {
+		_, env := e.modernCall("ai_1", "file_read", map[string]any{"path": "/server/docs/sjis.txt", "encoding": bad}, nil)
+		if code := toolErrorCode(t, env); code != "NP_ENC401" {
+			t.Fatalf("encoding=%s = %s, want NP_ENC401", bad, code)
+		}
+	}
+	// Strict conversion failures -> NP_ENC402: cp932 bytes read as utf8,
+	// UTF-16LE read as utf8, and line slicing of a binary file.
+	_, env := e.modernCall("ai_1", "file_read", map[string]any{"path": "/server/docs/sjis.txt", "encoding": "utf8"}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("cp932 as utf8 = %s, want NP_ENC402", code)
+	}
+	_, env = e.modernCall("ai_1", "file_read", map[string]any{"path": "/server/docs/u16.txt", "encoding": "utf8"}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("utf16 as utf8 = %s, want NP_ENC402", code)
+	}
+	_, env = e.modernCall("ai_1", "file_read", map[string]any{"path": "/server/docs/pic.bin", "line_start": 1}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("line read of binary = %s, want NP_ENC402", code)
+	}
+	// The default read of a binary file is unchanged: content_base64.
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/pic.bin"})
+	if out["content_base64"] != base64.StdEncoding.EncodeToString(bin) {
+		t.Fatalf("default binary read = %v", out)
+	}
+}
+
+// TestFileWriteAndEditEncoding covers the encoding argument of file_write and
+// file_edit on /server paths, including the strict NP_ENC401/402 mappings.
+func TestFileWriteAndEditEncoding(t *testing.T) {
+	e := newMCPEnv(t)
+	text := "あいう\nabc\n"
+	for _, enc := range []string{"utf8", "utf8_bom", "utf16le", "utf16be", "cp932", "shift_jis"} {
+		path := "/server/docs/enc-" + enc + ".txt"
+		rec, env := e.modernCall("ai_1", "file_write", map[string]any{"path": path, "content": text, "encoding": enc}, nil)
+		if rec.Code != http.StatusOK || env.Error != nil {
+			t.Fatalf("file_write %s: %d %s", enc, rec.Code, rec.Body.String())
+		}
+		var fw struct {
+			ID      string `json:"id"`
+			Version int    `json:"version"`
+		}
+		parseToolJSON(t, env, &fw)
+		if fw.ID == "" || fw.Version != 1 {
+			t.Fatalf("file_write %s = %+v", enc, fw)
+		}
+		// Round trip through file_read with the same encoding.
+		out := prd1Read(t, e, map[string]any{"path": path, "encoding": enc})
+		if out["content"] != text {
+			t.Fatalf("round trip %s = %q, want %q", enc, out["content"], text)
+		}
+		// The stored bytes are in the requested charset (not UTF-8 unless
+		// asked for), verified through a base64 raw read.
+		want, we := files.EncodeContentFromText([]byte(text), files.ContentEncoding(enc))
+		if we != nil {
+			t.Fatalf("EncodeContentFromText(%s): %v", enc, we)
+		}
+		raw := prd1Read(t, e, map[string]any{"path": path, "encoding": "base64"})
+		if raw["content_base64"] != base64.StdEncoding.EncodeToString(want) {
+			t.Fatalf("stored bytes %s = %v, want base64 of charset bytes", enc, raw["content_base64"])
+		}
+		if mt, _ := out["mime_type"].(string); !strings.HasPrefix(mt, "text/plain; charset=") {
+			t.Fatalf("mime %s = %q", enc, mt)
+		}
+	}
+	// Unsupported encoding -> NP_ENC401.
+	_, env := e.modernCall("ai_1", "file_write", map[string]any{"path": "/server/docs/x.txt", "content": "x", "encoding": "latin1"}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC401" {
+		t.Fatalf("write latin1 = %s, want NP_ENC401", code)
+	}
+	// Strict conversion failure -> NP_ENC402 (emoji is not representable in CP932).
+	_, env = e.modernCall("ai_1", "file_write", map[string]any{"path": "/server/docs/emoji.txt", "content": "emoji 😀", "encoding": "cp932"}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("write emoji cp932 = %s, want NP_ENC402", code)
+	}
+	// base64 write: content is base64 text decoded to raw bytes.
+	rawBytes := []byte{0x00, 0xFF, 0x10, 0x80, 'a', '\n'}
+	rec, env := e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/server/docs/raw.bin", "content": base64.StdEncoding.EncodeToString(rawBytes), "encoding": "base64",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("base64 write: %d %s", rec.Code, rec.Body.String())
+	}
+	out := prd1Read(t, e, map[string]any{"path": "/server/docs/raw.bin", "encoding": "base64"})
+	if out["content_base64"] != base64.StdEncoding.EncodeToString(rawBytes) {
+		t.Fatalf("base64 write round trip = %v", out)
+	}
+	// Invalid base64 -> NP_ENC402.
+	_, env = e.modernCall("ai_1", "file_write", map[string]any{"path": "/server/docs/bad.bin", "content": "!!!", "encoding": "base64"}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("write invalid base64 = %s, want NP_ENC402", code)
+	}
+	// mode=append keeps the existing charset, so an explicit encoding is
+	// refused with SV_REQ102 (append without encoding still works).
+	_, env = e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/server/docs/enc-cp932.txt", "content": "x", "mode": "append", "encoding": "cp932",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "SV_REQ102" {
+		t.Fatalf("append with encoding = %s, want SV_REQ102", code)
+	}
+	rec, env = e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/server/docs/append.txt", "content": "one\n",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("append seed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, env = e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/server/docs/append.txt", "content": "two\n", "mode": "append",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("append: %d %s", rec.Code, rec.Body.String())
+	}
+	if out := prd1Read(t, e, map[string]any{"path": "/server/docs/append.txt"}); out["content"] != "one\ntwo\n" {
+		t.Fatalf("append content = %v", out["content"])
+	}
+
+	// file_edit with encoding=cp932 keeps the charset.
+	editEnc := func(args map[string]any) rpcEnvelope {
+		t.Helper()
+		rec, env := e.modernCall("ai_1", "file_edit", args, nil)
+		if rec.Code != http.StatusOK || env.Error != nil {
+			t.Fatalf("file_edit %v: %d %s", args, rec.Code, rec.Body.String())
+		}
+		return env
+	}
+	var ev struct {
+		Version int `json:"version"`
+	}
+	parseToolJSON(t, editEnc(map[string]any{
+		"path": "/server/docs/enc-cp932.txt", "old_string": "abc", "new_string": "xyz", "encoding": "cp932",
+	}), &ev)
+	if ev.Version != 2 {
+		t.Fatalf("cp932 edit version = %d, want 2", ev.Version)
+	}
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/enc-cp932.txt", "encoding": "cp932"})
+	if out["content"] != "あいう\nxyz\n" {
+		t.Fatalf("cp932 edit result = %q", out["content"])
+	}
+	raw := prd1Read(t, e, map[string]any{"path": "/server/docs/enc-cp932.txt", "encoding": "base64"})
+	wantBytes, _ := files.EncodeContentFromText([]byte("あいう\nxyz\n"), files.EncodingCP932)
+	if raw["content_base64"] != base64.StdEncoding.EncodeToString(wantBytes) {
+		t.Fatalf("cp932 edit did not keep the charset")
+	}
+	// utf16le edit.
+	parseToolJSON(t, editEnc(map[string]any{
+		"path": "/server/docs/enc-utf16le.txt", "old_string": "abc", "new_string": "日本", "encoding": "utf16le",
+	}), &ev)
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/enc-utf16le.txt", "encoding": "utf16le"})
+	if out["content"] != "あいう\n日本\n" {
+		t.Fatalf("utf16le edit result = %q", out["content"])
+	}
+	// Editing a cp932 file as utf8 fails the strict decode -> NP_ENC402.
+	_, env = e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/server/docs/enc-cp932.txt", "old_string": "xyz", "new_string": "q", "encoding": "utf8",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("utf8 edit of cp932 file = %s, want NP_ENC402", code)
+	}
+	// An unrepresentable replacement rune -> NP_ENC402.
+	_, env = e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/server/docs/enc-cp932.txt", "old_string": "xyz", "new_string": "😀", "encoding": "cp932",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("unrepresentable cp932 edit = %s, want NP_ENC402", code)
+	}
+	// Unsupported encoding on file_edit -> NP_ENC401.
+	_, env = e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/server/docs/enc-cp932.txt", "old_string": "xyz", "new_string": "q", "encoding": "latin1",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC401" {
+		t.Fatalf("file_edit latin1 = %s, want NP_ENC401", code)
+	}
+	// base64 edit: old_string / new_string are base64-encoded raw bytes.
+	parseToolJSON(t, editEnc(map[string]any{
+		"path": "/server/docs/raw.bin", "encoding": "base64",
+		"old_string": base64.StdEncoding.EncodeToString([]byte{0x10, 0x80}), "new_string": base64.StdEncoding.EncodeToString([]byte{0xAA}),
+	}), &ev)
+	if ev.Version != 2 {
+		t.Fatalf("base64 edit version = %d, want 2", ev.Version)
+	}
+	out = prd1Read(t, e, map[string]any{"path": "/server/docs/raw.bin", "encoding": "base64"})
+	if out["content_base64"] != base64.StdEncoding.EncodeToString([]byte{0x00, 0xFF, 0xAA, 'a', '\n'}) {
+		t.Fatalf("base64 edit result = %v", out["content_base64"])
+	}
+}
+
+// TestAllowedMimeRejectsMCPServerWrite covers settings.allowed_mime on the MCP
+// /server write path: a disallowed MIME type is SV_FIL104, an allowed one
+// passes, and file_edit enforces the policy on the existing MIME type too.
+func TestAllowedMimeRejectsMCPServerWrite(t *testing.T) {
+	e := newMCPEnv(t)
+	now := e.clock.Now().Unix()
+	if _, err := e.st.ConfigDocPut(e.ctx, "settings", `{"allowed_mime":["text/*"]}`, `"0"`, "owner", now); err != nil {
+		t.Fatalf("ConfigDocPut settings: %v", err)
+	}
+	// Allowed: detected text/plain.
+	rec, env := e.modernCall("ai_1", "file_write", map[string]any{"path": "/server/docs/mime.txt", "content": "hello"}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("allowed file_write: %d %s", rec.Code, rec.Body.String())
+	}
+	// Disallowed: explicit mime_type outside the allow-list.
+	_, env = e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/server/docs/mime.bin", "content": "hello", "mime_type": "application/octet-stream",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "SV_FIL104" {
+		t.Fatalf("disallowed file_write = %s, want SV_FIL104", code)
+	}
+	// Narrow the list to images: editing the text file is now refused too.
+	cur, gerr := e.st.ConfigDocGet(e.ctx, "settings")
+	if gerr != nil {
+		t.Fatalf("ConfigDocGet settings: %v", gerr)
+	}
+	if _, err := e.st.ConfigDocPut(e.ctx, "settings", `{"allowed_mime":["image/*"]}`, cur.ETag, "owner", now+1); err != nil {
+		t.Fatalf("ConfigDocPut settings 2: %v", err)
+	}
+	_, env = e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/server/docs/mime.txt", "old_string": "hello", "new_string": "bye",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "SV_FIL104" {
+		t.Fatalf("disallowed file_edit = %s, want SV_FIL104", code)
+	}
+	_, env = e.modernCall("ai_1", "file_write", map[string]any{"path": "/server/docs/mime.txt", "content": "again"}, nil)
+	if code := toolErrorCode(t, env); code != "SV_FIL104" {
+		t.Fatalf("disallowed overwrite = %s, want SV_FIL104", code)
+	}
+}
+
+// TestNodeFileEditReadDiffWrite drives the Node file_edit continuation end to
+// end with the existing job infrastructure: file_edit enqueues std.fs.read
+// with a download content descriptor, the Node delivers content and posts a
+// succeeded result, and the Server applies the diff and enqueues
+// std.fs.write with if_mode=if_match and if_match = the SHA-256 it read.
+func TestNodeFileEditReadDiffWrite(t *testing.T) {
+	e := newMCPEnv(t)
+	ctx := e.ctx
+	rec, env := e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_edit: %d %s", rec.Code, rec.Body.String())
+	}
+	var phase struct {
+		Phase string `json:"phase"`
+		Job   struct {
+			ID        string `json:"id"`
+			Operation string `json:"operation"`
+			State     string `json:"state"`
+		} `json:"job"`
+	}
+	parseToolJSON(t, env, &phase)
+	if phase.Phase != "read" || phase.Job.Operation != "std.fs.read" || phase.Job.ID == "" || phase.Job.State != "queued" {
+		t.Fatalf("phase 1 = %+v", phase)
+	}
+	// The delivered read job asks the Node to stream the file via /content.
+	batch, de := e.jobs.Deliver(ctx, "node_n1")
+	if de != nil {
+		t.Fatalf("Deliver: %v", de)
+	}
+	if len(batch.Jobs) != 1 || batch.Jobs[0].ID != phase.Job.ID {
+		t.Fatalf("delivery batch = %+v", batch)
+	}
+	var readArgs map[string]any
+	if err := json.Unmarshal(batch.Jobs[0].Args, &readArgs); err != nil {
+		t.Fatalf("read args: %v", err)
+	}
+	content, ok := readArgs["content"].(map[string]any)
+	if !ok || content["direction"] != "download" {
+		t.Fatalf("read args content descriptor = %v", readArgs["content"])
+	}
+	if readArgs["mount"] != "/docs" || readArgs["path"] != "/note.txt" {
+		t.Fatalf("read args path ref = %v", readArgs)
+	}
+	// No std.fs.write job exists before the read result arrives.
+	if list, _ := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 20); len(list) != 1 {
+		t.Fatalf("jobs before result = %d, want 1 (the read job)", len(list))
+	}
+
+	// The Node acks, uploads the content and posts a succeeded result.
+	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
+		t.Fatalf("Ack: %v", ae)
+	}
+	original := []byte("hello world\nsecond line\n")
+	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
+		t.Fatalf("ContentPut: %v", ce)
+	}
+	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
+		t.Fatalf("Result: %v", re)
+	}
+
+	// The Server-side continuation enqueued std.fs.write + if_match.
+	list, le := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 20)
+	if le != nil {
+		t.Fatalf("ListJobs: %v", le)
+	}
+	var writeJob *jobs.JobView
+	for i := range list {
+		if list[i].Operation == "std.fs.write" {
+			writeJob = &list[i]
+		}
+	}
+	if writeJob == nil {
+		t.Fatalf("no std.fs.write job after the read result: %+v", list)
+	}
+	if writeJob.State != "queued" {
+		t.Fatalf("write job state = %q, want queued", writeJob.State)
+	}
+	var wargs map[string]any
+	if err := json.Unmarshal(writeJob.Args, &wargs); err != nil {
+		t.Fatalf("write args: %v", err)
+	}
+	sum := sha256.Sum256(original)
+	if wargs["if_mode"] != "if_match" || wargs["if_match"] != hex.EncodeToString(sum[:]) {
+		t.Fatalf("write args if_match = %v / %v", wargs["if_mode"], wargs["if_match"])
+	}
+	if wargs["path"] != "/note.txt" || wargs["mount"] != "/docs" || wargs["path_mode"] != "posix" {
+		t.Fatalf("write args path = %v", wargs)
+	}
+	edited := []byte("hello suzume\nsecond line\n")
+	editedSum := sha256.Sum256(edited)
+	wc, _ := wargs["content"].(map[string]any)
+	if wc["direction"] != "upload" || wc["size"] != float64(len(edited)) || wc["sha256"] != hex.EncodeToString(editedSum[:]) {
+		t.Fatalf("write args content = %v", wargs["content"])
+	}
+
+	// A failed read result drops the pending edit: no write job is enqueued.
+	rec, env = e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "x",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_edit 2: %d %s", rec.Code, rec.Body.String())
+	}
+	parseToolJSON(t, env, &phase)
+	batch, _ = e.jobs.Deliver(ctx, "node_n1")
+	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
+		t.Fatalf("Ack 2: %v", ae)
+	}
+	_ = batch
+	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"failed","error":{"code":"OPS716"}}`)); re != nil {
+		t.Fatalf("Result failed: %v", re)
+	}
+	list, _ = e.core.ListJobs(ctx, "", "node_n1", "ai_1", 20)
+	writes := 0
+	for _, j := range list {
+		if j.Operation == "std.fs.write" {
+			writes++
+		}
+	}
+	if writes != 1 {
+		t.Fatalf("std.fs.write jobs after failed read = %d, want 1", writes)
+	}
+}
+
+// TestNodeFileEditApplyGuards covers the guards of the Server-side diff phase:
+// if_match mismatch (SV_FIL402), non-matching old_string (MC_TOL401), an
+// encoding error (NP_ENC401) and a job that is not a succeeded std.fs.read.
+func TestNodeFileEditApplyGuards(t *testing.T) {
+	e := newMCPEnv(t)
+	ctx := e.ctx
+	rec, env := e.modernCall("ai_1", "file_edit", map[string]any{
+		"path": "/nodes/node_n1/docs/note.txt", "old_string": "world", "new_string": "suzume", "if_match": strings.Repeat("a", 64),
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_edit: %d %s", rec.Code, rec.Body.String())
+	}
+	var phase struct {
+		Job struct {
+			ID string `json:"id"`
+		} `json:"job"`
+	}
+	parseToolJSON(t, env, &phase)
+	if _, de := e.jobs.Deliver(ctx, "node_n1"); de != nil {
+		t.Fatalf("Deliver: %v", de)
+	}
+	if _, ae := e.jobs.Ack(ctx, "node_n1", phase.Job.ID, jobs.AckInput{Accepted: true}); ae != nil {
+		t.Fatalf("Ack: %v", ae)
+	}
+	original := []byte("hello world\n")
+	if _, ce := e.jobs.ContentPut(ctx, "node_n1", phase.Job.ID, jobs.NodeRange{Start: 0, End: int64(len(original)) - 1, Total: int64(len(original))}, original); ce != nil {
+		t.Fatalf("ContentPut: %v", ce)
+	}
+	if re := e.jobs.Result(ctx, "node_n1", phase.Job.ID, []byte(`{"state":"succeeded"}`)); re != nil {
+		t.Fatalf("Result: %v", re)
+	}
+	// The recorded if_match does not match the content the Node returned.
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "", strings.Repeat("a", 64))); ee == nil || ee.Code != "SV_FIL402" {
+		t.Fatalf("if_match mismatch = %v, want SV_FIL402", ee)
+	}
+	// old_string must match exactly once in the delivered content.
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("absent", "x", "", "")); ee == nil || ee.Code != "MC_TOL401" {
+		t.Fatalf("no occurrence = %v, want MC_TOL401", ee)
+	}
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("l", "x", "", "")); ee == nil || ee.Code != "MC_TOL401" {
+		t.Fatalf("multiple occurrences = %v, want MC_TOL401", ee)
+	}
+	// Unknown encoding -> NP_ENC401.
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "x", "latin1", "")); ee == nil || ee.Code != "NP_ENC401" {
+		t.Fatalf("bad encoding = %v, want NP_ENC401", ee)
+	}
+	// Another principal cannot use the read job.
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_2", phase.Job.ID, coreNodeEdit("world", "x", "", "")); ee == nil || ee.Code != "SV_FIL301" {
+		t.Fatalf("other principal = %v, want SV_FIL301", ee)
+	}
+	// A successful direct call enqueues the write job.
+	res, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", phase.Job.ID, coreNodeEdit("world", "suzume", "utf8", ""))
+	if ee != nil || res == nil || res.Job.Operation != "std.fs.write" {
+		t.Fatalf("ApplyNodeFileEdit = %+v (%v)", res, ee)
+	}
+	// A job that is not std.fs.read is rejected.
+	if _, ee := e.core.ApplyNodeFileEdit(ctx, "ai_1", res.Job.ID, coreNodeEdit("world", "x", "", "")); ee == nil || ee.Code != "MC_TOL101" {
+		t.Fatalf("non-read job = %v, want MC_TOL101", ee)
+	}
+}
+
+// TestNodeFileWriteReadEncodingArgs covers the encoding argument on Node
+// paths: file_write encodes the content before describing it to std.fs.write,
+// and file_read refuses Server-side line slicing / text conversion (SV_REQ102)
+// while keeping offset/length and encoding=base64 on the existing job path.
+func TestNodeFileWriteReadEncodingArgs(t *testing.T) {
+	e := newMCPEnv(t)
+	ctx := e.ctx
+	cp932Text := "日本語"
+	wantBytes, _ := files.EncodeContentFromText([]byte(cp932Text), files.EncodingCP932)
+	rec, env := e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/nodes/node_n1/docs/a.txt", "content": cp932Text, "encoding": "shift_jis",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_write: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Status string `json:"status"`
+		Job    struct {
+			ID        string `json:"id"`
+			Operation string `json:"operation"`
+		} `json:"job"`
+	}
+	parseToolJSON(t, env, &out)
+	if out.Status != "queued" || out.Job.Operation != "std.fs.write" {
+		t.Fatalf("node file_write result = %+v", out)
+	}
+	list, _ := e.core.ListJobs(ctx, "", "node_n1", "ai_1", 5)
+	var args map[string]any
+	for _, j := range list {
+		if j.ID == out.Job.ID {
+			_ = json.Unmarshal(j.Args, &args)
+		}
+	}
+	sum := sha256.Sum256(wantBytes)
+	wc, _ := args["content"].(map[string]any)
+	if wc["size"] != float64(len(wantBytes)) || wc["sha256"] != hex.EncodeToString(sum[:]) {
+		t.Fatalf("node write content descriptor = %v, want size %d and the shift_jis bytes digest", args["content"], len(wantBytes))
+	}
+	if args["charset_hint"] != "cp932" {
+		t.Fatalf("charset_hint = %v, want cp932", args["charset_hint"])
+	}
+	// Unsupported encoding -> NP_ENC401; unrepresentable rune -> NP_ENC402.
+	_, env = e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/nodes/node_n1/docs/a.txt", "content": "x", "encoding": "latin1",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC401" {
+		t.Fatalf("node write latin1 = %s, want NP_ENC401", code)
+	}
+	_, env = e.modernCall("ai_1", "file_write", map[string]any{
+		"path": "/nodes/node_n1/docs/a.txt", "content": "😀", "encoding": "cp932",
+	}, nil)
+	if code := toolErrorCode(t, env); code != "NP_ENC402" {
+		t.Fatalf("node write emoji cp932 = %s, want NP_ENC402", code)
+	}
+
+	// Node file_read: byte range and encoding=base64 keep the job contract.
+	rec, env = e.modernCall("ai_1", "file_read", map[string]any{
+		"path": "/nodes/node_n1/docs/a.txt", "offset": 0, "length": 4, "encoding": "base64",
+	}, nil)
+	if rec.Code != http.StatusOK || env.Error != nil {
+		t.Fatalf("node file_read: %d %s", rec.Code, rec.Body.String())
+	}
+	parseToolJSON(t, env, &out)
+	if out.Job.Operation != "std.fs.read" {
+		t.Fatalf("node file_read job = %+v", out)
+	}
+	// Line ranges and text encodings are refused (SV_REQ102) instead of being
+	// silently ignored.
+	for _, args := range []map[string]any{
+		{"path": "/nodes/node_n1/docs/a.txt", "line_start": 1},
+		{"path": "/nodes/node_n1/docs/a.txt", "line_count": 2},
+		{"path": "/nodes/node_n1/docs/a.txt", "encoding": "cp932"},
+		{"path": "/nodes/node_n1/docs/a.txt", "encoding": "utf16le"},
+	} {
+		_, env := e.modernCall("ai_1", "file_read", args, nil)
+		if code := toolErrorCode(t, env); code != "SV_REQ102" {
+			t.Fatalf("node file_read %v = %s, want SV_REQ102", args, code)
+		}
+	}
+}
+
+// coreNodeEdit builds NodeFileEditInput for the direct ApplyNodeFileEdit calls.
+func coreNodeEdit(oldS, newS, enc, ifMatch string) core.NodeFileEditInput {
+	return core.NodeFileEditInput{OldString: oldS, NewString: newS, Encoding: enc, IfMatch: ifMatch}
+}

@@ -546,6 +546,7 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 	defer func() { _ = bRoot.Close() }()
 	h := sha256.New()
 	cw := &countWriter{}
+	sniff := &mimeSniffer{validUTF8: true}
 	for _, p := range parts {
 		rel := p.TempPath
 		if !strings.HasPrefix(rel, uploadID+"/part-") {
@@ -559,7 +560,7 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 			_ = bRoot.Remove(tmpRel)
 			return UploadCompleteResult{}, internalErr("files: upload part file is missing")
 		}
-		_, cpErr := io.Copy(io.MultiWriter(tf, h, cw), pf)
+		_, cpErr := io.Copy(io.MultiWriter(tf, h, cw, sniff), pf)
 		_ = pf.Close()
 		if cpErr != nil {
 			_ = tf.Close()
@@ -595,6 +596,18 @@ func (s *Service) CompleteUpload(ctx context.Context, uploadID string) (UploadCo
 	// Commit: release the reservation (status completed) before the quota
 	// check so the upload's own reserved_bytes are not double counted.
 	sett := s.settings(ctx)
+	if !MimeAllowed(sett.AllowedMime, sniff.mimeType()) {
+		// The assembled bytes violate settings.allowed_mime: refuse the
+		// completion (SV_FIL104) and abort the upload like a checksum mismatch.
+		_ = bRoot.Remove(tmpRel)
+		_ = s.withTx(ctx, func(tx *store.DomainTx) error {
+			_, _ = tx.Exec(ctx, sqlUploadAbort, s.nowUnix(), uploadID)
+			_, _ = tx.Exec(ctx, sqlUploadPartsDel, uploadID)
+			return nil
+		})
+		s.cleanupUploadDir(uploadID)
+		return UploadCompleteResult{}, errCode("SV_FIL104", "MIME type is not allowed by settings.allowed_mime")
+	}
 	commitNow := s.nowUnix()
 	txe = s.withTx(ctx, func(tx *store.DomainTx) error {
 		u, found, err := txUploadOne(ctx, tx, sqlUploadGet, []any{uploadID})

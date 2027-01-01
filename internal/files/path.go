@@ -357,6 +357,21 @@ func CheckMountWrite(res MountResolution, hasIfMatch bool) *errors.Error {
 	return nil
 }
 
+// CheckMountMime enforces the mount allowed_mime allow-list (node_mounts.
+// allowed_mime, the SNP manifest mount's allowed_mime). A disallowed MIME type
+// is SV_FIL104 MIME_NOT_ALLOWED. An empty allow-list allows every type; an
+// allow-list that cannot be parsed fails closed.
+func CheckMountMime(res MountResolution, mimeType string) *errors.Error {
+	patterns, ok := ParseAllowedMime(res.Mount.AllowedMime)
+	if !ok {
+		return errCode("SV_FIL104", "MIME type is not allowed by the mount allowed_mime list")
+	}
+	if !MimeAllowed(patterns, mimeType) {
+		return errCode("SV_FIL104", "MIME type is not allowed by the mount allowed_mime list")
+	}
+	return nil
+}
+
 // MatchIfMatch reports whether ifMatch matches the current ETag or version of
 // a server file. Accepted forms: "W/\"<sha>\"" / "\"<sha>\"" / raw sha256 /
 // "\"<version>\"" / version digits / "*" (any existing file).

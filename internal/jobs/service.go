@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SuzumeMCP/server/internal/authz"
@@ -42,6 +43,33 @@ type Service struct {
 	gen         *platform.Generator
 	contentDir  string
 	approvalTTL int64
+
+	hookMu   sync.RWMutex
+	onResult ResultHook
+}
+
+// ResultHook is called after a Node result has been accepted and committed.
+// It runs outside any transaction; notifyResult recovers a panicking hook so a
+// follow-up can never break POST /node/v0/jobs/{id}/result.
+type ResultHook func(ctx context.Context, nodeID, jobID, state string)
+
+// SetResultHook installs (or clears) the result hook (wiring time only).
+func (s *Service) SetResultHook(h ResultHook) {
+	s.hookMu.Lock()
+	s.onResult = h
+	s.hookMu.Unlock()
+}
+
+// notifyResult invokes the installed result hook, if any.
+func (s *Service) notifyResult(ctx context.Context, nodeID, jobID, state string) {
+	s.hookMu.RLock()
+	h := s.onResult
+	s.hookMu.RUnlock()
+	if h == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	h(ctx, nodeID, jobID, state)
 }
 
 // New builds the job service. A nil Store is a programming error and is

@@ -59,6 +59,14 @@ func pathModeProp() map[string]any {
 	return map[string]any{"type": "string", "enum": []any{"posix", "native"}, "description": "Path mode: posix (default; /server/... or /nodes/<node_id>/<mount>/...) or native (requires node_id)."}
 }
 
+// contentEncodingProp is the `encoding` argument of file_read / file_write /
+// file_edit. It is deliberately a plain string (not a JSON Schema enum): an
+// unknown charset must reach core and be refused with NP_ENC401 instead of the
+// -32602 MC_TOL101 schema violation.
+func contentEncodingProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
 // toolDefs returns the static tool registry in golden order: common/status/
 // extension, communication, files, desktop/std.* mapping, then the optional
 // ai_* family.
@@ -266,22 +274,26 @@ func toolDefs() []Tool {
 		},
 		{
 			Name:        "file_read",
-			Description: "Read bytes of a file with optional offset/length (/server/... reads the CAS; Node paths map to std.fs.read).",
+			Description: "Read a file by byte range (offset/length) or by 1-based line range (line_start/line_count), with optional content encoding (utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis [alias of cp932] or base64 for raw bytes). /server/... reads the CAS; Node paths map to std.fs.read and accept only offset/length and encoding=base64.",
 			InputSchema: obj(map[string]any{
-				"path":      strProp("File path (/server/... or /nodes/<node_id>/<mount>/...)."),
-				"node_id":   strProp("Node id (with path_mode native)."),
-				"path_mode": pathModeProp(),
-				"offset":    map[string]any{"type": "integer", "minimum": 0, "description": "Byte offset (default 0)."},
-				"length":    map[string]any{"type": "integer", "minimum": 1, "description": "Byte length to return."},
+				"path":       strProp("File path (/server/... or /nodes/<node_id>/<mount>/...)."),
+				"node_id":    strProp("Node id (with path_mode native)."),
+				"path_mode":  pathModeProp(),
+				"offset":     map[string]any{"type": "integer", "minimum": 0, "description": "Byte offset (default 0). Cannot be combined with line_start/line_count."},
+				"length":     map[string]any{"type": "integer", "minimum": 1, "description": "Byte length to return. Cannot be combined with line_start/line_count."},
+				"line_start": map[string]any{"type": "integer", "description": "1-based first line to return (must be >= 1; a smaller value is 400 SV_REQ102). Cannot be combined with offset/length (also SV_REQ102)."},
+				"line_count": map[string]any{"type": "integer", "description": "Number of lines to return starting at line_start (must be >= 1; SV_REQ102 otherwise). Default: to the end of the file. Cannot be combined with offset/length."},
+				"encoding":   contentEncodingProp("Content encoding: utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis (alias of cp932) or base64 (raw bytes, no conversion). Omit for the default (utf8 text, or content_base64 for binary). Unknown encodings return NP_ENC401; strict conversion failures return NP_ENC402."),
 			}, []string{"path"}, false),
 		},
 		{
 			Name:        "file_write",
-			Description: "Create, overwrite or append a file (/server maps to the CAS; Node paths map to std.fs.write; accepts if_match and idempotency_key).",
+			Description: "Create, overwrite or append a file (/server maps to the CAS; Node paths map to std.fs.write; accepts if_match, encoding and idempotency_key).",
 			InputSchema: obj(map[string]any{
 				"path":            strProp("File path (/server/... or /nodes/<node_id>/<mount>/...)."),
-				"content":         map[string]any{"type": "string", "description": "File content (UTF-8 text or binary string)."},
+				"content":         map[string]any{"type": "string", "description": "File content (UTF-8 text or binary string; with encoding=base64, base64 text decoded to raw bytes)."},
 				"mode":            map[string]any{"type": "string", "enum": []any{"create", "overwrite", "append"}, "description": "Write mode (default overwrite)."},
+				"encoding":        contentEncodingProp("Content encoding used to store content: utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis (alias of cp932) or base64 (content is base64 text decoded to raw bytes). Omit to store content as UTF-8 / raw bytes. Unknown encodings return NP_ENC401; strict conversion failures return NP_ENC402."),
 				"if_match":        strProp("CAS precondition (SHA-256, ETag or version)."),
 				"mime_type":       strProp("Optional MIME type override."),
 				"node_id":         strProp("Node id (with path_mode native)."),
@@ -291,11 +303,12 @@ func toolDefs() []Tool {
 		},
 		{
 			Name:        "file_edit",
-			Description: "Replace one exact occurrence of old_string with new_string in a text file (Node paths map to std.fs.write with if_match; accepts idempotency_key).",
+			Description: "Replace one exact occurrence of old_string with new_string in a text file (accepts encoding, if_match and idempotency_key). Node paths follow std.fs.read -> Server-side diff -> std.fs.write + if_match through the job queue.",
 			InputSchema: obj(map[string]any{
 				"path":            strProp("File path (/server/... or /nodes/...)."),
-				"old_string":      map[string]any{"type": "string", "minLength": 1, "description": "Exact text to replace (must match once)."},
-				"new_string":      map[string]any{"type": "string", "description": "Replacement text."},
+				"old_string":      map[string]any{"type": "string", "minLength": 1, "description": "Exact text to replace (must match once). With encoding=base64, base64-encoded raw bytes."},
+				"new_string":      map[string]any{"type": "string", "description": "Replacement text. With encoding=base64, base64-encoded raw bytes."},
+				"encoding":        contentEncodingProp("Character encoding of the file and of old_string/new_string: utf8, utf8_bom, utf16le, utf16be, cp932, shift_jis (alias of cp932); base64 treats old_string/new_string as base64-encoded raw bytes. Omit for UTF-8 text. Unknown encodings return NP_ENC401; strict conversion failures return NP_ENC402."),
 				"if_match":        strProp("CAS precondition."),
 				"node_id":         strProp("Node id (with path_mode native)."),
 				"path_mode":       pathModeProp(),
