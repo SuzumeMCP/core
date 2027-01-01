@@ -165,7 +165,7 @@ func TestCLIMigrateFreshAndUpToDate(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("migrate exit = %d, stderr=%q", code, stderr)
 	}
-	for _, want := range []string{"applied 0001_init", "applied 0002_oauth", "applied 0003_console_auth", "applied 0004_console_oauth_admin", "applied 0005_snp_nodes", "applied 0006_authz_manifest", "applied 0007_jobs", "migrated: version 0 -> 7 (7 applied)"} {
+	for _, want := range []string{"applied 0001_init", "applied 0002_oauth", "applied 0003_console_auth", "applied 0004_console_oauth_admin", "applied 0005_snp_nodes", "applied 0006_authz_manifest", "applied 0007_jobs", "applied 0008_files", "migrated: version 0 -> 8 (8 applied)"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("migrate stdout = %q, want %q", stdout, want)
 		}
@@ -185,7 +185,7 @@ func TestCLIMigrateFreshAndUpToDate(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("second migrate exit = %d, stderr=%q", code, stderr)
 	}
-	if !strings.Contains(stdout, "schema up to date (version 7)") {
+	if !strings.Contains(stdout, "schema up to date (version 8)") {
 		t.Errorf("second migrate stdout = %q, want up-to-date message", stdout)
 	}
 }

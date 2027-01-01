@@ -102,6 +102,12 @@ const (
 	// PR-12 job queue Console actions.
 	ActionJobEnqueued  = "job.enqueued"
 	ActionJobCancelled = "job.cancelled"
+
+	// PR-13 files, shares and uploads Console/API actions.
+	ActionFileRestored  = "file.restored"
+	ActionFileDeleted   = "file.deleted"
+	ActionShareRevoked  = "share.revoked"
+	ActionUploadAborted = "upload.aborted"
 )
 
 var registeredActions = map[string]struct{}{
@@ -160,6 +166,10 @@ var registeredActions = map[string]struct{}{
 	ActionSignCleared:          {},
 	ActionJobEnqueued:          {},
 	ActionJobCancelled:         {},
+	ActionFileRestored:         {},
+	ActionFileDeleted:          {},
+	ActionShareRevoked:         {},
+	ActionUploadAborted:        {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.
