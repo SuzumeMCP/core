@@ -93,6 +93,7 @@ func TestDefaultsMatchDocs(t *testing.T) {
 		wantConsole := Console{
 			AccessTokenTTLSec: 600, SessionIdleTTLSec: 43200, SessionMaxTTLSec: 86400,
 			ReauthTTLSec: 300, MFA: "webauthn", AllowedOrigins: []string{}, RefreshRotation: true,
+			SocketPath: "/run/suzumemcp/console.sock",
 		}
 		if !reflect.DeepEqual(c.Console, wantConsole) {
 			t.Errorf("%s: Console = %+v, want %+v", name, c.Console, wantConsole)
@@ -230,6 +231,7 @@ chunk_max_bytes = 1_000_000
 	wantConsole := Console{
 		AccessTokenTTLSec: 300, SessionIdleTTLSec: 3600, SessionMaxTTLSec: 7200, ReauthTTLSec: 60,
 		MFA: "totp", AllowedOrigins: []string{"https://console.example.com", "http://localhost:5173"}, RefreshRotation: false,
+		SocketPath: "/run/suzumemcp/console.sock",
 	}
 	if !reflect.DeepEqual(cfg.Console, wantConsole) {
 		t.Errorf("Console = %+v, want %+v", cfg.Console, wantConsole)
@@ -680,6 +682,7 @@ func TestEnvVarNames(t *testing.T) {
 		"console.mfa":                  "SUZUMEMCP_CONSOLE_MFA",
 		"console.allowed_origins":      "SUZUMEMCP_CONSOLE_ALLOWED_ORIGINS",
 		"console.refresh_rotation":     "SUZUMEMCP_CONSOLE_REFRESH_ROTATION",
+		"console.socket_path":          "SUZUMEMCP_CONSOLE_SOCKET_PATH",
 		"mcp.static_bearer_enabled":    "SUZUMEMCP_MCP_STATIC_BEARER_ENABLED",
 		"mcp.ai_tools_enabled":         "SUZUMEMCP_MCP_AI_TOOLS_ENABLED",
 		"api.events_long_poll_sec":     "SUZUMEMCP_API_EVENTS_LONG_POLL_SEC",
@@ -1196,5 +1199,34 @@ func TestHugeConfigStringDoesNotLeakViaErrorDetail(t *testing.T) {
 	requireConfigError(t, err)
 	if strings.Contains(err.Error(), secret) {
 		t.Errorf("error leaked comment text: %q", err.Error())
+	}
+}
+
+func TestConsoleSocketPathValidation(t *testing.T) {
+	cfg := mustLoad(t, `console.socket_path = "/run/custom/console.sock"`)
+	if cfg.Console.SocketPath != "/run/custom/console.sock" {
+		t.Errorf("console.socket_path = %q", cfg.Console.SocketPath)
+	}
+	// The flag override uses the same key.
+	cfg = mustLoadWithFlags(t, "", map[string]string{"console.socket_path": "/run/x/c.sock"})
+	if cfg.Console.SocketPath != "/run/x/c.sock" {
+		t.Errorf("flag console.socket_path = %q", cfg.Console.SocketPath)
+	}
+	bad := []struct {
+		content string
+		want    string
+	}{
+		{`console.socket_path = "relative.sock"`, "absolute"},
+		{`console.socket_path = "/run/../etc/console.sock"`, "traversal"},
+		{`console.socket_path = "/` + strings.Repeat("a", 120) + `/c.sock"`, "at most 107"},
+		{`console.socket_path = "/run/console sock"`, "whitespace"},
+		{`console.socket_path = ""`, "absolute"},
+	}
+	for _, tc := range bad {
+		_, err := loadContent(t, tc.content)
+		typed := requireConfigError(t, err)
+		if !strings.Contains(typed.Detail, "console.socket_path") || !strings.Contains(typed.Detail, tc.want) {
+			t.Errorf("%s: detail = %q, want console.socket_path and %q", tc.content, typed.Detail, tc.want)
+		}
 	}
 }

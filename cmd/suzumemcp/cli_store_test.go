@@ -8,28 +8,50 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/store"
 )
 
+// shortTempDir returns a temporary directory with a short path so a Unix socket
+// path under it stays within the 107 byte sockaddr_un limit (t.TempDir embeds
+// the test name, which makes the path too long).
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	if _, err := os.Stat("/tmp"); err == nil {
+		if dir, err := os.MkdirTemp("/tmp", "smcpcli-"); err == nil {
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			return dir
+		}
+	}
+	return t.TempDir()
+}
+
 // cliEnv is a fresh, isolated data directory plus master key path.
 type cliEnv struct {
-	dataDir string
-	keyPath string
+	dataDir    string
+	keyPath    string
+	socketPath string
 }
 
 func newCLIEnv(t *testing.T) *cliEnv {
 	t.Helper()
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	sockDir := shortTempDir(t)
+	// A created socket directory is 0750 like /run/suzumemcp (MkdirTemp uses 0700).
+	if err := os.Chmod(sockDir, 0o750); err != nil {
+		t.Fatalf("chmod socket dir: %v", err)
+	}
 	return &cliEnv{
-		dataDir: filepath.Join(t.TempDir(), "data"),
-		keyPath: filepath.Join(t.TempDir(), "etc", "master.key"),
+		dataDir:    filepath.Join(t.TempDir(), "data"),
+		keyPath:    filepath.Join(t.TempDir(), "etc", "master.key"),
+		socketPath: filepath.Join(sockDir, "console.sock"),
 	}
 }
 
 func (e *cliEnv) args(cmd string, extra ...string) []string {
-	args := []string{cmd, "--data-dir", e.dataDir, "--master-key-path", e.keyPath}
+	args := []string{cmd, "--data-dir", e.dataDir, "--master-key-path", e.keyPath, "--socket", e.socketPath}
 	return append(args, extra...)
 }
 
@@ -38,9 +60,83 @@ func (e *cliEnv) init(t *testing.T) (int, string, string) {
 	return runCLI(e.args("init")...)
 }
 
-func (e *cliEnv) serve(t *testing.T) (int, string, string) {
+// serveRun is one serve command running (or finished) with a cancellable context.
+type serveRun struct {
+	t          *testing.T
+	cancel     context.CancelFunc
+	done       chan int
+	readyCh    chan string
+	stdout     bytes.Buffer
+	stderr     bytes.Buffer
+	socketPath string
+	listening  bool
+	finished   bool
+	code       int
+}
+
+func startServe(t *testing.T, args []string) *serveRun {
 	t.Helper()
-	return runCLI(e.args("serve")...)
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &serveRun{t: t, cancel: cancel, done: make(chan int, 1), readyCh: make(chan string, 1)}
+	go func() {
+		r.done <- runCommand(ctx, args, &r.stdout, &r.stderr, func(p string) { r.readyCh <- p })
+	}()
+	t.Cleanup(func() {
+		if r.finished {
+			return
+		}
+		cancel()
+		select {
+		case r.code = <-r.done:
+			r.finished = true
+		case <-time.After(15 * time.Second):
+		}
+	})
+	return r
+}
+
+// wait blocks until serve is listening (listening=true) or exited (code set).
+func (r *serveRun) wait() (int, bool) {
+	r.t.Helper()
+	select {
+	case p := <-r.readyCh:
+		r.socketPath = p
+		r.listening = true
+		return 0, true
+	case code := <-r.done:
+		r.finished = true
+		r.code = code
+		return code, false
+	case <-time.After(15 * time.Second):
+		r.t.Fatal("serve neither became ready nor exited")
+		return 0, false
+	}
+}
+
+// stop cancels serve and returns its exit code and buffered output.
+func (r *serveRun) stop() (int, string, string) {
+	r.t.Helper()
+	if !r.finished {
+		r.cancel()
+		select {
+		case r.code = <-r.done:
+			r.finished = true
+		case <-time.After(15 * time.Second):
+			r.t.Fatal("serve did not stop after cancel")
+		}
+	}
+	return r.code, r.stdout.String(), r.stderr.String()
+}
+
+// serve runs serve, cancels it once it is listening, and returns the exit code
+// and output. A preflight failure returns before listening.
+func (e *cliEnv) serve(t *testing.T, extra ...string) (int, string, string) {
+	t.Helper()
+	r := startServe(t, e.args("serve", extra...))
+	if code, listening := r.wait(); !listening {
+		return code, r.stdout.String(), r.stderr.String()
+	}
+	return r.stop()
 }
 
 func openStoreForTest(t *testing.T, dataDir string) *store.Store {
@@ -521,14 +617,20 @@ func TestCLIServeRestartKeepsKeyIDs(t *testing.T) {
 
 	for i := 1; i <= 3; i++ {
 		code, stdout, stderr = env.serve(t)
-		if code != 1 {
+		if code != 0 {
 			t.Fatalf("restart %d serve exit = %d, stderr=%q", i, code, stderr)
 		}
-		if !strings.Contains(stderr, "not implemented yet") {
-			t.Errorf("restart %d serve stderr = %q, want skeleton message", i, stderr)
+		if strings.Contains(stderr, "not implemented yet") {
+			t.Errorf("restart %d serve stderr = %q, still the skeleton message", i, stderr)
 		}
 		if !strings.Contains(stdout, "serve preflight ok") {
 			t.Fatalf("restart %d serve stdout = %q, want preflight summary", i, stdout)
+		}
+		if !strings.Contains(stdout, "console socket listening") {
+			t.Errorf("restart %d serve stdout = %q, want console socket line", i, stdout)
+		}
+		if _, err := os.Lstat(env.socketPath); !os.IsNotExist(err) {
+			t.Errorf("restart %d socket file left behind: %v", i, err)
 		}
 		for purpose, id := range want {
 			if !strings.Contains(stdout, id) {
@@ -564,16 +666,22 @@ func TestCLIServePreflightSummary(t *testing.T) {
 		t.Fatalf("init failed: %d %q", code, stderr)
 	}
 	code, stdout, stderr := env.serve(t)
-	if code != 1 {
-		t.Fatalf("serve exit = %d, want 1 (skeleton after successful preflight)", code)
+	if code != 0 {
+		t.Fatalf("serve exit = %d, want 0 after graceful shutdown, stderr=%q", code, stderr)
 	}
 	if !strings.Contains(stdout, "serve preflight ok:") || !strings.Contains(stdout, "server_secrets=4") {
 		t.Errorf("serve stdout = %q", stdout)
 	}
-	if !strings.Contains(stderr, "not implemented yet") {
-		t.Errorf("serve stderr = %q, want skeleton message", stderr)
+	if !strings.Contains(stdout, "console socket listening: "+env.socketPath) {
+		t.Errorf("serve stdout = %q, want console socket listening line with %s", stdout, env.socketPath)
+	}
+	if strings.Contains(stdout, "not implemented yet") || strings.Contains(stderr, "not implemented yet") {
+		t.Errorf("serve still prints the skeleton message: stdout=%q stderr=%q", stdout, stderr)
 	}
 	if strings.Contains(stdout, "PRIVATE KEY") || len(stderr) > 500 {
 		t.Errorf("serve output looks wrong: stdout=%q stderr=%q", stdout, stderr)
+	}
+	if _, err := os.Lstat(env.socketPath); !os.IsNotExist(err) {
+		t.Errorf("socket file left after serve stopped: %v", err)
 	}
 }

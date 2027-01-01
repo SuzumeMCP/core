@@ -61,6 +61,11 @@ const (
 	ActionPrincipalTokenIssued  = "principal.tokens.issued"
 	ActionPrincipalTokenRevoked = "principal.tokens.revoked"
 	ActionConsoleSessionRevoked = "console.session.revoked"
+
+	// PR-09: local Console socket (consoleipc). `suzumectl admin recover`
+	// revokes every session and token of the target principal; the ledger
+	// records the fixed action name recovery_via_cli with actor_type "cli".
+	ActionAdminRecoveryViaCLI = "recovery_via_cli"
 )
 
 var registeredActions = map[string]struct{}{
@@ -85,6 +90,7 @@ var registeredActions = map[string]struct{}{
 	ActionPrincipalTokenIssued:  {},
 	ActionPrincipalTokenRevoked: {},
 	ActionConsoleSessionRevoked: {},
+	ActionAdminRecoveryViaCLI:   {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.

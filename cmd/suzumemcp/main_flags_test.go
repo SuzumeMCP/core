@@ -24,8 +24,8 @@ func runCLI(args ...string) (int, string, string) {
 }
 
 // TestCLIValidConfigReachesServePreflight: a valid config goes through config
-// validation, migrations, the master key and key verification, and only then
-// stops at the PR-01 skeleton message.
+// validation, migrations, the master key and key verification, then serve
+// listens on the console socket (PR-09) until the context is canceled.
 func TestCLIValidConfigReachesServePreflight(t *testing.T) {
 	path := writeTempConfig(t, `
 public_url = "https://Example.COM/"
@@ -36,29 +36,41 @@ foo = true
 `)
 	dataDir := t.TempDir()
 	keyPath := filepath.Join(t.TempDir(), "master.key")
+	sockPath := filepath.Join(shortTempDir(t), "console.sock")
 
 	code, _, stderr := runCLI("init", "--config", path, "--data-dir", dataDir, "--master-key-path", keyPath, "--experimental-enabled")
 	if code != 0 {
 		t.Fatalf("init exit = %d, stderr=%q", code, stderr)
 	}
 
-	code, stdout, stderr := runCLI("serve", "--config", path, "--data-dir", dataDir, "--master-key-path", keyPath)
-	if code != 1 {
-		t.Fatalf("serve exit = %d, want 1 (skeleton), stderr=%q", code, stderr)
+	r := startServe(t, []string{"serve", "--config", path, "--data-dir", dataDir, "--master-key-path", keyPath, "--socket", sockPath})
+	if code, listening := r.wait(); !listening {
+		t.Fatalf("serve exited %d before listening: %s", code, r.stderr.String())
+	}
+	code, stdout, stderr := r.stop()
+	if code != 0 {
+		t.Fatalf("serve exit = %d after cancel, want 0 (stderr=%q)", code, stderr)
 	}
 	if !strings.Contains(stdout, "serve preflight ok") {
 		t.Errorf("serve stdout = %q, want preflight summary", stdout)
 	}
-	if !strings.Contains(stderr, "serve") || !strings.Contains(stderr, "not implemented yet") {
-		t.Errorf("serve stderr = %q, want not-implemented skeleton message", stderr)
+	if !strings.Contains(stdout, "console socket listening: "+sockPath) {
+		t.Errorf("serve stdout = %q, want console socket listening line", stdout)
 	}
 	if strings.Contains(stderr, "CO_CFG101") {
 		t.Errorf("serve reported a config error for a valid config: %q", stderr)
 	}
+	if strings.Contains(stdout, "not implemented yet") || strings.Contains(stderr, "not implemented yet") {
+		t.Errorf("serve still prints the skeleton message: stdout=%q stderr=%q", stdout, stderr)
+	}
 
 	// Flags may also come before the subcommand.
-	code, stdout, stderr = runCLI("--config", path, "--data-dir", dataDir, "--master-key-path", keyPath, "serve")
-	if code != 1 || !strings.Contains(stdout, "serve preflight ok") || !strings.Contains(stderr, "not implemented yet") {
+	r = startServe(t, []string{"--config", path, "--data-dir", dataDir, "--master-key-path", keyPath, "--socket", sockPath, "serve"})
+	if code, listening := r.wait(); !listening {
+		t.Fatalf("--config before serve exited %d before listening: %s", code, r.stderr.String())
+	}
+	code, stdout, stderr = r.stop()
+	if code != 0 || !strings.Contains(stdout, "serve preflight ok") || !strings.Contains(stdout, "console socket listening") {
 		t.Errorf("--config before serve: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -175,7 +187,7 @@ func TestCLIDataDirFlagReachesLoader(t *testing.T) {
 		t.Errorf("relative data_dir from file: exit=%d stderr=%q, want CO_CFG101", code, stderr)
 	}
 	code, _, stderr = runCLI("doctor", "--config", path, "--data-dir", "/var/lib/suzume")
-	if code != 1 || !strings.Contains(stderr, "not implemented yet") {
-		t.Errorf("--data-dir override: exit=%d stderr=%q, want skeleton message", code, stderr)
+	if code != 1 || !strings.Contains(stderr, "doctor: data_dir") || strings.Contains(stderr, "not implemented yet") {
+		t.Errorf("--data-dir override: exit=%d stderr=%q, want doctor data_dir finding", code, stderr)
 	}
 }

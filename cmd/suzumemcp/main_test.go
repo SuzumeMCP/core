@@ -61,21 +61,22 @@ func TestVersionDefaults(t *testing.T) {
 	}
 }
 
-func TestDoctorStaysSkeleton(t *testing.T) {
-	// PR-03 implements migrate, init and the serve preflight; doctor remains
-	// a not-implemented skeleton until a later PR.
-	cmd := "doctor"
+func TestDoctorIsImplemented(t *testing.T) {
+	// PR-09 implements doctor: it checks the data directory, master key,
+	// database and console socket permissions/owner. With no initialized data
+	// at the default paths it reports findings instead of the old skeleton.
 	var stdout, stderr bytes.Buffer
-	code := run([]string{cmd}, &stdout, &stderr)
+	code := run([]string{"doctor"}, &stdout, &stderr)
+	if strings.Contains(stdout.String(), "not implemented yet") || strings.Contains(stderr.String(), "not implemented yet") {
+		t.Fatalf("doctor is still the skeleton: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
 	if code == 0 {
-		t.Fatalf("%s exit = 0, want non-zero for the PR-01 skeleton", cmd)
+		// Possible only on a host that already has a default data directory and
+		// master key; nothing more to assert here.
+		return
 	}
-	if stdout.Len() != 0 {
-		t.Errorf("%s wrote to stdout: %q", cmd, stdout.String())
-	}
-	msg := stderr.String()
-	if !strings.Contains(msg, cmd) || !strings.Contains(msg, "not implemented yet") {
-		t.Errorf("%s stderr = %q, want a clear not-implemented message", cmd, msg)
+	if !strings.Contains(stderr.String(), "suzumemcp: doctor:") {
+		t.Errorf("doctor stderr = %q, want typed doctor diagnostics", stderr.String())
 	}
 }
 
