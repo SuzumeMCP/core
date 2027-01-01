@@ -8,6 +8,7 @@ import (
 
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
+	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/httpapi"
 	"github.com/SuzumeMCP/server/internal/oauth"
@@ -74,6 +75,19 @@ func (h *handler) recordAudit(ctx context.Context, actorID, action, targetType, 
 		Detail:     detail,
 	}); err != nil && h.log != nil {
 		h.log.Error("console: audit record failed", "action", action)
+	}
+}
+
+// ownerActor builds the core.Actor for an authenticated Console session: the
+// audit actor is the principal (actor_type "owner") and approvals are
+// attributed to that principal. The local console socket uses actor_type "cli".
+func (h *handler) ownerActor(r *http.Request, sess *consoleauth.SessionInfo) core.Actor {
+	return core.Actor{
+		Type:        audit.ActorOwner,
+		ID:          sess.PrincipalID,
+		PrincipalID: sess.PrincipalID,
+		RequestID:   httpapi.RequestID(r.Context()),
+		IPHash:      h.svc.BucketIP(r),
 	}
 }
 
@@ -160,23 +174,13 @@ func (h *handler) handleOAuthCodeDecide(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	approve := req.Decision == "approve"
-	res, derr := h.oauth.DecideCode(ctx, target.RequestID, approve, req.AcknowledgeRedirectHost, req.Reason, sess.PrincipalID)
+	// Same core use case as the local console socket (oauth code approve/deny):
+	// state transition and audit record (oauth.code.approved/denied) live in core.
+	res, derr := h.core.DecideOAuthCode(ctx, h.ownerActor(r, sess), target.RequestID, approve, req.AcknowledgeRedirectHost, req.Reason)
 	if derr != nil {
 		writeAPIError(w, derr, 0)
 		return
 	}
-	action := audit.ActionOAuthCodeDenied
-	if approve {
-		action = audit.ActionOAuthCodeApproved
-	}
-	h.recordAudit(ctx, sess.PrincipalID, action, "oauth_authorize_request", res.RequestID, audit.OutcomeSuccess, map[string]any{
-		"client_id":                 res.ClientID,
-		"decision":                  res.Decision,
-		"redirect_uri":              res.RedirectURI,
-		"phishing_level":            res.PhishingWarning.Level,
-		"acknowledge_redirect_host": res.AcknowledgedRedirectHost,
-		"reason":                    req.Reason,
-	}, h.svc.BucketIP(r))
 	w.Header().Set("Cache-Control", "no-store")
 	httpapi.WriteJSON(w, http.StatusOK, res)
 }
@@ -184,7 +188,7 @@ func (h *handler) handleOAuthCodeDecide(w http.ResponseWriter, r *http.Request, 
 // ---------------------------------------------------------------- DCR approval
 
 func (h *handler) handleDCRPending(w http.ResponseWriter, r *http.Request, _ *consoleauth.SessionInfo) {
-	views, e := h.oauth.ListPendingDCR(r.Context())
+	views, e := h.core.ListPendingDCR(r.Context())
 	if e != nil {
 		writeAPIError(w, e, 0)
 		return
@@ -228,18 +232,11 @@ func (h *handler) handleDCRApprove(w http.ResponseWriter, r *http.Request, sess 
 		writeFault(w, f)
 		return
 	}
-	view, clientName, e := h.oauth.ApproveDCR(ctx, clientID, sess.PrincipalID)
+	view, e := h.core.ApproveDCR(ctx, h.ownerActor(r, sess), clientID)
 	if e != nil {
 		writeAPIError(w, e, 0)
 		return
 	}
-	h.recordAudit(ctx, sess.PrincipalID, audit.ActionOAuthDCRApproved, "oauth_client", clientID, audit.OutcomeSuccess, map[string]any{
-		"client_name":         clientName,
-		"registration_method": view.RegistrationMethod,
-		"redirect_hosts":      view.RedirectHosts,
-		"scope":               view.Scope,
-		"phishing_level":      view.PhishingWarning.Level,
-	}, h.svc.BucketIP(r))
 	w.Header().Set("Cache-Control", "no-store")
 	httpapi.WriteJSON(w, http.StatusOK, view)
 }
@@ -268,20 +265,14 @@ func (h *handler) handleDCRDeny(w http.ResponseWriter, r *http.Request, sess *co
 		writeFault(w, f)
 		return
 	}
-	clientName, e := h.oauth.DenyDCR(ctx, clientID, req.Reason)
+	res, e := h.core.DenyDCR(ctx, h.ownerActor(r, sess), clientID, req.Reason)
 	if e != nil {
 		writeAPIError(w, e, 0)
 		return
 	}
-	h.recordAudit(ctx, sess.PrincipalID, audit.ActionOAuthDCRDenied, "oauth_client", clientID, audit.OutcomeSuccess, map[string]any{
-		"client_name": clientName,
-		"reason":      req.Reason,
-		"deleted":     true,
-	}, h.svc.BucketIP(r))
 	w.Header().Set("Cache-Control", "no-store")
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"client_id": clientID, "status": "denied", "deleted": true,
-	})
+	// res.ClientID is the canonical stored client_id, not the URL path fragment.
+	httpapi.WriteJSON(w, http.StatusOK, res)
 }
 
 // ---------------------------------------------------------------- clients CRUD

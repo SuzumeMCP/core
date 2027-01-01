@@ -4,5 +4,8 @@
 //
 // It must stay transport independent: it never imports net/http (enforced by
 // scripts/check-arch.sh). Dependencies: L0-L2.
-// PR-01 registers the package layout only; the implementation lands from PR-03.
+//
+// Both the Console HTTP API (internal/entry/console) and the local Console
+// socket (internal/consoleipc) call the same use cases here, so state
+// transitions and audit records stay identical across transports.
 package core

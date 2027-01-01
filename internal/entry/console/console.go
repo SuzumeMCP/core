@@ -13,6 +13,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
+	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/httpapi"
 	"github.com/SuzumeMCP/server/internal/oauth"
@@ -51,6 +52,10 @@ type Options struct {
 	Principals *principals.Service
 	// Auditor writes the append-only audit log; nil uses a Recorder on Clock.
 	Auditor *audit.Recorder
+	// Core is the shared use-case gateway (PR-09). nil builds one from
+	// Service, OAuth, Principals and Auditor so the Console API and the local
+	// Console socket run the same use cases.
+	Core *core.App
 }
 
 type handler struct {
@@ -61,6 +66,7 @@ type handler struct {
 	oauth      *oauth.Service
 	principals *principals.Service
 	auditor    *audit.Recorder
+	core       *core.App
 }
 
 // Register adds the PR-07 Console authentication routes to r:
@@ -104,9 +110,20 @@ func Register(r *httpapi.Router, opts Options) error {
 	if auditor == nil {
 		auditor = audit.NewRecorder(clock)
 	}
+	coreApp := opts.Core
+	if coreApp == nil {
+		var cerr error
+		coreApp, cerr = core.New(core.Options{
+			OAuth: opts.OAuth, Principals: opts.Principals, ConsoleAuth: opts.Service,
+			Auditor: auditor, Clock: clock, Logger: opts.Logger,
+		})
+		if cerr != nil {
+			return cerr
+		}
+	}
 	h := &handler{
 		cfg: cfg, clock: clock, log: opts.Logger, svc: opts.Service,
-		oauth: opts.OAuth, principals: opts.Principals, auditor: auditor,
+		oauth: opts.OAuth, principals: opts.Principals, auditor: auditor, core: coreApp,
 	}
 
 	r.HandleFunc(http.MethodPost, PathLogin, h.handleLogin)

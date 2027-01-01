@@ -28,6 +28,12 @@ const (
 	DefaultDataDir = "/var/lib/suzumemcp"
 	// DefaultMasterKeyPath is the KEK file location (0600, outside the DB).
 	DefaultMasterKeyPath = "/etc/suzumemcp/master.key"
+	// DefaultConsoleSocketPath is the local Console Unix domain socket
+	// (PR-09: mode 0600, owner suzumemcp, directory /run/suzumemcp 0750).
+	DefaultConsoleSocketPath = "/run/suzumemcp/console.sock"
+	// MaxSocketPathBytes is the longest accepted Unix socket path (Linux
+	// sockaddr_un.sun_path is 108 bytes including the trailing NUL).
+	MaxSocketPathBytes = 107
 
 	// DefaultStorageMaxBytes is the 10 GiB CAS quota default (meta.example.json).
 	DefaultStorageMaxBytes int64 = 10737418240
@@ -136,6 +142,7 @@ type Console struct {
 	MFA               string
 	AllowedOrigins    []string
 	RefreshRotation   bool
+	SocketPath        string
 }
 
 // MCP holds the MCP profile configuration.
@@ -208,6 +215,7 @@ var specs = map[string]keySpec{
 	"console.mfa":                  {kindString},
 	"console.allowed_origins":      {kindStringList},
 	"console.refresh_rotation":     {kindBool},
+	"console.socket_path":          {kindString},
 	"mcp.static_bearer_enabled":    {kindBool},
 	"mcp.ai_tools_enabled":         {kindBool},
 	"api.events_long_poll_sec":     {kindInt},
@@ -261,6 +269,7 @@ func Default() *Config {
 			MFA:               MFAWebAuthn,
 			AllowedOrigins:    []string{},
 			RefreshRotation:   true,
+			SocketPath:        DefaultConsoleSocketPath,
 		},
 		MCP: MCP{
 			StaticBearerEnabled: true,
@@ -786,6 +795,24 @@ func applyValue(cfg *Config, key string, val any) error {
 		cfg.Console.AllowedOrigins = origins
 	case "console.refresh_rotation":
 		cfg.Console.RefreshRotation = val.(bool)
+	case "console.socket_path":
+		raw := val.(string)
+		for _, part := range strings.Split(filepath.ToSlash(raw), "/") {
+			if part == "." || part == ".." {
+				return invalid("configuration key %q: path traversal segments are not allowed", key)
+			}
+		}
+		norm, reason := validateAbsPath(raw)
+		if reason != "" {
+			return invalid("configuration key %q: %s", key, reason)
+		}
+		if len(norm) > MaxSocketPathBytes {
+			return invalid("configuration key %q must be at most %d bytes", key, MaxSocketPathBytes)
+		}
+		if strings.ContainsAny(norm, " \t") {
+			return invalid("configuration key %q: must not contain whitespace", key)
+		}
+		cfg.Console.SocketPath = norm
 
 	case "mcp.static_bearer_enabled":
 		cfg.MCP.StaticBearerEnabled = val.(bool)

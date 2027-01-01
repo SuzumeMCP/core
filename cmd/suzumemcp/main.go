@@ -12,24 +12,34 @@
 // PR-02 wired the --config flag and configuration loading (flag > environment
 // > file > default; failures are CO_CFG101 INVALID_CONFIG). PR-03 implements
 // migrate, init and the preflight of serve (SQLite store, embedded migrations,
-// KEK loading, key decryption and verification). HTTP entry points and the
-// Console socket are not implemented yet: serve stops after the preflight with
-// a clear not-implemented message.
+// KEK loading, key decryption and verification). PR-09 makes serve listen on
+// the local Console Unix domain socket (console.sock, mode 0600, SO_PEERCRED)
+// and implements doctor (configuration, data directory, keys, database and
+// console socket permission/owner checks). HTTP entry points on TCP are wired
+// by later PRs.
 package main
 
 import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/config"
+	"github.com/SuzumeMCP/server/internal/consoleauth"
+	"github.com/SuzumeMCP/server/internal/consoleipc"
+	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/oauth"
 	"github.com/SuzumeMCP/server/internal/platform"
+	"github.com/SuzumeMCP/server/internal/principals"
 	"github.com/SuzumeMCP/server/internal/store"
 )
 
@@ -69,6 +79,7 @@ Flags:
   --public-url URL         Override public_url (https://host, no trailing slash)
   --data-dir DIR           Override data_dir
   --master-key-path PATH   Override master_key_path
+  --socket PATH            Override console.socket_path (default /run/suzumemcp/console.sock)
   --experimental-enabled   Turn on the experimental.enabled master switch (use =false to turn off)
   -h, --help               Show this help
 
@@ -78,10 +89,10 @@ Run "suzumemcp help" for this help.
 // knownSubcommands is the closed set of subcommands in the §1.4 command
 // skeleton with the PR that lands each one.
 var knownSubcommands = map[string]string{
-	"serve":   "PR-03",
+	"serve":   "PR-09",
 	"migrate": "PR-03",
 	"init":    "PR-03",
-	"doctor":  "PR-03+",
+	"doctor":  "PR-09",
 }
 
 type cliArgs struct {
@@ -101,6 +112,7 @@ func parseArgs(args []string) (*cliArgs, error) {
 		"public-url":      "public_url",
 		"data-dir":        "data_dir",
 		"master-key-path": "master_key_path",
+		"socket":          "console.socket_path",
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -159,8 +171,18 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run executes the command line and returns the process exit code.
+// run executes the command line with a signal-aware context (serve stops on
+// SIGINT/SIGTERM) and returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runCommand(ctx, args, stdout, stderr, nil)
+}
+
+// runCommand executes the command line. ctx bounds long-running commands
+// (serve); onServeReady is called with the socket path once serve is listening
+// (tests use it to drive and cancel the server).
+func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, onServeReady func(string)) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -212,10 +234,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		case "init":
 			return runInit(cfg, stdout, stderr)
 		case "serve":
-			return runServe(cfg, stdout, stderr)
+			return runServeContext(ctx, cfg, stdout, stderr, onServeReady)
+		case "doctor":
+			return runDoctor(cfg, stdout, stderr)
 		default:
-			// doctor stays a PR-01 skeleton until a later PR implements it.
-			fmt.Fprintf(stderr, "suzumemcp: %s is not implemented yet (PR-01 skeleton; planned in %s)\n", cmd, pr)
+			fmt.Fprintf(stderr, "suzumemcp: %s is not implemented yet (planned in %s)\n", cmd, pr)
 			return 1
 		}
 	}
@@ -354,20 +377,23 @@ func runInit(cfg *config.Config, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runServe runs the PR-03 startup preflight: migrate, load the master key
+// runServeContext runs the startup preflight: migrate, load the master key
 // (never creating one), decrypt and verify every active server key and the
 // server secrets. A missing master key, a missing init or one tampered byte
 // fails with a non-zero exit and never regenerates anything. When the
-// preflight passes, HTTP serving is still the PR-01 skeleton stop.
-func runServe(cfg *config.Config, stdout, stderr io.Writer) int {
-	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
-	defer cancel()
+// preflight passes, it builds the services, listens on the local Console Unix
+// domain socket (console.sock, mode 0600, SO_PEERCRED) and serves until ctx is
+// canceled, then shuts down and removes the socket file. HTTP entry points on
+// TCP are wired by later PRs.
+func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, onReady func(string)) int {
+	bootCtx, cancelBoot := context.WithTimeout(ctx, opTimeout)
+	defer cancelBoot()
 	st, err := store.Open(cfg.DataDir, store.Options{})
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
 	defer st.Close()
-	if _, err := st.Migrate(ctx); err != nil {
+	if _, err := st.Migrate(bootCtx); err != nil {
 		return fail(stderr, "serve", err)
 	}
 	kek, err := crypto.LoadKEK(crypto.KEKOptions{
@@ -378,23 +404,78 @@ func runServe(cfg *config.Config, stdout, stderr io.Writer) int {
 		return fail(stderr, "serve", err)
 	}
 	defer kek.Zero()
-	keys, err := st.LoadAndVerifyKeys(ctx, kek)
+	keys, err := st.LoadAndVerifyKeys(bootCtx, kek)
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
-	secrets, err := st.LoadAndVerifySecrets(ctx, kek)
+	secrets, err := st.LoadAndVerifySecrets(bootCtx, kek)
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
-	secretCount := len(secrets.Values)
-	for _, v := range secrets.Values {
-		clear(v)
-	}
+	defer func() {
+		for _, v := range secrets.Values {
+			clear(v)
+		}
+	}()
 	fmt.Fprintf(stdout, "serve preflight ok: snp_server_ed25519=%s e2ee_p256=%s server_secrets=%d\n",
-		keys.SNPServerEd25519.KeyID, keys.E2EEP256.KeyID, secretCount)
-	fmt.Fprintln(stderr, "suzumemcp: serve is not implemented yet (PR-01 skeleton; HTTP entry points are planned in PR-05)")
-	if cerr := st.Close(); cerr != nil {
-		return fail(stderr, "serve", cerr)
+		keys.SNPServerEd25519.KeyID, keys.E2EEP256.KeyID, len(secrets.Values))
+
+	clock := platform.RealClock{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	oauthSvc, err := oauth.NewService(oauth.Options{
+		Store:  st,
+		Config: cfg,
+		Clock:  clock,
+		Secrets: oauth.Secrets{
+			CodeHMAC:      secrets.Values["oauth_code_hmac"],
+			DPoPNonceHMAC: secrets.Values["dpop_nonce_hmac"],
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
 	}
-	return 1
+	consoleSvc, err := consoleauth.NewService(consoleauth.Options{
+		Store:      st,
+		Config:     cfg,
+		Clock:      clock,
+		KEK:        kek,
+		IPHashSalt: secrets.Values["ip_hash_salt"],
+		Logger:     logger,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	prSvc := principals.NewService(st, clock)
+	app, err := core.New(core.Options{
+		OAuth:       oauthSvc,
+		Principals:  prSvc,
+		ConsoleAuth: consoleSvc,
+		Auditor:     audit.NewRecorder(clock),
+		Clock:       clock,
+		Logger:      logger,
+	})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	socketPath := cfg.Console.SocketPath
+	if socketPath == "" {
+		socketPath = consoleipc.DefaultSocketPath
+	}
+	srv, err := consoleipc.Listen(consoleipc.Options{Path: socketPath, Core: app, Logger: logger})
+	if err != nil {
+		return fail(stderr, "serve", err)
+	}
+	fmt.Fprintf(stdout, "console socket listening: %s (mode 0600, dir 0750)\n", socketPath)
+	if f, ok := stdout.(interface{ Sync() error }); ok {
+		_ = f.Sync()
+	}
+	if onReady != nil {
+		onReady(socketPath)
+	}
+	if serr := srv.Serve(ctx); serr != nil {
+		return fail(stderr, "serve", serr)
+	}
+	fmt.Fprintln(stdout, "serve stopped")
+	return 0
 }
