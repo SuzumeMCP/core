@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/SuzumeMCP/server/internal/errors"
@@ -72,7 +73,7 @@ func (s *Service) ContentHead(ctx context.Context, nodeID, jobID string) (*Conte
 		st := &ContentState{
 			Direction: decl.Direction, DeclaredSize: decl.Size, DeclaredSHA: decl.SHA256,
 			Total: j.ContentTotalBytes, Received: j.ContentReceivedBytes,
-			Complete: j.ContentTotalBytes > 0 && j.ContentReceivedBytes >= j.ContentTotalBytes && j.ContentSHA256 != "",
+			Complete: j.ContentSHA256 != "" && j.ContentReceivedBytes >= j.ContentTotalBytes,
 		}
 		out = st
 		return nil
@@ -248,6 +249,70 @@ func (s *Service) ContentPut(ctx context.Context, nodeID, jobID string, rng Node
 		return out, jobErr("NP_DAT605", "content persistence failed")
 	}
 	return out, nil
+}
+
+// stageUploadContent stages the Server → Node plaintext payload of a
+// std.fs.write job (args.content.direction="upload") as the job's /content
+// file and records it as complete content in the same transaction (PR-E5).
+// The returned cleanup removes the staged file; Enqueue keeps it only when
+// the job row transaction commits and drops it otherwise.
+func (s *Service) stageUploadContent(ctx context.Context, tx *store.DomainTx, jobID string, data []byte) (func(), *errors.Error) {
+	path, perr := s.contentFilePath(jobID)
+	if perr != nil {
+		return nil, perr
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".upload-*.tmp")
+	if err != nil {
+		return nil, jobErr("NP_DAT605", "content storage is unavailable")
+	}
+	tmp := f.Name()
+	closed := false
+	cleanupTmp := func() {
+		if !closed {
+			_ = f.Close()
+		}
+		_ = os.Remove(tmp)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		cleanupTmp()
+		return nil, jobErr("NP_DAT605", "content could not be stored")
+	}
+	if len(data) > 0 {
+		if _, err := f.Write(data); err != nil {
+			cleanupTmp()
+			return nil, jobErr("NP_DAT605", "content could not be stored")
+		}
+	}
+	if err := f.Sync(); err != nil {
+		cleanupTmp()
+		return nil, jobErr("NP_DAT605", "content could not be stored")
+	}
+	if err := f.Close(); err != nil {
+		closed = true
+		_ = os.Remove(tmp)
+		return nil, jobErr("NP_DAT605", "content could not be stored")
+	}
+	closed = true
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return nil, jobErr("NP_DAT605", "content could not be stored")
+	}
+	cleanup := func() { _ = os.Remove(path) }
+	if _, err := tx.JobSetContentTotal(ctx, int64(len(data)), jobID); err != nil {
+		cleanup()
+		if e, ok := errors.As(err); ok {
+			return nil, e
+		}
+		return nil, jobErr("SV_SYS902", "content staging failed")
+	}
+	if _, err := tx.JobSetContentProgress(ctx, int64(len(data)), sha256Hex(data), jobID); err != nil {
+		cleanup()
+		if e, ok := errors.As(err); ok {
+			return nil, e
+		}
+		return nil, jobErr("SV_SYS902", "content staging failed")
+	}
+	return cleanup, nil
 }
 
 // hashFile computes the lowercase hex SHA-256 of a file by streaming it.

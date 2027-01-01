@@ -94,6 +94,25 @@ func (s *Service) Enqueue(ctx context.Context, in EnqueueInput) (*EnqueueResult,
 	if re := checkSuzumeRefs(argsCanon, op); re != nil {
 		return nil, re
 	}
+	// PR-E5: a Server → Node payload (std.fs.write upload direction) must match
+	// the declared args.content descriptor and content_max_bytes before the job
+	// exists; Enqueue stages it so /content serves it from the first delivery.
+	if in.UploadContent != nil {
+		data := *in.UploadContent
+		decl := contentDeclOf(string(argsCanon))
+		if decl.Direction != "upload" {
+			return nil, jobErr("SV_REQ102", "upload content requires args.content.direction=\"upload\"")
+		}
+		if decl.Size < 0 || decl.Size != int64(len(data)) {
+			return nil, jobErr("SV_REQ102", "args.content.size does not match the upload content length")
+		}
+		if decl.SHA256 == "" || decl.SHA256 != sha256Hex(data) {
+			return nil, jobErr("SV_REQ102", "args.content.sha256 does not match the upload content")
+		}
+		if limits := s.limits(ctx); int64(len(data)) > limits.ContentMaxBytes {
+			return nil, jobErr("NP_TRN103", "content exceeds content_max_bytes")
+		}
+	}
 
 	live := in.Live
 	if v, ok := argBool(argsCanon, "live"); ok && v {
@@ -252,12 +271,20 @@ func (s *Service) Enqueue(ctx context.Context, in EnqueueInput) (*EnqueueResult,
 	}
 
 	var (
-		result       *EnqueueResult
-		replayHit    bool
-		replayJob    Job
-		replayApprov ApprovalInfo
-		hasApproval  bool
+		result        *EnqueueResult
+		replayHit     bool
+		replayJob     Job
+		replayApprov  ApprovalInfo
+		hasApproval   bool
+		stagedCleanup func()
 	)
+	defer func() {
+		// A staged Server → Node payload is only kept when the job row commits;
+		// a failed transaction must not leave an orphan content file behind.
+		if stagedCleanup != nil {
+			stagedCleanup()
+		}
+	}()
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
 		// 24 h TTL: expired keys are reusable from now on.
 		if idemKey != "" {
@@ -325,6 +352,19 @@ func (s *Service) Enqueue(ctx context.Context, in EnqueueInput) (*EnqueueResult,
 				return err
 			}
 		}
+		if in.UploadContent != nil {
+			// Stage the Server → Node payload and record it as complete content
+			// in the same transaction as the job row (PR-E5).
+			data := *in.UploadContent
+			cleanup, se := s.stageUploadContent(ctx, tx, jobID, data)
+			if se != nil {
+				return se
+			}
+			stagedCleanup = cleanup
+			job.ContentTotalBytes = int64(len(data))
+			job.ContentReceivedBytes = int64(len(data))
+			job.ContentSHA256 = sha256Hex(data)
+		}
 		status := "queued"
 		if approvalRequired {
 			status = "pending"
@@ -367,6 +407,7 @@ func (s *Service) Enqueue(ctx context.Context, in EnqueueInput) (*EnqueueResult,
 		}
 		return out, nil
 	}
+	stagedCleanup = nil
 	return result, nil
 }
 

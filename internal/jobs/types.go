@@ -221,6 +221,11 @@ type EnqueueInput struct {
 	ApprovalKind string
 	// ApprovalTTL overrides the default approval lifetime in seconds.
 	ApprovalTTL int64
+	// UploadContent, when non-nil, is the Server → Node plaintext payload of a
+	// std.fs.write job (args.content.direction="upload"). Enqueue stages it as
+	// the job's /content payload before the job can be delivered (PR-E5), so
+	// the Node's GET /node/v0/jobs/{id}/content always has the bytes ready.
+	UploadContent *[]byte
 }
 
 // EnqueueResult is the outcome of Enqueue. Status is "queued" when the job is
