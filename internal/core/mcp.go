@@ -348,6 +348,9 @@ func (a *App) mcpDispatch(ctx context.Context, principalID, tool string, args ma
 				return a.mcpNodeCall(ctx, principalID, rest)
 			}
 		}
+		if al, ok := a.mcpAliasFor(ctx, tool); ok {
+			return a.mcpAliasCall(ctx, principalID, al, args)
+		}
 		return nil, errors.New("MC_TOL301").WithDetail("unknown tool")
 	}
 }
@@ -371,6 +374,61 @@ func (a *App) MCPExperimentalFeatures(ctx context.Context) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// MCPAliases returns the registered x.* MCP aliases (the mcp_aliases
+// document), sorted by alias name so tools/list is deterministic. A missing
+// guardrails service or an unreadable document yields no aliases.
+func (a *App) MCPAliases(ctx context.Context) []MCPAliasView {
+	if a.guardrails == nil {
+		return nil
+	}
+	v, e := a.guardrails.GetMCPAliases(ctx)
+	if e != nil || v == nil || len(v.Aliases) == 0 {
+		return nil
+	}
+	out := make([]MCPAliasView, len(v.Aliases))
+	copy(out, v.Aliases)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Alias < out[j].Alias })
+	return out
+}
+
+// mcpAliasFor returns the registered alias exposed under the given tool name.
+// The dev_ prefix is reserved for experimental operations and is never an
+// alias name.
+func (a *App) mcpAliasFor(ctx context.Context, name string) (MCPAliasView, bool) {
+	if name == "" || strings.HasPrefix(name, "dev_") {
+		return MCPAliasView{}, false
+	}
+	for _, al := range a.MCPAliases(ctx) {
+		if al.Alias == name {
+			return al, true
+		}
+	}
+	return MCPAliasView{}, false
+}
+
+// mcpAliasCall delegates an alias tool call to node_call semantics: the alias
+// supplies the operation (and node_id when it names one), and the call
+// arguments supply node_id (when the alias has none), args, timeout_ms and
+// idempotency_key. mcpNodeCall goes through EnqueueJob -> jobs.Enqueue, which
+// runs authz.Evaluate, so an alias never bypasses authorization.
+func (a *App) mcpAliasCall(ctx context.Context, principalID string, al MCPAliasView, args map[string]any) (any, *errors.Error) {
+	fixedNode := strings.TrimSpace(al.NodeID)
+	argNode := strings.TrimSpace(mcpStr(args, "node_id"))
+	nodeID := fixedNode
+	if nodeID == "" {
+		nodeID = argNode
+	} else if argNode != "" && argNode != fixedNode {
+		return nil, errors.New("MC_TOL101").WithDetail("node_id is fixed by this alias")
+	}
+	callArgs := map[string]any{"node_id": nodeID, "op": strings.TrimSpace(al.Operation)}
+	for _, k := range []string{"args", "timeout_ms", "idempotency_key"} {
+		if v, ok := args[k]; ok && v != nil {
+			callArgs[k] = v
+		}
+	}
+	return a.mcpNodeCall(ctx, principalID, callArgs)
 }
 
 // MCPRefResult stores a large tool output in the CAS as a /server/mcp-results

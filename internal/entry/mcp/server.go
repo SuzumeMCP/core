@@ -454,7 +454,8 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, ident core.MC
 	case "tools/list":
 		aiEnabled := h.cfg.MCP.AIToolsEnabled || h.core.MCPRuntimeFeatures(ctx)
 		devOps := h.core.MCPExperimentalFeatures(ctx)
-		writeRPCResult(w, id, map[string]any{"tools": wireTools(exposedTools(aiEnabled, devOps))})
+		aliases := h.core.MCPAliases(ctx)
+		writeRPCResult(w, id, map[string]any{"tools": wireTools(exposedTools(aiEnabled, devOps, aliases))})
 		return
 	case "tools/call":
 		h.handleToolsCall(w, ctx, ident, modern, id, paramsObj, clientCaps)
@@ -480,7 +481,8 @@ func (h *handler) handleToolsCall(w http.ResponseWriter, ctx context.Context, id
 	}
 	aiEnabled := h.cfg.MCP.AIToolsEnabled || h.core.MCPRuntimeFeatures(ctx)
 	devOps := h.core.MCPExperimentalFeatures(ctx)
-	tools := exposedTools(aiEnabled, devOps)
+	aliases := h.core.MCPAliases(ctx)
+	tools := exposedTools(aiEnabled, devOps, aliases)
 	tool, ok := findTool(tools, name)
 	if !ok {
 		e := errors.New("MC_TOL301").WithDetail("unknown tool")

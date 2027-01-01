@@ -1,7 +1,10 @@
 package mcpentry
 
 import (
+	"sort"
 	"strings"
+
+	"github.com/SuzumeMCP/server/internal/core"
 )
 
 // Tool is one entry of the MCP tool registry (tools/list + tools/call
@@ -596,19 +599,83 @@ func devToolDefs(ops []string) []Tool {
 	return out
 }
 
+// aliasToolDefs builds the tools/list entries for the registered x.* MCP
+// aliases, sorted by alias name so the list is deterministic. Each alias is
+// exposed as a short-name tool with node_call semantics: the alias supplies
+// the operation (and node_id when it names one), so node_id is required in
+// the arguments only when the alias has none. Names colliding with a built-in
+// tool or the reserved dev_ prefix are skipped so an alias can never overwrite
+// another tool.
+func aliasToolDefs(aliases []core.MCPAliasView, taken map[string]bool) []Tool {
+	if len(aliases) == 0 {
+		return nil
+	}
+	sorted := make([]core.MCPAliasView, len(aliases))
+	copy(sorted, aliases)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Alias < sorted[j].Alias })
+	out := make([]Tool, 0, len(sorted))
+	seen := make(map[string]bool, len(taken)+len(sorted))
+	for name := range taken {
+		seen[name] = true
+	}
+	for _, al := range sorted {
+		name := strings.TrimSpace(al.Alias)
+		op := strings.TrimSpace(al.Operation)
+		if name == "" || op == "" || seen[name] || strings.HasPrefix(name, "dev_") {
+			continue
+		}
+		seen[name] = true
+		props := map[string]any{
+			"args":            map[string]any{"type": "object", "description": "Operation arguments."},
+			"timeout_ms":      map[string]any{"type": "integer", "minimum": 1, "maximum": 86400000, "description": "Job timeout in milliseconds (default 60000)."},
+			"async":           map[string]any{"type": "boolean", "description": "Return the job id immediately."},
+			"idempotency_key": idemProp(),
+		}
+		var required []string
+		if strings.TrimSpace(al.NodeID) == "" {
+			props["node_id"] = nodeIDProp()
+			required = []string{"node_id"}
+		}
+		desc := strings.TrimSpace(al.Description)
+		if desc == "" {
+			desc = "Call the Node operation " + op + " through node_call semantics (node_id and args)."
+		} else {
+			desc = "[" + op + "] " + desc
+		}
+		out = append(out, Tool{
+			Name:        name,
+			Description: desc,
+			InputSchema: obj(props, required, false),
+		})
+	}
+	return out
+}
+
 // exposedTools returns the tools visible for the current feature state in
 // golden order: standard tools, then optional ai_* (when enabled), then
-// dev_* (enabled experimental operations, sorted).
-func exposedTools(aiEnabled bool, devOps []string) []Tool {
+// dev_* (enabled experimental operations, sorted), then registered x.*
+// aliases (sorted by alias name). Aliases that collide with any built-in
+// tool name (standard or optional ai_*) or the reserved dev_ prefix are
+// ignored.
+func exposedTools(aiEnabled bool, devOps []string, aliases []core.MCPAliasView) []Tool {
 	base := toolDefs()
-	out := make([]Tool, 0, len(base)+len(devOps))
+	out := make([]Tool, 0, len(base)+len(devOps)+len(aliases))
+	taken := make(map[string]bool, len(base))
 	for _, t := range base {
+		// Every fixed tool name is reserved, including ai_* tools that are
+		// hidden while mcp.ai_tools_enabled is false.
+		taken[t.Name] = true
 		if t.AITool && !aiEnabled {
 			continue
 		}
 		out = append(out, t)
 	}
-	out = append(out, devToolDefs(devOps)...)
+	dev := devToolDefs(devOps)
+	for _, t := range dev {
+		taken[t.Name] = true
+	}
+	out = append(out, dev...)
+	out = append(out, aliasToolDefs(aliases, taken)...)
 	return out
 }
 
