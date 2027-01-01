@@ -18,10 +18,10 @@ func TestConsoleAdminMigration0004Schema(t *testing.T) {
 		t.Fatalf("fourth migration = v%d %q, want v4 console_oauth_admin", m.Version, m.Name)
 	}
 	st := openMigratedStore(t)
-	// After PR-15 the latest embedded schema version is 10
-	// (0010_dav_app_passwords); 0004 must still be applied as version 4.
-	if got := schemaVersion(t, st); got != 10 {
-		t.Fatalf("schema version = %d, want 10", got)
+	// After PR-16 the latest embedded schema version is 11
+	// (0011_mcp_idempotency); 0004 must still be applied as version 4.
+	if got := schemaVersion(t, st); got != 11 {
+		t.Fatalf("schema version = %d, want 11", got)
 	}
 	wantCols := []string{"principal_id", "version", "etag", "rules_json", "updated_at", "updated_by"}
 	rows, err := st.read.Query(`PRAGMA table_info(principal_grants)`)

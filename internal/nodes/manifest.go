@@ -722,18 +722,54 @@ func (s *Service) ManifestStatus(ctx context.Context, nodeID string) (*ManifestS
 // ManifestOperationView is one operations[] entry of the Console manifest
 // view.
 type ManifestOperationView struct {
-	Name         string `json:"name"`
-	Hash         string `json:"hash"`
-	ApprovedHash string `json:"approved_hash,omitempty"`
-	Status       string `json:"status"`
-	Risk         string `json:"risk,omitempty"`
-	Exclusive    string `json:"exclusive,omitempty"`
-	Idempotent   *bool  `json:"idempotent,omitempty"`
-	Cancellable  *bool  `json:"cancellable,omitempty"`
-	ApprovedAt   int64  `json:"approved_at,omitempty"`
-	ApprovedBy   string `json:"approved_by,omitempty"`
-	RejectedAt   int64  `json:"rejected_at,omitempty"`
-	UpdatedAt    int64  `json:"updated_at"`
+	Name         string          `json:"name"`
+	Hash         string          `json:"hash"`
+	ApprovedHash string          `json:"approved_hash,omitempty"`
+	Status       string          `json:"status"`
+	Risk         string          `json:"risk,omitempty"`
+	Exclusive    string          `json:"exclusive,omitempty"`
+	Idempotent   *bool           `json:"idempotent,omitempty"`
+	Cancellable  *bool           `json:"cancellable,omitempty"`
+	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
+	ApprovedAt   int64           `json:"approved_at,omitempty"`
+	ApprovedBy   string          `json:"approved_by,omitempty"`
+	RejectedAt   int64           `json:"rejected_at,omitempty"`
+	UpdatedAt    int64           `json:"updated_at"`
+}
+
+// rawInputSchema converts the stored input_schema_json into a JSON value for
+// ManifestOperationView (nil when the stored text is not valid JSON).
+func rawInputSchema(s string) json.RawMessage {
+	if strings.TrimSpace(s) == "" || !json.Valid([]byte(s)) {
+		return nil
+	}
+	return json.RawMessage(s)
+}
+
+// OperationCatalog returns the node's declared operations including their
+// input_schema (used by the MCP node_ops tool). It answers CO_RES301 when the
+// node does not exist.
+func (s *Service) OperationCatalog(ctx context.Context, nodeID string) ([]ManifestOperationView, *errors.Error) {
+	if _, err := s.st.NodeGet(ctx, nodeID); err != nil {
+		if store.IsKind(err, store.KindNotFound) {
+			return nil, errors.New("CO_RES301").WithDetail("node does not exist")
+		}
+		return nil, npErr("NP_SYS803", "node lookup failed")
+	}
+	ops, err := s.st.NodeOperationList(ctx, nodeID)
+	if err != nil {
+		return nil, npErr("NP_SYS803", "manifest lookup failed")
+	}
+	out := make([]ManifestOperationView, 0, len(ops))
+	for _, o := range ops {
+		out = append(out, ManifestOperationView{
+			Name: o.OpName, Hash: o.OperationHash, ApprovedHash: o.ApprovedHash, Status: o.ApprovalStatus,
+			Risk: o.Risk, Exclusive: o.ExclusiveGroup, Idempotent: o.Idempotent, Cancellable: o.Cancellable,
+			InputSchema: rawInputSchema(o.InputSchemaJSON),
+			ApprovedAt:  o.ApprovedAt, ApprovedBy: o.ApprovedBy, RejectedAt: o.RejectedAt, UpdatedAt: o.UpdatedAt,
+		})
+	}
+	return out, nil
 }
 
 // ManifestDocView is one docs[] entry of the Console manifest view.
@@ -792,7 +828,8 @@ func (s *Service) ManifestView(ctx context.Context, nodeID string) (*NodeManifes
 		v.Operations = append(v.Operations, ManifestOperationView{
 			Name: o.OpName, Hash: o.OperationHash, ApprovedHash: o.ApprovedHash, Status: o.ApprovalStatus,
 			Risk: o.Risk, Exclusive: o.ExclusiveGroup, Idempotent: o.Idempotent, Cancellable: o.Cancellable,
-			ApprovedAt: o.ApprovedAt, ApprovedBy: o.ApprovedBy, RejectedAt: o.RejectedAt, UpdatedAt: o.UpdatedAt,
+			InputSchema: rawInputSchema(o.InputSchemaJSON),
+			ApprovedAt:  o.ApprovedAt, ApprovedBy: o.ApprovedBy, RejectedAt: o.RejectedAt, UpdatedAt: o.UpdatedAt,
 		})
 	}
 	for _, d := range docs {
