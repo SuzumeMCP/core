@@ -23,6 +23,7 @@
 //	console.refresh_rotation         bool    true
 //	mcp.static_bearer_enabled        bool    true
 //	mcp.ai_tools_enabled             bool    false
+//	mcp.tool_timeout_sec             int     90   (1..300; MCP tools/call deadline, MC_TOL901)
 //	api.events_long_poll_sec         int     30 (1..60)
 //	api.uploads_enabled              bool    true
 //	files.share_enabled              bool    true

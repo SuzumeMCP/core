@@ -51,6 +51,14 @@ const (
 	// MaxEventsLongPollSec is the configured maximum of api.events_long_poll_sec.
 	MaxEventsLongPollSec int64 = 60
 
+	// DefaultMCPToolTimeoutSec is the MCP tools/call deadline default. It is
+	// intentionally above MaxEventsLongPollSec (60s) so a normal long-poll
+	// response (briefing and friends) is never cut short.
+	DefaultMCPToolTimeoutSec int64 = 90
+	// MinMCPToolTimeoutSec and MaxMCPToolTimeoutSec bound mcp.tool_timeout_sec.
+	MinMCPToolTimeoutSec int64 = 1
+	MaxMCPToolTimeoutSec int64 = 300
+
 	// Console session / token TTL defaults and documented bounds.
 	DefaultConsoleAccessTokenTTLSec int64 = 600
 	MinConsoleAccessTokenTTLSec     int64 = 300
@@ -149,6 +157,9 @@ type Console struct {
 type MCP struct {
 	StaticBearerEnabled bool
 	AIToolsEnabled      bool
+	// ToolTimeoutSec is the deadline (seconds) of one MCP tools/call
+	// execution. Exceeding it returns result.isError: true with MC_TOL901.
+	ToolTimeoutSec int64
 }
 
 // API holds the API profile configuration.
@@ -218,6 +229,7 @@ var specs = map[string]keySpec{
 	"console.socket_path":          {kindString},
 	"mcp.static_bearer_enabled":    {kindBool},
 	"mcp.ai_tools_enabled":         {kindBool},
+	"mcp.tool_timeout_sec":         {kindInt},
 	"api.events_long_poll_sec":     {kindInt},
 	"api.uploads_enabled":          {kindBool},
 	"files.share_enabled":          {kindBool},
@@ -274,6 +286,7 @@ func Default() *Config {
 		MCP: MCP{
 			StaticBearerEnabled: true,
 			AIToolsEnabled:      false,
+			ToolTimeoutSec:      DefaultMCPToolTimeoutSec,
 		},
 		API: API{
 			EventsLongPollSec: DefaultEventsLongPollSec,
@@ -818,6 +831,12 @@ func applyValue(cfg *Config, key string, val any) error {
 		cfg.MCP.StaticBearerEnabled = val.(bool)
 	case "mcp.ai_tools_enabled":
 		cfg.MCP.AIToolsEnabled = val.(bool)
+	case "mcp.tool_timeout_sec":
+		n, err := rangeInt(key, val, MinMCPToolTimeoutSec, MaxMCPToolTimeoutSec)
+		if err != nil {
+			return err
+		}
+		cfg.MCP.ToolTimeoutSec = n
 
 	case "api.events_long_poll_sec":
 		n, err := rangeInt(key, val, 1, MaxEventsLongPollSec)
