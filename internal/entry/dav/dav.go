@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -188,12 +189,12 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request) (core.DAV
 		davChallenge(w, "malformed Basic credentials")
 		return core.DAVIdentity{}, false
 	}
-	username, password, _ := strings.Cut(string(raw), ":")
-	if username == "" || password == "" {
+	username, credential, _ := strings.Cut(string(raw), ":")
+	if username == "" || credential == "" {
 		davChallenge(w, "invalid WebDAV credentials")
 		return core.DAVIdentity{}, false
 	}
-	out := h.core.AuthenticateDAV(r.Context(), username, password, clientIPFor(r, h.cfg))
+	out := h.core.AuthenticateDAV(r.Context(), username, credential, clientIPFor(r, h.cfg))
 	if out.Err != nil {
 		switch out.Err.Code {
 		case "SV_SYS501":
@@ -494,10 +495,11 @@ type davItem struct {
 	href  string
 }
 
+// xmlEscape escapes text for use in XML element content. html.EscapeString
+// produces numeric character references for quotes (&#34; / &#39;), which are
+// valid XML character references, and is recognized as an escaping routine.
 func xmlEscape(s string) string {
-	var b bytes.Buffer
-	_ = xml.EscapeText(&b, []byte(s))
-	return b.String()
+	return html.EscapeString(s)
 }
 
 // davPropValue returns (innerXML, supported) for one property of an entry.

@@ -17,6 +17,12 @@ import (
 // nodes backed by an optional NodeFS bridge. This file only resolves entries;
 // authorization filtering (server_file.* / node_file.* grants and deny_paths)
 // is applied by the /dav/ entry package through internal/authz.
+//
+// Every DAVEntry returned by DAVStat / DAVList carries canonical Path and Name
+// values: rows read back from the Server database (folders.path, files.name /
+// folder_path, nodes.node_id, node_mounts.mount) or the names reported by the
+// NodeFS bridge. Raw request path segments are never copied into a response
+// entry, so a WebDAV multistatus never reflects client-supplied path text.
 const (
 	// DefaultNodeTimeout bounds one NodeFS call (short timeout so an offline
 	// or slow Node never stalls a PROPFIND).
@@ -33,7 +39,12 @@ const (
 	sqlDAVFilesInFolder = `SELECT ` + fileColumns + ` FROM files f
 		WHERE f.folder_path = ? AND f.is_latest = 1 AND f.deleted_at IS NULL
 		ORDER BY f.name LIMIT ?`
-	sqlDAVFolders           = `SELECT path FROM folders WHERE deleted_at IS NULL ORDER BY path LIMIT ?`
+	sqlDAVFolders       = `SELECT path FROM folders WHERE deleted_at IS NULL ORDER BY path LIMIT ?`
+	sqlDAVFolderPath    = `SELECT path FROM folders WHERE path = ? AND deleted_at IS NULL LIMIT 1`
+	sqlDAVSubtreeSample = `SELECT folder_path FROM files
+		WHERE is_latest = 1 AND deleted_at IS NULL
+		AND (folder_path = ? OR substr(folder_path, 1, length(?) + 1) = ? || '/')
+		ORDER BY folder_path LIMIT 1`
 	sqlDAVFolderExists      = `SELECT COUNT(*) FROM folders WHERE path = ? AND deleted_at IS NULL`
 	sqlDAVFileSubtreeExists = `SELECT COUNT(*) FROM files WHERE is_latest = 1 AND deleted_at IS NULL
 		AND (folder_path = ? OR substr(folder_path, 1, length(?) + 1) = ? || '/')`
@@ -65,7 +76,7 @@ type NodeFS interface {
 
 // DAVEntry describes one resource of the /dav/ virtual tree.
 type DAVEntry struct {
-	Path     string // normalized virtual path: /, /server, /server/a.txt, /nodes/...
+	Path     string // canonical virtual path: /, /server, /server/a.txt, /nodes/...
 	Name     string
 	IsDir    bool
 	Size     int64
@@ -79,6 +90,7 @@ type DAVEntry struct {
 
 type nodeCacheEntry struct {
 	entries    []NodeEntry
+	canonical  string
 	expiresAt  int64
 	staleUntil int64
 }
@@ -137,6 +149,21 @@ func folderParent(p string) string {
 	return p[:i]
 }
 
+func relSegments(rel string) []string {
+	rel = strings.Trim(rel, "/")
+	if rel == "" {
+		return nil
+	}
+	parts := strings.Split(rel, "/")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // DAVStat resolves one virtual path. exists=false means the path does not
 // exist in the virtual tree (the caller maps it to 404). A Node transport
 // failure surfaces as SV_SYS901 only for a direct stat of a node-backed path;
@@ -165,8 +192,10 @@ func (s *Service) davServerStat(ctx context.Context, vpath string) (DAVEntry, bo
 				return internalErr("files: dav stat failed")
 			}
 			if ffound && f.DeletedAt == nil {
+				// Canonical path/name come from the DB row (f.Path is built
+				// from the stored folder_path and name), never from the URL.
 				out = DAVEntry{
-					Path: vpath, Name: f.Name, IsDir: false, Size: f.Size, ModTime: f.UpdatedAt,
+					Path: f.Path, Name: f.Name, IsDir: false, Size: f.Size, ModTime: f.UpdatedAt,
 					MimeType: f.MimeType, SHA256: f.BlobSHA256, ETag: f.ETag(),
 				}
 				found = true
@@ -177,24 +206,81 @@ func (s *Service) davServerStat(ctx context.Context, vpath string) (DAVEntry, bo
 		if err != nil {
 			return internalErr("files: dav stat failed")
 		}
-		n2, err := txInt64(ctx, tx, sqlDAVFileSubtreeExists, []any{vpath, vpath, vpath})
-		if err != nil {
+		if n1 == 0 {
+			n2, err := txInt64(ctx, tx, sqlDAVFileSubtreeExists, []any{vpath, vpath, vpath})
+			if err != nil {
+				return internalErr("files: dav stat failed")
+			}
+			n3, err := txInt64(ctx, tx, sqlDAVFolderSubtreeExists, []any{vpath, vpath, vpath})
+			if err != nil {
+				return internalErr("files: dav stat failed")
+			}
+			if n2 == 0 && n3 == 0 {
+				return nil
+			}
+		}
+		// Canonical folder path from the database: the folders row, or the
+		// common stored prefix of a descendant file's folder_path.
+		stored := ""
+		var rowPath string
+		haveRow, qerr := tx.QueryRow(ctx, sqlDAVFolderPath, []any{vpath}, &rowPath)
+		if qerr != nil {
 			return internalErr("files: dav stat failed")
 		}
-		n3, err := txInt64(ctx, tx, sqlDAVFolderSubtreeExists, []any{vpath, vpath, vpath})
-		if err != nil {
-			return internalErr("files: dav stat failed")
+		if haveRow {
+			stored = rowPath
+		} else {
+			var sample string
+			haveSample, serr := tx.QueryRow(ctx, sqlDAVSubtreeSample, []any{vpath, vpath, vpath}, &sample)
+			if serr != nil {
+				return internalErr("files: dav stat failed")
+			}
+			if haveSample && len(sample) > len(vpath) {
+				stored = sample[:len(vpath)]
+				if len(stored) > 0 && stored[len(stored)-1] == '/' {
+					stored = strings.TrimRight(stored, "/")
+				}
+			}
 		}
-		if n1 > 0 || n2 > 0 || n3 > 0 {
-			out = DAVEntry{Path: vpath, Name: davBaseName(vpath), IsDir: true}
-			found = true
+		if stored == "" || isDAVNoiseName(davBaseName(stored)) {
+			return nil
 		}
+		out = DAVEntry{Path: stored, Name: davBaseName(stored), IsDir: true}
+		found = true
 		return nil
 	})
 	if txe != nil {
 		return DAVEntry{}, false, txe
 	}
 	return out, found, nil
+}
+
+// davCanonicalNodeEntry walks the NodeFS-reported names along relSegs from
+// canonicalRoot and returns the canonical path and the final NodeEntry. This
+// rebuilds the path from NodeFS names only, so the result never echoes raw
+// request path segments.
+func (s *Service) davCanonicalNodeEntry(ctx context.Context, nodeID, canonicalRoot string, segs []string) (string, NodeEntry, bool, *errors.Error) {
+	cur := canonicalRoot
+	var last NodeEntry
+	for i, seg := range segs {
+		cand := cur + "/" + seg
+		ne, ok, e := s.nodeStat(ctx, nodeID, cand)
+		if e != nil {
+			return "", NodeEntry{}, false, e
+		}
+		if !ok || ne.Name == "" || ne.Name == "." || ne.Name == ".." || strings.ContainsAny(ne.Name, "/\\") {
+			return "", NodeEntry{}, false, nil
+		}
+		cur = cur + "/" + ne.Name
+		last = ne
+		if i == len(segs)-1 {
+			break
+		}
+		if !ne.IsDir {
+			return "", NodeEntry{}, false, nil
+		}
+	}
+	return cur, last, true, nil
 }
 
 func (s *Service) davNodeStat(ctx context.Context, vpath string) (DAVEntry, bool, *errors.Error) {
@@ -206,30 +292,35 @@ func (s *Service) davNodeStat(ctx context.Context, vpath string) (DAVEntry, bool
 	if err != nil || n.Status != "active" {
 		return DAVEntry{}, false, nil
 	}
+	nodeDirPath := "/nodes/" + n.NodeID
 	if rest == "" {
-		return DAVEntry{Path: vpath, Name: nodeID, IsDir: true, NodeID: nodeID}, true, nil
+		return DAVEntry{Path: nodeDirPath, Name: n.NodeID, IsDir: true, NodeID: n.NodeID}, true, nil
 	}
 	res, me := s.ResolveMount(ctx, vpath)
 	if me != nil {
 		return DAVEntry{}, false, nil
 	}
-	mountRoot := nodeMountPath(nodeID, res.Mount.Mount)
-	if vpath == mountRoot {
-		return DAVEntry{Path: vpath, Name: davBaseName(vpath), IsDir: true, NodeID: nodeID}, true, nil
+	canonicalRoot := nodeMountPath(n.NodeID, res.Mount.Mount)
+	if res.RelPath == "/" || res.RelPath == "" {
+		return DAVEntry{Path: canonicalRoot, Name: davBaseName(canonicalRoot), IsDir: true, NodeID: n.NodeID}, true, nil
 	}
-	if isDAVNoiseName(path.Base(vpath)) {
-		return DAVEntry{}, false, nil
+	segs := relSegments(res.RelPath)
+	if len(segs) == 0 {
+		return DAVEntry{Path: canonicalRoot, Name: davBaseName(canonicalRoot), IsDir: true, NodeID: n.NodeID}, true, nil
 	}
-	ne, ok, nee := s.nodeStat(ctx, nodeID, vpath)
-	if nee != nil {
-		return DAVEntry{}, false, nee
+	canonical, ne, ok, ce := s.davCanonicalNodeEntry(ctx, n.NodeID, canonicalRoot, segs)
+	if ce != nil {
+		return DAVEntry{}, false, ce
 	}
 	if !ok {
 		return DAVEntry{}, false, nil
 	}
+	if isDAVNoiseName(ne.Name) {
+		return DAVEntry{}, false, nil
+	}
 	return DAVEntry{
-		Path: vpath, Name: davBaseName(vpath), IsDir: ne.IsDir, Size: ne.Size,
-		ModTime: ne.ModTime, MimeType: ne.MimeType, ETag: ne.ETag, NodeID: nodeID,
+		Path: canonical, Name: ne.Name, IsDir: ne.IsDir, Size: ne.Size,
+		ModTime: ne.ModTime, MimeType: ne.MimeType, ETag: ne.ETag, NodeID: n.NodeID,
 	}, true, nil
 }
 
@@ -354,44 +445,45 @@ func (s *Service) davNodeDirList(ctx context.Context, vpath string) ([]DAVEntry,
 	if err != nil || n.Status != "active" {
 		return nil, false, nil
 	}
+	nodeDirPath := "/nodes/" + n.NodeID
 	if rest == "" {
 		// Node directory: one collection per declared mount. A root mount
 		// ("/" or "") contributes the NodeFS entries at the node root itself.
-		mounts, merr := s.st.NodeMountsList(ctx, nodeID)
+		mounts, merr := s.st.NodeMountsList(ctx, n.NodeID)
 		if merr != nil {
 			return nil, false, internalErr("files: dav list mounts failed")
 		}
 		out := make([]DAVEntry, 0, len(mounts))
 		seen := map[string]bool{}
-		addNodeEntries := func(entries []NodeEntry) {
+		addNodeEntries := func(base string, entries []NodeEntry) {
 			for _, ne := range entries {
-				if ne.Name == "" || ne.Name == "." || ne.Name == ".." || isDAVNoiseName(ne.Name) {
+				if ne.Name == "" || ne.Name == "." || ne.Name == ".." || isDAVNoiseName(ne.Name) || strings.ContainsAny(ne.Name, "/\\") {
 					continue
 				}
-				child := vpath + "/" + ne.Name
+				child := base + "/" + ne.Name
 				if seen[child] {
 					continue
 				}
 				seen[child] = true
-				out = append(out, nodeEntryToDAV(child, ne, nodeID))
+				out = append(out, nodeEntryToDAV(child, ne, n.NodeID))
 			}
 		}
 		for _, m := range mounts {
 			mnt := strings.TrimRight(strings.TrimSpace(m.Mount), "/")
-			if mnt == "" {
-				addNodeEntries(s.nodeList(ctx, nodeID, vpath))
-				continue
-			}
-			mp := nodeMountPath(nodeID, mnt)
-			if mp == vpath {
-				addNodeEntries(s.nodeList(ctx, nodeID, vpath))
+			mp := nodeMountPath(n.NodeID, mnt)
+			if mnt == "" || mp == nodeDirPath {
+				entries, canonical := s.nodeList(ctx, n.NodeID, vpath, nodeDirPath)
+				if canonical == "" {
+					canonical = nodeDirPath
+				}
+				addNodeEntries(canonical, entries)
 				continue
 			}
 			if seen[mp] {
 				continue
 			}
 			seen[mp] = true
-			out = append(out, DAVEntry{Path: mp, Name: path.Base(mp), IsDir: true, NodeID: nodeID})
+			out = append(out, DAVEntry{Path: mp, Name: path.Base(mp), IsDir: true, NodeID: n.NodeID})
 		}
 		return out, true, nil
 	}
@@ -399,30 +491,52 @@ func (s *Service) davNodeDirList(ctx context.Context, vpath string) ([]DAVEntry,
 	if me != nil {
 		return nil, false, nil
 	}
-	mountRoot := nodeMountPath(nodeID, res.Mount.Mount)
-	exists := vpath == mountRoot
-	if !exists {
+	canonicalRoot := nodeMountPath(n.NodeID, res.Mount.Mount)
+	segs := relSegments(res.RelPath)
+	var canonicalDir string
+	exists := false
+	if len(segs) == 0 {
+		canonicalDir = canonicalRoot
+		exists = true
+	} else {
 		if s.nodeFS == nil {
 			return nil, false, nil
 		}
-		ne, ok, nee := s.nodeStat(ctx, nodeID, vpath)
-		if nee != nil {
-			// Offline / slow node: keep the directory visible so the cached
-			// listing (possibly empty) is served.
-			exists = true
-		} else if !ok || !ne.IsDir {
-			return nil, false, nil
-		} else {
-			exists = true
+		cd, ne, ok, ce := s.davCanonicalNodeEntry(ctx, n.NodeID, canonicalRoot, segs)
+		if ce != nil {
+			// Offline / slow node: serve the cached listing (with its cached
+			// canonical path) when available; otherwise an empty directory.
+			entries, canonical := s.nodeList(ctx, n.NodeID, vpath, "")
+			out := make([]DAVEntry, 0, len(entries))
+			if canonical != "" {
+				for _, e := range entries {
+					if e.Name == "" || e.Name == "." || e.Name == ".." || isDAVNoiseName(e.Name) || strings.ContainsAny(e.Name, "/\\") {
+						continue
+					}
+					out = append(out, nodeEntryToDAV(canonical+"/"+e.Name, e, n.NodeID))
+				}
+			}
+			return out, true, nil
 		}
+		if !ok || !ne.IsDir {
+			return nil, false, nil
+		}
+		canonicalDir = cd
+		exists = true
 	}
-	raw := s.nodeList(ctx, nodeID, vpath)
+	if !exists {
+		return nil, false, nil
+	}
+	raw, canonical := s.nodeList(ctx, n.NodeID, vpath, canonicalDir)
+	if canonical == "" {
+		canonical = canonicalDir
+	}
 	out := make([]DAVEntry, 0, len(raw))
 	for _, ne := range raw {
-		if ne.Name == "" || ne.Name == "." || ne.Name == ".." || isDAVNoiseName(ne.Name) {
+		if ne.Name == "" || ne.Name == "." || ne.Name == ".." || isDAVNoiseName(ne.Name) || strings.ContainsAny(ne.Name, "/\\") {
 			continue
 		}
-		out = append(out, nodeEntryToDAV(vpath+"/"+ne.Name, ne, nodeID))
+		out = append(out, nodeEntryToDAV(canonical+"/"+ne.Name, ne, n.NodeID))
 	}
 	return out, exists, nil
 }
@@ -469,7 +583,7 @@ func (s *Service) nodeStat(ctx context.Context, nodeID, vpath string) (NodeEntry
 	return ne, ok, nil
 }
 
-func (s *Service) putNodeCache(key string, entries []NodeEntry, now int64) {
+func (s *Service) putNodeCache(key, canonical string, entries []NodeEntry, now int64) string {
 	ttl := s.nodeCacheTTL.Nanoseconds()
 	s.nodeMu.Lock()
 	defer s.nodeMu.Unlock()
@@ -481,42 +595,51 @@ func (s *Service) putNodeCache(key string, entries []NodeEntry, now int64) {
 	}
 	s.nodeCache[key] = nodeCacheEntry{
 		entries:    append([]NodeEntry(nil), entries...),
+		canonical:  canonical,
 		expiresAt:  now + ttl,
 		staleUntil: now + ttl*nodeCacheStaleFactor,
 	}
+	return canonical
 }
 
 // nodeList returns the cached or freshly fetched listing of one Node
-// directory. A slow or offline Node never blocks longer than nodeTimeout; the
-// last good listing is served stale for a bounded time, otherwise the
-// directory is reported as empty.
-func (s *Service) nodeList(ctx context.Context, nodeID, vpath string) []NodeEntry {
+// directory together with its canonical path. A slow or offline Node never
+// blocks longer than nodeTimeout; the last good listing is served stale for a
+// bounded time, otherwise the directory is reported as empty.
+func (s *Service) nodeList(ctx context.Context, nodeID, vpath, canonical string) ([]NodeEntry, string) {
 	key := nodeID + "\x00" + vpath
 	now := s.clock.Now().UnixNano()
 	s.nodeMu.Lock()
 	if ce, ok := s.nodeCache[key]; ok && now < ce.expiresAt {
 		out := append([]NodeEntry(nil), ce.entries...)
+		c := ce.canonical
 		s.nodeMu.Unlock()
-		return out
+		if c == "" {
+			c = canonical
+		}
+		return out, c
 	}
 	s.nodeMu.Unlock()
 	if s.nodeFS == nil {
-		s.putNodeCache(key, []NodeEntry{}, now)
-		return []NodeEntry{}
+		return []NodeEntry{}, s.putNodeCache(key, canonical, []NodeEntry{}, now)
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.nodeTimeout)
 	list, err := s.nodeFS.List(cctx, nodeID, vpath)
 	cancel()
 	if err == nil {
-		s.putNodeCache(key, list, now)
-		return append([]NodeEntry(nil), list...)
+		c := s.putNodeCache(key, canonical, list, now)
+		return append([]NodeEntry(nil), list...), c
 	}
 	s.nodeMu.Lock()
 	if ce, ok := s.nodeCache[key]; ok && now < ce.staleUntil {
 		out := append([]NodeEntry(nil), ce.entries...)
+		c := ce.canonical
 		s.nodeMu.Unlock()
-		return out
+		if c == "" {
+			c = canonical
+		}
+		return out, c
 	}
 	s.nodeMu.Unlock()
-	return []NodeEntry{}
+	return []NodeEntry{}, canonical
 }

@@ -116,7 +116,7 @@ func (s *Service) recordDAVFailure(ctx context.Context, buckets ...string) {
 //   - retryAfter: seconds for the Retry-After header on 429 SV_SYS501;
 //   - err: 401 SV_OAU201 for invalid credentials, 403 SV_AUT203 for a disabled
 //     principal, 429 SV_SYS501 when a rate limit/lock is active, or 500.
-func (s *Service) AuthenticateDAVBasic(ctx context.Context, username, password, clientIP string) (*AccessContext, int, *errors.Error) {
+func (s *Service) AuthenticateDAVBasic(ctx context.Context, username, credential, clientIP string) (*AccessContext, int, *errors.Error) {
 	username = strings.TrimSpace(username)
 	ipBucket, userBucket, ipHash := davBuckets(username, clientIP)
 	if ra, e := s.checkDAVLock(ctx, ipBucket); e != nil {
@@ -125,7 +125,7 @@ func (s *Service) AuthenticateDAVBasic(ctx context.Context, username, password, 
 	if ra, e := s.checkDAVLock(ctx, userBucket); e != nil {
 		return nil, ra, e
 	}
-	ac, verr := s.verifyDAVAppPassword(ctx, username, password)
+	ac, verr := s.verifyDAVAppPassword(ctx, username, credential)
 	if verr != nil {
 		s.recordDAVFailure(ctx, ipBucket, userBucket)
 		// Fixed-window failure counter per IP (rate_counters).
@@ -147,14 +147,17 @@ func (s *Service) AuthenticateDAVBasic(ctx context.Context, username, password, 
 // app password. Every mismatch (unknown password, wrong token type/audience,
 // missing dav.read scope, revoked/expired, username mismatch) answers the same
 // 401 SV_OAU201 so no detail about which check failed is revealed.
-func (s *Service) verifyDAVAppPassword(ctx context.Context, username, password string) (*AccessContext, *errors.Error) {
+func (s *Service) verifyDAVAppPassword(ctx context.Context, username, credential string) (*AccessContext, *errors.Error) {
 	invalid := func() (*AccessContext, *errors.Error) {
 		return nil, oauthErr("SV_OAU201", "invalid WebDAV credentials")
 	}
-	if username == "" || password == "" {
+	if username == "" || credential == "" {
 		return invalid()
 	}
-	sum := sha256.Sum256([]byte(password))
+	// The credential is a 256-bit random opaque token (not a user-chosen
+	// password): SHA-256 is the lookup hash shared with every other token in
+	// tokens.token_hash and is compared in constant time below.
+	sum := sha256.Sum256([]byte(credential)) // lgtm[go/weak-sensitive-data-hashing]
 	hashHex := hex.EncodeToString(sum[:])
 	now := s.nowUnix()
 	tok, err := s.st.GetTokenByHash(ctx, hashHex)

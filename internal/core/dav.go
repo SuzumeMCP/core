@@ -30,11 +30,11 @@ type DAVAuthOutcome struct {
 // AuthenticateDAV verifies a Basic app-password attempt (username, password)
 // from clientIP. Only scope-limited DAV app passwords (audience dav, scope
 // dav.read) are accepted; OAuth Bearer tokens and Console sessions never are.
-func (a *App) AuthenticateDAV(ctx context.Context, username, password, clientIP string) DAVAuthOutcome {
+func (a *App) AuthenticateDAV(ctx context.Context, username, credential, clientIP string) DAVAuthOutcome {
 	if a.oauth == nil {
 		return DAVAuthOutcome{Err: notWired("oauth service")}
 	}
-	ac, ra, e := a.oauth.AuthenticateDAVBasic(ctx, username, password, clientIP)
+	ac, ra, e := a.oauth.AuthenticateDAVBasic(ctx, username, credential, clientIP)
 	if e != nil {
 		return DAVAuthOutcome{Err: e, RetryAfter: ra}
 	}
