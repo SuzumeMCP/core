@@ -252,6 +252,27 @@ func TestActionRegistry(t *testing.T) {
 	if IsRegisteredAction("unknown.action") || IsRegisteredAction("") {
 		t.Errorf("unregistered action reported as registered")
 	}
+	if !IsRegisteredAction(ActionActivityReviewed) || ActionActivityReviewed != "activity.reviewed" {
+		t.Errorf("activity.reviewed is not registered as expected")
+	}
+	// RegisteredActions returns exactly the registry contents, sorted.
+	actions := RegisteredActions()
+	if len(actions) != len(registeredActions) {
+		t.Fatalf("RegisteredActions len = %d, want %d", len(actions), len(registeredActions))
+	}
+	for i, a := range actions {
+		if !IsRegisteredAction(a) {
+			t.Errorf("RegisteredActions returned unregistered %q", a)
+		}
+		if i > 0 && actions[i-1] >= a {
+			t.Errorf("RegisteredActions not strictly sorted at %d: %q then %q", i, actions[i-1], a)
+		}
+	}
+	// The returned slice is a copy: mutating it does not change the registry.
+	actions[0] = "mutated.action"
+	if IsRegisteredAction("mutated.action") {
+		t.Errorf("mutating RegisteredActions output changed the registry")
+	}
 }
 
 func TestRecorderWithTxAppendsAtomically(t *testing.T) {

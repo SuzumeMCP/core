@@ -5,7 +5,7 @@ openapi: "3.1.0"
 info:
   title: "SuzumeMCP Console API"
   version: "0.1.0"
-  description: "SuzumeMCP Console Profile（ベースパス /console/v0）の機械可読仕様。正本は docs/suzumemcp-spec-v0.1.md §2.4 と docs/suzumemcp-spec-oauth-and-files.md（reauth・認証）。本書は docs/gen-spec-exports.py が実装のルート登録と正本から決定的に生成する。\n認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。AI 主体のトークンは 403 CO_AUT201。不安全メソッド（POST/PUT/DELETE/PATCH）は Cookie セッション時 X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証が必須（403 CO_AUT203）。単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\nx-suzume-implementation=spec-only は正本 §2.4 に定義済みで実装が次段階のルート（監査・ログ・activity の 6 本）。それ以外は registered（internal/entry/console に登録済み）。"
+  description: "SuzumeMCP Console Profile（ベースパス /console/v0）の機械可読仕様。正本は docs/suzumemcp-spec-v0.1.md §2.4 と docs/suzumemcp-spec-oauth-and-files.md（reauth・認証）。本書は docs/gen-spec-exports.py が実装のルート登録と正本から決定的に生成する。\n認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。AI 主体のトークンは 403 CO_AUT201。不安全メソッド（POST/PUT/DELETE/PATCH）は Cookie セッション時 X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証が必須（403 CO_AUT203）。単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\nx-suzume-implementation は全ルート registered（internal/entry/console に登録済み・spec-only は 0 本）。"
 servers:
   - url: "/"
     description: "同一オリジン（public_url）"
@@ -34,7 +34,50 @@ paths:
         - ConsoleSession: []
         - DeviceKeyDPoP: []
         - DeviceKeyRFC9421: []
-      x-suzume-implementation: "spec-only"
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "action"
+          in: "query"
+          required: false
+          description: "action で絞り込み（監査アクション種別）"
+          schema:
+            type: "string"
+        - name: "actor_id"
+          in: "query"
+          required: false
+          description: "actor_id（主体 ID）で絞り込み"
+          schema:
+            type: "string"
+        - name: "before_id"
+          in: "query"
+          required: false
+          description: "この id より古い行（新しい順のカーソルページング）"
+          schema:
+            type: "string"
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "件数上限"
+          schema:
+            type: "string"
+        - name: "outcome"
+          in: "query"
+          required: false
+          description: "outcome で絞り込み（success/failure/denied）"
+          schema:
+            type: "string"
+        - name: "since"
+          in: "query"
+          required: false
+          description: "この Unix 秒以降（含む）"
+          schema:
+            type: "string"
+        - name: "until"
+          in: "query"
+          required: false
+          description: "この Unix 秒以前（含む）"
+          schema:
+            type: "string"
       responses:
         "200":
           description: "成功"
@@ -54,7 +97,7 @@ paths:
         - ConsoleSession: []
         - DeviceKeyDPoP: []
         - DeviceKeyRFC9421: []
-      x-suzume-implementation: "spec-only"
+      x-suzume-implementation: "registered"
       parameters:
         - name: "id"
           in: "path"
@@ -82,7 +125,7 @@ paths:
           ConsoleCSRF: []
         - DeviceKeyDPoP: []
         - DeviceKeyRFC9421: []
-      x-suzume-implementation: "spec-only"
+      x-suzume-implementation: "registered"
       parameters:
         - name: "id"
           in: "path"
@@ -90,6 +133,12 @@ paths:
           description: "リソース ID"
           schema:
             type: "string"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/JsonObject"
       responses:
         "200":
           description: "成功"
@@ -197,7 +246,74 @@ paths:
         - ConsoleSession: []
         - DeviceKeyDPoP: []
         - DeviceKeyRFC9421: []
-      x-suzume-implementation: "spec-only"
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "action"
+          in: "query"
+          required: false
+          description: "action で絞り込み（監査アクション種別）"
+          schema:
+            type: "string"
+        - name: "actor_id"
+          in: "query"
+          required: false
+          description: "actor_id（主体 ID）で絞り込み"
+          schema:
+            type: "string"
+        - name: "actor_type"
+          in: "query"
+          required: false
+          description: "actor_type で絞り込み（owner/ai/node/client/system/cli）"
+          schema:
+            type: "string"
+        - name: "before_id"
+          in: "query"
+          required: false
+          description: "この id より古い行（新しい順のカーソルページング）"
+          schema:
+            type: "string"
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "件数上限"
+          schema:
+            type: "string"
+        - name: "outcome"
+          in: "query"
+          required: false
+          description: "outcome で絞り込み（success/failure/denied）"
+          schema:
+            type: "string"
+        - name: "request_id"
+          in: "query"
+          required: false
+          description: "request_id で絞り込み"
+          schema:
+            type: "string"
+        - name: "since"
+          in: "query"
+          required: false
+          description: "この Unix 秒以降（含む）"
+          schema:
+            type: "string"
+        - name: "target_id"
+          in: "query"
+          required: false
+          description: "target_id で絞り込み"
+          schema:
+            type: "string"
+        - name: "target_type"
+          in: "query"
+          required: false
+          description: "target_type で絞り込み"
+          schema:
+            type: "string"
+        - name: "until"
+          in: "query"
+          required: false
+          description: "この Unix 秒以前（含む）"
+          schema:
+            type: "string"
       responses:
         "200":
           description: "成功"
@@ -217,7 +333,7 @@ paths:
         - ConsoleSession: []
         - DeviceKeyDPoP: []
         - DeviceKeyRFC9421: []
-      x-suzume-implementation: "spec-only"
+      x-suzume-implementation: "registered"
       responses:
         "200":
           description: "成功"
@@ -1650,7 +1766,44 @@ paths:
         - ConsoleSession: []
         - DeviceKeyDPoP: []
         - DeviceKeyRFC9421: []
-      x-suzume-implementation: "spec-only"
+      x-suzume-implementation: "registered"
+      parameters:
+        - name: "job_id"
+          in: "query"
+          required: false
+          description: "ジョブ ID で絞り込み（node イベントは対象外）"
+          schema:
+            type: "string"
+        - name: "limit"
+          in: "query"
+          required: false
+          description: "件数上限"
+          schema:
+            type: "string"
+        - name: "node_id"
+          in: "query"
+          required: false
+          description: "Node で絞り込み"
+          schema:
+            type: "string"
+        - name: "since"
+          in: "query"
+          required: false
+          description: "この Unix 秒以降（含む）"
+          schema:
+            type: "string"
+        - name: "source"
+          in: "query"
+          required: false
+          description: "ログ源で絞り込み（job/node）"
+          schema:
+            type: "string"
+        - name: "until"
+          in: "query"
+          required: false
+          description: "この Unix 秒以前（含む）"
+          schema:
+            type: "string"
       responses:
         "200":
           description: "成功"
