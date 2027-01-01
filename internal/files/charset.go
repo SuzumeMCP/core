@@ -151,7 +151,9 @@ func normalizeNewlines(newText []byte, crlf bool) []byte {
 	if !crlf || !bytes.ContainsRune(newText, '\n') {
 		return newText
 	}
-	out := make([]byte, 0, len(newText)+len(newText)/16)
+	// The growth capacity is derived only from the already-allocated input
+	// length (no sum that could overflow).
+	out := make([]byte, 0, len(newText))
 	for i := 0; i < len(newText); i++ {
 		if newText[i] == '\n' && (i == 0 || newText[i-1] != '\r') {
 			out = append(out, '\r')

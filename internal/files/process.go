@@ -68,7 +68,8 @@ func (s *Service) Search(ctx context.Context, in SearchInput) ([]File, *errors.E
 	if txe != nil {
 		return nil, txe
 	}
-	out := make([]File, 0, limit)
+	// Do not size the allocation from the caller-provided limit.
+	out := make([]File, 0)
 	for _, f := range all {
 		if q != "" && !strings.Contains(strings.ToLower(f.Name), q) && !strings.Contains(strings.ToLower(f.Path), q) {
 			continue
