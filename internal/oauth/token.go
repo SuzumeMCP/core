@@ -524,6 +524,51 @@ func (s *Service) VerifyAPIToken(ctx context.Context, raw string, dpop DPoPInput
 	return s.verifyProfileToken(ctx, raw, AudienceAPI, dpop)
 }
 
+// VerifyMCPToken verifies a credential presented to the MCP Profile: an OAuth
+// access token with aud=mcp (DPoP enforced when the token is sender
+// constrained) or a static bearer principal token with aud=mcp. Static
+// bearer tokens are accepted only while mcp.static_bearer_enabled is true;
+// when it is false a static bearer is refused with 403 SV_AUT204
+// FEATURE_DISABLED (layer disabled). Any token of another audience is refused
+// with 403 SV_AUT202 AUDIENCE_MISMATCH (PR-16).
+func (s *Service) VerifyMCPToken(ctx context.Context, raw string, dpop DPoPInput) (*AccessContext, *errors.Error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, oauthErr("SV_OAU201", "access token is missing")
+	}
+	now := s.nowUnix()
+	tok, err := s.st.GetTokenByHash(ctx, sha256Hex(raw))
+	if err != nil {
+		if store.IsKind(err, store.KindNotFound) {
+			return nil, oauthErr("SV_OAU202", "access token is invalid")
+		}
+		return nil, internalErr("access token lookup failed")
+	}
+	switch tok.TokenType {
+	case store.TokenTypeAccess:
+		return s.VerifyAccessToken(ctx, raw, AudienceMCP, dpop)
+	case store.TokenTypeStaticBearer:
+		if !s.staticBearerEnabled {
+			return nil, oauthErr("SV_AUT204", "static bearer tokens are disabled (mcp.static_bearer_enabled=false)")
+		}
+		if tok.RevokedAt != 0 || tok.ExpiresAt <= now {
+			return nil, oauthErr("SV_OAU202", "static bearer token is expired or revoked")
+		}
+		if tok.Audience != AudienceMCP {
+			return nil, oauthErr("SV_AUT202", "token audience does not match this profile")
+		}
+		return &AccessContext{
+			TokenID:     tok.ID,
+			PrincipalID: tok.PrincipalID,
+			Audience:    tok.Audience,
+			Scope:       tok.Scope,
+			ExpiresAt:   tok.ExpiresAt,
+			Static:      true,
+		}, nil
+	default:
+		return nil, oauthErr("SV_OAU202", "access token is invalid")
+	}
+}
+
 // VerifyBoardToken verifies a credential presented to the Board Profile: an
 // OAuth access token with aud=board (DPoP enforced when sender constrained) or
 // a principal token issued with audience board. Any other audience is refused

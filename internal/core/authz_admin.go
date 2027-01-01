@@ -250,6 +250,10 @@ func (a *App) PutFeatures(ctx context.Context, actor Actor, ifMatch string, body
 	if e := a.requireGuardrails(); e != nil {
 		return nil, e
 	}
+	aiBefore := false
+	if prev, pe := a.guardrails.GetFeatures(ctx); pe == nil && prev != nil {
+		aiBefore = prev.Features.MCP.AIToolsEnabled
+	}
 	v, changed, e := a.guardrails.PutFeatures(ctx, ifMatch, body, actor.ID)
 	if e != nil {
 		return nil, e
@@ -264,6 +268,13 @@ func (a *App) PutFeatures(ctx context.Context, actor Actor, ifMatch string, body
 	a.recordAudit(ctx, actor, audit.ActionFeaturesUpdated, "config_doc", guardrails.DocFeatures, audit.OutcomeSuccess, map[string]any{
 		"version": v.Version, "etag": v.ETag, "changed": changed, "protocol_reload": changed,
 	})
+	// PR-16: enabling or disabling the optional ai_* MCP tools is audited as
+	// its own action in addition to the features document update.
+	if v != nil && v.Features.MCP.AIToolsEnabled != aiBefore {
+		a.recordAudit(ctx, actor, audit.ActionMCPToolsAiUpdated, "config_doc", guardrails.DocFeatures, audit.OutcomeSuccess, map[string]any{
+			"ai_tools_enabled": v.Features.MCP.AIToolsEnabled,
+		})
+	}
 	return v, nil
 }
 

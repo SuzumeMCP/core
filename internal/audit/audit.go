@@ -124,6 +124,12 @@ const (
 	ActionDAVAccessDenied       = "dav.access_denied"
 	ActionDAVAppPasswordIssued  = "dav.app_password.issued"
 	ActionDAVAppPasswordRevoked = "dav.app_password.revoked"
+
+	// PR-16 MCP Profile: every tools/call execution is recorded (arguments are
+	// redacted), and enabling/disabling the optional ai_* tools through the
+	// Console features document is audited.
+	ActionMCPToolCalled     = "mcp.tool.called"
+	ActionMCPToolsAiUpdated = "mcp.ai_tools.updated"
 )
 
 var registeredActions = map[string]struct{}{
@@ -196,6 +202,8 @@ var registeredActions = map[string]struct{}{
 	ActionDAVAccessDenied:        {},
 	ActionDAVAppPasswordIssued:   {},
 	ActionDAVAppPasswordRevoked:  {},
+	ActionMCPToolCalled:          {},
+	ActionMCPToolsAiUpdated:      {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.
