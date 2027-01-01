@@ -1,0 +1,410 @@
+package consoleentry
+
+import (
+	"bytes"
+	"encoding/json"
+	stderrors "errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/SuzumeMCP/server/internal/config"
+	"github.com/SuzumeMCP/server/internal/consoleauth"
+	"github.com/SuzumeMCP/server/internal/errors"
+	"github.com/SuzumeMCP/server/internal/httpapi"
+	"github.com/SuzumeMCP/server/internal/platform"
+)
+
+// Route paths of the Console authentication foundation.
+const (
+	PathLogin             = "/console/v0/auth/login"
+	PathLogout            = "/console/v0/auth/logout"
+	PathReauth            = "/console/v0/auth/reauth"
+	PathMe                = "/console/v0/auth/me"
+	PathCredentials       = "/console/v0/auth/credentials"
+	PathCredential        = "/console/v0/auth/credentials/{id}"
+	PathCredentialDisable = "/console/v0/auth/credentials/{id}/disable"
+	PathWebAuthnRegBegin  = "/console/v0/auth/webauthn/register/begin"
+	PathWebAuthnRegFinish = "/console/v0/auth/webauthn/register/finish"
+	PathTOTPEnrollBegin   = "/console/v0/auth/totp/enroll/begin"
+	PathTOTPEnrollFinish  = "/console/v0/auth/totp/enroll/finish"
+)
+
+// maxRequestBodyBytes bounds every Console authentication request body.
+const maxRequestBodyBytes int64 = 64 * 1024
+
+// Options configures Register.
+type Options struct {
+	Config  *config.Config
+	Clock   platform.Clock
+	Logger  *slog.Logger
+	Service *consoleauth.Service
+}
+
+type handler struct {
+	cfg   *config.Config
+	clock platform.Clock
+	log   *slog.Logger
+	svc   *consoleauth.Service
+}
+
+// Register adds the PR-07 Console authentication routes to r:
+//
+//	POST   /console/v0/auth/login                      WebAuthn / TOTP / device key login
+//	POST   /console/v0/auth/logout                     session revocation
+//	POST   /console/v0/auth/reauth                     short-lived reauth token
+//	GET    /console/v0/auth/me                         session + credential summary
+//	GET    /console/v0/auth/credentials                credential list
+//	DELETE /console/v0/auth/credentials/{id}           credential deletion (409 CO_RES402 on last)
+//	POST   /console/v0/auth/credentials/{id}/disable   credential disable (409 CO_RES402 on last)
+//	POST   /console/v0/auth/webauthn/register/begin    passkey enrollment begin
+//	POST   /console/v0/auth/webauthn/register/finish   passkey enrollment finish
+//	POST   /console/v0/auth/totp/enroll/begin          TOTP enrollment begin
+//	POST   /console/v0/auth/totp/enroll/finish         TOTP enrollment finish
+//
+// Unknown /console/v0 paths answer 404 SV_REQ301 and unsupported methods on a
+// registered path answer 405 SV_REQ302 with an Allow header (httpapi.Router).
+func Register(r *httpapi.Router, opts Options) error {
+	if r == nil {
+		return errors.NewInvalidConfig("consoleentry: nil router")
+	}
+	if opts.Service == nil {
+		return errors.NewInvalidConfig("consoleentry: consoleauth service is required")
+	}
+	cfg := opts.Config
+	if cfg == nil {
+		cfg = config.Default()
+	}
+	clock := opts.Clock
+	if clock == nil {
+		clock = platform.RealClock{}
+	}
+	h := &handler{cfg: cfg, clock: clock, log: opts.Logger, svc: opts.Service}
+
+	r.HandleFunc(http.MethodPost, PathLogin, h.handleLogin)
+	r.HandleFunc(http.MethodPost, PathLogout, h.withSession(h.handleLogout))
+	r.HandleFunc(http.MethodPost, PathReauth, h.withSession(h.handleReauth))
+	r.HandleFunc(http.MethodGet, PathMe, h.withSession(h.handleMe))
+	r.HandleFunc(http.MethodGet, PathCredentials, h.withSession(h.handleCredentials))
+	r.HandleFunc(http.MethodDelete, PathCredential, h.withSession(h.handleCredentialDelete))
+	r.HandleFunc(http.MethodPost, PathCredentialDisable, h.withSession(h.handleCredentialDisable))
+	r.HandleFunc(http.MethodPost, PathWebAuthnRegBegin, h.withSession(h.handleWebAuthnRegBegin))
+	r.HandleFunc(http.MethodPost, PathWebAuthnRegFinish, h.withSession(h.handleWebAuthnRegFinish))
+	r.HandleFunc(http.MethodPost, PathTOTPEnrollBegin, h.withSession(h.handleTOTPEnrollBegin))
+	r.HandleFunc(http.MethodPost, PathTOTPEnrollFinish, h.withSession(h.handleTOTPEnrollFinish))
+	return nil
+}
+
+// withSession authenticates the __Host-suzume_session Cookie and, for unsafe
+// methods, verifies CSRF/Origin/Sec-Fetch-Site (403 CO_AUT203). The
+// authenticated session is attached to the request context so
+// consoleauth.Service.RequireReauth can consume it.
+func (h *handler) withSession(fn func(http.ResponseWriter, *http.Request, *consoleauth.SessionInfo)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess, f := h.svc.Authenticate(r.Context(), r)
+		if f != nil {
+			writeFault(w, f)
+			return
+		}
+		if consoleauth.IsUnsafeMethod(r.Method) {
+			if cf := h.svc.ValidateUnsafeRequest(sess, r); cf != nil {
+				writeFault(w, cf)
+				return
+			}
+		}
+		ctx := consoleauth.WithSession(r.Context(), sess)
+		fn(w, r.WithContext(ctx), sess)
+	}
+}
+
+func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
+	body, f := readBody(w, r)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	ctx := r.Context()
+
+	// Device keys prove possession with headers instead of a JSON envelope.
+	if r.Header.Get(consoleauth.DPoPHeaderName) != "" {
+		res, nonce, df := h.svc.LoginDeviceKeyDPoP(ctx, r.Header.Get(consoleauth.DPoPHeaderName), r)
+		if nonce != "" {
+			w.Header().Set(consoleauth.DPoPNonceHeaderName, nonce)
+		}
+		writeLogin(w, res, df)
+		return
+	}
+	if r.Header.Get("Signature-Input") != "" || r.Header.Get("Signature") != "" {
+		res, sf := h.svc.LoginDeviceKeyRFC9421(ctx, r, body)
+		writeLogin(w, res, sf)
+		return
+	}
+
+	if len(body) == 0 {
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is required"))
+		return
+	}
+	if !isJSONContentType(r.Header.Get("Content-Type")) {
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ103", "Content-Type must be application/json"))
+		return
+	}
+	var req loginRequest
+	if err := decodeJSON(body, &req); err != nil {
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
+		return
+	}
+	switch req.Method {
+	case "webauthn":
+		if len(req.Credential) > 0 {
+			res, wf := h.svc.FinishWebAuthnLogin(ctx, req.ChallengeID, req.Credential, r)
+			writeLogin(w, res, wf)
+			return
+		}
+		begin, bf := h.svc.BeginWebAuthnLogin(ctx, req.Principal, r)
+		if bf != nil {
+			writeFault(w, bf)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, begin)
+	case "totp":
+		res, tf := h.svc.LoginTOTP(ctx, req.Principal, req.Code, r)
+		writeLogin(w, res, tf)
+	case "device_key_dpop":
+		res, nonce, df := h.svc.LoginDeviceKeyDPoP(ctx, r.Header.Get(consoleauth.DPoPHeaderName), r)
+		if nonce != "" {
+			w.Header().Set(consoleauth.DPoPNonceHeaderName, nonce)
+		}
+		writeLogin(w, res, df)
+	case "device_key_rfc9421":
+		res, sf := h.svc.LoginDeviceKeyRFC9421(ctx, r, body)
+		writeLogin(w, res, sf)
+	default:
+		// There is no password authentication: "password" (or any unsupported
+		// method) is refused as an invalid parameter.
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ102", "unsupported login method"))
+	}
+}
+
+func (h *handler) handleLogout(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	if f := h.svc.Logout(r.Context(), sess); f != nil {
+		writeFault(w, f)
+		return
+	}
+	consoleauth.ClearSessionCookie(w)
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"logged_out": true})
+}
+
+func (h *handler) handleReauth(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	body, f := readBody(w, r)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	if !isJSONContentType(r.Header.Get("Content-Type")) {
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ103", "Content-Type must be application/json"))
+		return
+	}
+	var req consoleauth.ReauthRequest
+	if err := decodeJSON(body, &req); err != nil {
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
+		return
+	}
+	res, rf := h.svc.IssueReauth(r.Context(), sess, req, r)
+	if rf != nil {
+		writeFault(w, rf)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpapi.WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleMe(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	res, f := h.svc.Me(r.Context(), sess)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleCredentials(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	res, f := h.svc.ListCredentials(r.Context(), sess)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleCredentialDelete(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	id := r.PathValue("id")
+	if f := h.svc.DeleteCredential(r.Context(), sess, id); f != nil {
+		writeFault(w, f)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"credential_id": id, "status": "deleted"})
+}
+
+func (h *handler) handleCredentialDisable(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	id := r.PathValue("id")
+	if f := h.svc.DisableCredential(r.Context(), sess, id); f != nil {
+		writeFault(w, f)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"credential_id": id, "status": "disabled"})
+}
+
+func (h *handler) handleWebAuthnRegBegin(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	var req struct {
+		Name string `json:"name,omitempty"`
+	}
+	if body, f := readBody(w, r); f != nil {
+		writeFault(w, f)
+		return
+	} else if len(body) > 0 {
+		if err := decodeJSON(body, &req); err != nil {
+			writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
+			return
+		}
+	}
+	res, f := h.svc.BeginWebAuthnRegistration(r.Context(), sess, req.Name, r)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpapi.WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleWebAuthnRegFinish(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	body, f := readBody(w, r)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	var req struct {
+		ChallengeID string          `json:"challenge_id"`
+		Credential  json.RawMessage `json:"credential"`
+		Name        string          `json:"name,omitempty"`
+	}
+	if err := decodeJSON(body, &req); err != nil {
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
+		return
+	}
+	view, vf := h.svc.FinishWebAuthnRegistration(r.Context(), sess, req.ChallengeID, req.Credential, req.Name, r)
+	if vf != nil {
+		writeFault(w, vf)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, view)
+}
+
+func (h *handler) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	res, f := h.svc.BeginTOTPEnrollment(r.Context(), sess, r)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpapi.WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	body, f := readBody(w, r)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	var req struct {
+		ChallengeID string `json:"challenge_id"`
+		Code        string `json:"code"`
+	}
+	if err := decodeJSON(body, &req); err != nil {
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
+		return
+	}
+	view, vf := h.svc.FinishTOTPEnrollment(r.Context(), sess, req.ChallengeID, req.Code)
+	if vf != nil {
+		writeFault(w, vf)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, view)
+}
+
+type loginRequest struct {
+	Method      string          `json:"method"`
+	Principal   string          `json:"principal,omitempty"`
+	Code        string          `json:"code,omitempty"`
+	ChallengeID string          `json:"challenge_id,omitempty"`
+	Credential  json.RawMessage `json:"credential,omitempty"`
+}
+
+func writeLogin(w http.ResponseWriter, res *consoleauth.LoginResult, f *consoleauth.Fault) {
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	consoleauth.SetSessionCookie(w, res.SessionToken, res.Session.MaxExpiresAt-res.Session.CreatedAt)
+	w.Header().Set("Cache-Control", "no-store")
+	httpapi.WriteJSON(w, http.StatusOK, res)
+}
+
+func writeFault(w http.ResponseWriter, f *consoleauth.Fault) {
+	if f == nil {
+		httpapi.WriteCode(w, "SV_SYS902")
+		return
+	}
+	if f.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(f.RetryAfter))
+	}
+	if f.Err != nil {
+		if f.Err.Code == "CO_AUT501" || f.Err.Code == "CO_AUT208" || f.Err.Code == "CO_AUT205" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		httpapi.WriteError(w, f.Err)
+		return
+	}
+	httpapi.WriteCode(w, "SV_SYS902")
+}
+
+// readBody reads at most maxRequestBodyBytes; a larger body is 413 SV_REQ501.
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *consoleauth.Fault) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	limited := http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	body, err := io.ReadAll(limited)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if stderrors.As(err, &mbe) {
+			return nil, consoleauth.FaultFromCode("SV_REQ501", "request body is too large")
+		}
+		return nil, consoleauth.FaultFromCode("SV_REQ101", "request body could not be read")
+	}
+	return body, nil
+}
+
+func decodeJSON(body []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	// Reject trailing non-whitespace data.
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		return stderrors.New("trailing data after JSON value")
+	}
+	return nil
+}
+
+func isJSONContentType(ct string) bool {
+	if ct == "" {
+		return false
+	}
+	mt := strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
+	return mt == "application/json"
+}

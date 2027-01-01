@@ -5,7 +5,7 @@ SuzumeMCP/server is licensed under **Apache-2.0** (see `LICENSE`).
 This file lists the third-party Go modules and embedded components that are
 compiled into the `suzumemcp` binary, with their licenses and copyright
 holders. Every license below is compatible with Apache-2.0 (MIT, BSD-3-Clause,
-Public Domain); no copyleft (GPL/AGPL/LGPL/SSPL) dependency is used.
+Apache-2.0, Public Domain); no copyleft (GPL/AGPL/LGPL/SSPL) dependency is used.
 
 > NOTE: `NOTICE` is intentionally left unchanged in PR-03 (task scope). A
 > follow-up should add a pointer from `NOTICE` to this file.
@@ -31,6 +31,22 @@ All of the above except `modernc.org/sqlite` are indirect dependencies pulled
 in by the driver. The full license texts ship inside each module in the Go
 module cache and in `modernc.org/sqlite/LICENSE-3RD-PARTY.md` and
 `modernc.org/libc/LICENSE-3RD-PARTY.md`.
+
+Added by PR-07 (`go.mod`, Console WebAuthn verification):
+
+| Module | Version | License | Copyright / notes |
+| --- | --- | --- | --- |
+| github.com/go-webauthn/webauthn | v0.13.4 | BSD-3-Clause | Copyright (c) 2017 Duo Security, Inc.; Copyright (c) 2021-2022 github.com/go-webauthn/webauthn authors. Used for WebAuthn registration/assertion parsing and verification (`userVerification: required`). |
+| github.com/go-webauthn/x | v0.1.23 | BSD-3-Clause | Copyright (c) 2021-2023 github.com/go-webauthn authors. Indirect (webauthn metadata/revocation helpers). |
+| github.com/fxamacker/cbor/v2 | v2.9.0 | MIT | Copyright (c) 2019-present Faye Amacker. Indirect (WebAuthn CBOR/COSE decoding). |
+| github.com/golang-jwt/jwt/v5 | v5.2.3 | MIT | Copyright (c) 2012 Dave Grijalva; Copyright (c) 2021 golang-jwt maintainers. Indirect (WebAuthn metadata payloads). |
+| github.com/google/go-tpm | v0.9.5 | Apache-2.0 | Copyright The go-tpm Authors. Indirect (TPM attestation verification tables imported by go-webauthn/protocol). |
+| github.com/mitchellh/mapstructure | v1.5.0 | MIT | Copyright (c) 2013 Mitchell Hashimoto. Indirect. |
+| github.com/x448/float16 | v0.8.4 | MIT | Copyright (c) 2019 Montgomery Edwards and Faye Amacker. Indirect (CBOR float16). |
+| golang.org/x/crypto | v0.40.0 | BSD-3-Clause | Copyright 2009 The Go Authors. Indirect. |
+
+The full license texts ship inside each module in the Go module cache. All of
+the above are Apache-2.0 compatible; none is copyleft.
 
 ## Components embedded in modernc.org/sqlite
 
