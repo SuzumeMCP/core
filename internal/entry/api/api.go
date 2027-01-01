@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/core"
@@ -39,11 +40,17 @@ type Options struct {
 	Logger *slog.Logger
 	// Core is the shared use-case gateway (auth + upload domain).
 	Core *core.App
+	// ReceiveTimeout is the receive read deadline of the streaming part
+	// upload route (PUT /api/v0/uploads/{id}/parts/{n}). Non-positive means
+	// httpapi.DefaultReceiveTimeout (60s); a part body still being sent when
+	// the deadline fires answers 408 NP_TRN102. Tests inject a short value.
+	ReceiveTimeout time.Duration
 }
 
 type handler struct {
-	cfg  *config.Config
-	core *core.App
+	cfg            *config.Config
+	core           *core.App
+	receiveTimeout time.Duration
 }
 
 // Register adds the API Profile upload routes to r:
@@ -66,7 +73,7 @@ func Register(r *httpapi.Router, opts Options) error {
 	if cfg == nil {
 		cfg = config.Default()
 	}
-	h := &handler{cfg: cfg, core: opts.Core}
+	h := &handler{cfg: cfg, core: opts.Core, receiveTimeout: opts.ReceiveTimeout}
 	r.HandleFunc(http.MethodPost, PathUploads, h.handleCreate)
 	r.HandleFunc(http.MethodPut, PathUploadPart, h.handlePutPart)
 	r.HandleFunc(http.MethodPost, PathUploadComplete, h.handleComplete)
@@ -170,22 +177,36 @@ func (h *handler) handlePutPart(w http.ResponseWriter, r *http.Request) {
 		errors.WriteHTTP(w, errors.New("SV_REQ102").WithDetail("part number must be a positive integer"))
 		return
 	}
-	in := core.UploadPartParams{
-		UploadID:      id,
-		PartNo:        n,
-		ContentLength: r.ContentLength,
-		Body:          r.Body,
-	}
+	var offset *int64
 	if raw := strings.TrimSpace(r.Header.Get("Upload-Offset")); raw != "" {
 		off, perr := strconv.ParseInt(raw, 10, 64)
 		if perr != nil || off < 0 {
 			errors.WriteHTTP(w, errors.New("SV_REQ102").WithDetail("Upload-Offset must be a non-negative integer"))
 			return
 		}
-		in.Offset = &off
+		offset = &off
+	}
+	// Receive timeout: the part body must arrive within the read deadline
+	// (408 NP_TRN102 when it does not). The deadline is armed after the
+	// credential check so authentication itself is never cut short.
+	r, finishReceive := httpapi.ArmReceiveDeadline(w, r, h.receiveTimeout)
+	timedOut := false
+	defer func() { finishReceive(timedOut) }()
+	body := &receiveBody{rc: r.Body}
+	in := core.UploadPartParams{
+		UploadID:      id,
+		PartNo:        n,
+		Offset:        offset,
+		ContentLength: r.ContentLength,
+		Body:          body,
 	}
 	view, e := h.core.PutUploadPart(r.Context(), ident.PrincipalID, in)
 	if e != nil {
+		if httpapi.IsReceiveTimeout(body.Err()) || httpapi.IsReceiveTimeout(r.Context().Err()) {
+			timedOut = true
+			errors.WriteHTTP(w, errors.New("NP_TRN102").WithDetail("part body was not received within the read deadline"))
+			return
+		}
 		errors.WriteHTTP(w, e)
 		return
 	}
@@ -217,3 +238,23 @@ func (h *handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	httpapi.WriteJSON(w, http.StatusOK, view)
 }
+
+// receiveBody wraps a streaming request body and remembers the first non-EOF
+// read error. The upload domain reports any body read failure as AP_UPL101, so
+// the handler uses Err to tell a receive deadline (os.ErrDeadlineExceeded or a
+// net.Error timeout) apart and map it to 408 NP_TRN102 instead.
+type receiveBody struct {
+	rc  io.Reader
+	err error
+}
+
+func (b *receiveBody) Read(p []byte) (int, error) {
+	n, err := b.rc.Read(p)
+	if err != nil && err != io.EOF && b.err == nil {
+		b.err = err
+	}
+	return n, err
+}
+
+// Err returns the first non-EOF read error, or nil.
+func (b *receiveBody) Err() error { return b.err }

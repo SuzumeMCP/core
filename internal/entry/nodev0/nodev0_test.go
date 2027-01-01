@@ -40,6 +40,13 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, mutate func(*nodes.Options)) *testEnv {
 	t.Helper()
+	return newTestEnvOpts(t, mutate, 0)
+}
+
+// newTestEnvOpts is newTestEnv with an injectable streaming ReceiveTimeout
+// (0 keeps the default 60s).
+func newTestEnvOpts(t *testing.T, mutate func(*nodes.Options), receiveTimeout time.Duration) *testEnv {
+	t.Helper()
 	dir := t.TempDir()
 	clock := platform.NewFakeClock(time.Unix(1798513200, 0).UTC())
 	st, err := store.Open(dir, store.Options{Clock: clock})
@@ -76,7 +83,7 @@ func newTestEnv(t *testing.T, mutate func(*nodes.Options)) *testEnv {
 		t.Fatalf("jobs.New: %v", jerr)
 	}
 	rt := httpapi.NewRouter(httpapi.Options{Clock: clock})
-	if err := Register(rt, Options{Nodes: svc, Jobs: jobSvc, Clock: clock}); err != nil {
+	if err := Register(rt, Options{Nodes: svc, Jobs: jobSvc, Clock: clock, ReceiveTimeout: receiveTimeout}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	srv := httptest.NewServer(rt)
