@@ -74,17 +74,18 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 1 || res.CurrentVersion != 8 {
-		t.Errorf("versions = %d -> %d, want 1 -> 8", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 1 || res.CurrentVersion != 9 {
+		t.Errorf("versions = %d -> %d, want 1 -> 9", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 7 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
+	if len(res.Applied) != 8 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
 		res.Applied[1].Version != 3 || res.Applied[1].Name != "console_auth" ||
 		res.Applied[2].Version != 4 || res.Applied[2].Name != "console_oauth_admin" ||
 		res.Applied[3].Version != 5 || res.Applied[3].Name != "snp_nodes" ||
 		res.Applied[4].Version != 6 || res.Applied[4].Name != "authz_manifest" ||
 		res.Applied[5].Version != 7 || res.Applied[5].Name != "jobs" ||
-		res.Applied[6].Version != 8 || res.Applied[6].Name != "files" {
-		t.Errorf("applied = %+v, want v2..v8 (oauth, console_auth, console_oauth_admin, snp_nodes, authz_manifest, jobs, files)", res.Applied)
+		res.Applied[6].Version != 8 || res.Applied[6].Name != "files" ||
+		res.Applied[7].Version != 9 || res.Applied[7].Name != "board_events" {
+		t.Errorf("applied = %+v, want v2..v9 (oauth, console_auth, console_oauth_admin, snp_nodes, authz_manifest, jobs, files, board_events)", res.Applied)
 	}
 	if res.BackupPath == "" {
 		t.Errorf("upgrade of an existing database must write a pre-migration backup")
@@ -107,8 +108,8 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 8 || again.CurrentVersion != 8 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 8", again)
+	if again.PreviousVersion != 9 || again.CurrentVersion != 9 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 9", again)
 	}
 }
 

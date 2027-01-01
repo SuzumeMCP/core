@@ -232,6 +232,22 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodDelete, PathShare, h.withSession(h.handleShareRevoke))
 	r.HandleFunc(http.MethodGet, PathUploads, h.withSession(h.handleUploadsList))
 	r.HandleFunc(http.MethodDelete, PathUpload, h.withSession(h.handleUploadAbort))
+	// PR-14: Console SSE stream, mail, board threads/posts, schema update and
+	// overview/dashboard/badges aggregations.
+	r.HandleFunc(http.MethodGet, PathConsoleEvents, h.withSession(h.handleConsoleEvents))
+	r.HandleFunc(http.MethodGet, PathConsoleMail, h.withSession(h.handleConsoleMailList))
+	r.HandleFunc(http.MethodGet, PathConsoleMessage, h.withSession(h.handleConsoleMailGet))
+	r.HandleFunc(http.MethodDelete, PathConsoleMessage, h.withSession(h.handleConsoleMailDelete))
+	r.HandleFunc(http.MethodGet, PathBoardThreads, h.withSession(h.handleBoardThreadsList))
+	r.HandleFunc(http.MethodGet, PathBoardThread, h.withSession(h.handleBoardThreadGet))
+	r.HandleFunc(http.MethodPut, PathBoardThread, h.withSession(h.handleBoardThreadUpdate))
+	r.HandleFunc(http.MethodDelete, PathBoardThread, h.withSession(h.handleBoardThreadDelete))
+	r.HandleFunc(http.MethodDelete, PathBoardPost, h.withSession(h.handleBoardPostDelete))
+	r.HandleFunc(http.MethodGet, PathBoardSchema, h.withSession(h.handleBoardSchemaGet))
+	r.HandleFunc(http.MethodPut, PathBoardSchema, h.withSession(h.handleBoardSchemaPut))
+	r.HandleFunc(http.MethodGet, PathOverview, h.withSession(h.handleOverview))
+	r.HandleFunc(http.MethodGet, PathDashboard, h.withSession(h.handleDashboard))
+	r.HandleFunc(http.MethodGet, PathBadges, h.withSession(h.handleBadges))
 	return nil
 }
 

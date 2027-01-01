@@ -7,8 +7,10 @@ import (
 
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/authz"
+	"github.com/SuzumeMCP/server/internal/board"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/errors"
+	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/guides"
@@ -42,6 +44,10 @@ type Options struct {
 	Jobs *jobs.Service
 	// Files is the PR-13 virtual FS / CAS / share / upload service.
 	Files *files.Service
+	// Events is the PR-14 event registry (seq / stream_epoch / long-poll / SSE hub).
+	Events *events.Service
+	// Board is the PR-14 Board / mail / attachments / schema service.
+	Board *board.Service
 }
 
 // App is the transport-independent use-case gateway shared by the HTTP
@@ -62,6 +68,8 @@ type App struct {
 	st         *store.Store
 	jobs       *jobs.Service
 	files      *files.Service
+	events     *events.Service
+	board      *board.Service
 }
 
 // New builds an App. It fails with CO_CFG101 when a required service is nil.
@@ -98,6 +106,8 @@ func New(opts Options) (*App, error) {
 		st:          opts.Store,
 		jobs:        opts.Jobs,
 		files:       opts.Files,
+		events:      opts.Events,
+		board:       opts.Board,
 	}, nil
 }
 
@@ -131,6 +141,12 @@ func (a *App) Jobs() *jobs.Service { return a.jobs }
 
 // Files returns the wired files domain service.
 func (a *App) Files() *files.Service { return a.files }
+
+// Events returns the wired event registry service (nil when not wired).
+func (a *App) Events() *events.Service { return a.events }
+
+// Board returns the wired Board domain service (nil when not wired).
+func (a *App) Board() *board.Service { return a.board }
 
 // Clock returns the time source of the gateway.
 func (a *App) Clock() platform.Clock { return a.clock }

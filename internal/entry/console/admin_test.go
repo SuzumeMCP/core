@@ -16,10 +16,12 @@ import (
 
 	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/authz"
+	"github.com/SuzumeMCP/server/internal/board"
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/core"
 	"github.com/SuzumeMCP/server/internal/crypto"
+	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/guardrails"
 	"github.com/SuzumeMCP/server/internal/guides"
@@ -42,6 +44,8 @@ type adminEnv struct {
 	guides     *guides.Service
 	jobs       *jobs.Service
 	files      *files.Service
+	events     *events.Service
+	board      *board.Service
 	core       *core.App
 }
 
@@ -113,9 +117,18 @@ func newAdminEnv(t *testing.T) *adminEnv {
 	if err != nil {
 		t.Fatalf("files.New: %v", err)
 	}
+	evSvc, err := events.New(events.Options{Store: st, Clock: clock})
+	if err != nil {
+		t.Fatalf("events.New: %v", err)
+	}
+	boardSvc, err := board.New(board.Options{Store: st, Clock: clock, Events: evSvc, Authz: eng})
+	if err != nil {
+		t.Fatalf("board.New: %v", err)
+	}
 	app, err := core.New(core.Options{
 		OAuth: oauthSvc, Principals: prSvc, ConsoleAuth: svc, Auditor: auditor, Clock: clock,
 		Guardrails: grSvc, Guides: gdSvc, Nodes: nodeSvc, Authz: eng, Store: st, Jobs: jobSvc, Files: filesSvc,
+		Events: evSvc, Board: boardSvc,
 	})
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -125,7 +138,7 @@ func newAdminEnv(t *testing.T) *adminEnv {
 		t.Fatalf("Register: %v", err)
 	}
 	env := &consoleEnv{t: t, ctx: ctx, clock: clock, cfg: cfg, st: st, kek: kek, svc: svc, oauth: oauthSvc, prSvc: prSvc, auditor: auditor, router: router}
-	return &adminEnv{consoleEnv: env, nodes: nodeSvc, guardrails: grSvc, guides: gdSvc, jobs: jobSvc, files: filesSvc, core: app}
+	return &adminEnv{consoleEnv: env, nodes: nodeSvc, guardrails: grSvc, guides: gdSvc, jobs: jobSvc, files: filesSvc, events: evSvc, board: boardSvc, core: app}
 }
 
 // seedNode creates an active node through the pairing approval store path

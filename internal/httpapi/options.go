@@ -29,6 +29,10 @@ type Options struct {
 	// gate). nil means the gate built from Config.FeatureView() with no
 	// experimental Profile.
 	Gate *Gate
+	// BoardSchemaVersion returns the current Board schema version put in the
+	// X-Suzume-Schema-Version header of every /board/v0 response (including
+	// errors and 404/405). nil uses DefaultBoardSchemaVersion.
+	BoardSchemaVersion func() string
 }
 
 // withDefaults returns a copy of o with nil fields replaced.

@@ -17,7 +17,7 @@ func apply(next http.Handler, mws ...middleware) http.Handler {
 // final handler. The first middleware listed is the outermost one:
 //
 //	PanicRecover -> RequestID -> PreSignatureBodyLimit -> DeprecationSunset
-//	-> SecurityHeaders -> ProfileGate -> TrustedProxyIP -> next
+//	-> SecurityHeaders -> boardSchemaHeader -> ProfileGate -> TrustedProxyIP -> next
 func (rt *Router) buildChain(next http.Handler) http.Handler {
 	return apply(next,
 		panicRecover(rt.opts.Logger),
@@ -25,6 +25,7 @@ func (rt *Router) buildChain(next http.Handler) http.Handler {
 		preSignatureBodyLimit(rt.opts.Config.PreSignatureBodyMaxBytes, rt.currentErrorSigner),
 		deprecationSunset(rt.opts.Lifecycle, rt.opts.Clock),
 		securityHeaders(),
+		boardSchemaHeader(rt.opts.BoardSchemaVersion),
 		profileGate(rt.opts.Gate),
 		trustedProxyIP(rt.opts.Config.ProxyTrust()),
 	)

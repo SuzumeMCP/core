@@ -108,6 +108,14 @@ const (
 	ActionFileDeleted   = "file.deleted"
 	ActionShareRevoked  = "share.revoked"
 	ActionUploadAborted = "upload.aborted"
+
+	// PR-14 Board / mail Console actions.
+	ActionMailDeleted            = "mail.deleted"
+	ActionBoardThreadUpdated     = "board.thread.updated"
+	ActionBoardThreadDeleted     = "board.thread.deleted"
+	ActionBoardPostDeleted       = "board.post.deleted"
+	ActionBoardSchemaUpdated     = "board.schema.updated"
+	ActionBoardAttachmentDeleted = "board.attachment.deleted"
 )
 
 var registeredActions = map[string]struct{}{
@@ -134,42 +142,48 @@ var registeredActions = map[string]struct{}{
 	ActionConsoleSessionRevoked: {},
 	ActionAdminRecoveryViaCLI:   {},
 
-	ActionStopCreated:          {},
-	ActionStopReleased:         {},
-	ActionGuardrailsUpdated:    {},
-	ActionGuardrailRuleCreated: {},
-	ActionGuardrailRuleUpdated: {},
-	ActionGuardrailRuleDeleted: {},
-	ActionSettingsUpdated:      {},
-	ActionFeaturesUpdated:      {},
-	ActionMCPAliasCreated:      {},
-	ActionMCPAliasDeleted:      {},
-	ActionApprovalDecided:      {},
-	ActionGuideCreated:         {},
-	ActionGuideUpdated:         {},
-	ActionGuideDeleted:         {},
-	ActionGuideProposalCreated: {},
-	ActionGuideProposalDecided: {},
-	ActionNodeGroupCreated:     {},
-	ActionNodeGroupUpdated:     {},
-	ActionNodeGroupDeleted:     {},
-	ActionNodePairingApproved:  {},
-	ActionNodePairingDenied:    {},
-	ActionNodeRequestDecided:   {},
-	ActionNodeRevoked:          {},
-	ActionNodeGroupChanged:     {},
-	ActionNodeOpApproved:       {},
-	ActionNodeOpRejected:       {},
-	ActionNodeDocApproved:      {},
-	ActionNodeDocRejected:      {},
-	ActionSignSet:              {},
-	ActionSignCleared:          {},
-	ActionJobEnqueued:          {},
-	ActionJobCancelled:         {},
-	ActionFileRestored:         {},
-	ActionFileDeleted:          {},
-	ActionShareRevoked:         {},
-	ActionUploadAborted:        {},
+	ActionStopCreated:            {},
+	ActionStopReleased:           {},
+	ActionGuardrailsUpdated:      {},
+	ActionGuardrailRuleCreated:   {},
+	ActionGuardrailRuleUpdated:   {},
+	ActionGuardrailRuleDeleted:   {},
+	ActionSettingsUpdated:        {},
+	ActionFeaturesUpdated:        {},
+	ActionMCPAliasCreated:        {},
+	ActionMCPAliasDeleted:        {},
+	ActionApprovalDecided:        {},
+	ActionGuideCreated:           {},
+	ActionGuideUpdated:           {},
+	ActionGuideDeleted:           {},
+	ActionGuideProposalCreated:   {},
+	ActionGuideProposalDecided:   {},
+	ActionNodeGroupCreated:       {},
+	ActionNodeGroupUpdated:       {},
+	ActionNodeGroupDeleted:       {},
+	ActionNodePairingApproved:    {},
+	ActionNodePairingDenied:      {},
+	ActionNodeRequestDecided:     {},
+	ActionNodeRevoked:            {},
+	ActionNodeGroupChanged:       {},
+	ActionNodeOpApproved:         {},
+	ActionNodeOpRejected:         {},
+	ActionNodeDocApproved:        {},
+	ActionNodeDocRejected:        {},
+	ActionSignSet:                {},
+	ActionSignCleared:            {},
+	ActionJobEnqueued:            {},
+	ActionJobCancelled:           {},
+	ActionFileRestored:           {},
+	ActionFileDeleted:            {},
+	ActionShareRevoked:           {},
+	ActionUploadAborted:          {},
+	ActionMailDeleted:            {},
+	ActionBoardThreadUpdated:     {},
+	ActionBoardThreadDeleted:     {},
+	ActionBoardPostDeleted:       {},
+	ActionBoardSchemaUpdated:     {},
+	ActionBoardAttachmentDeleted: {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.
