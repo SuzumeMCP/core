@@ -166,6 +166,53 @@ func (s *Store) ApprovalDecide(ctx context.Context, id, status, decidedBy, reaso
 	return out, decided, err
 }
 
+// Approval statements executed inside a domain transaction (PR-E3). The
+// domain decides and expires approvals in the same DomainTx that appends the
+// approval.resolved event, so the status change and the event commit or roll
+// back together.
+const (
+	sqlApprovalSelect = `SELECT ` + approvalColumns + ` FROM approvals WHERE id = ?`
+
+	sqlApprovalMarkDecided = `UPDATE approvals SET status = ?, decided_at = ?, decided_by = ?, decision_reason = ?
+		WHERE id = ? AND status = 'pending' AND expires_at > ?`
+
+	sqlApprovalDueIDs = `SELECT id FROM approvals
+		WHERE status = 'pending' AND expires_at <= ? ORDER BY created_at, id`
+)
+
+// ApprovalGetTx returns one approval inside the write transaction. found is
+// false when no row has the id.
+func (t *DomainTx) ApprovalGetTx(ctx context.Context, id string) (Approval, bool, error) {
+	var a Approval
+	found, err := t.queryRow(ctx, sqlApprovalSelect, []any{id},
+		&a.ID, &a.PrincipalID, &a.Kind, &a.NodeID, &a.Operation, &a.RequestJSON, &a.RequestHash,
+		&a.Status, &a.CreatedAt, &a.ExpiresAt, &a.DecidedAt, &a.DecidedBy, &a.DecisionReason, &a.ConsumedAt)
+	if err != nil || !found {
+		return Approval{}, false, err
+	}
+	return a, true, nil
+}
+
+// ApprovalMarkDecided moves a pending, unexpired approval to approved or
+// denied. It returns the number of rows changed (0 when the approval is no
+// longer pending or has already expired).
+func (t *DomainTx) ApprovalMarkDecided(ctx context.Context, id, status, decidedBy, reason string, now int64) (int64, error) {
+	return t.exec(ctx, sqlApprovalMarkDecided, status, now, nullIfEmpty(decidedBy), nullIfEmpty(reason), id, now)
+}
+
+// ApprovalMarkExpired moves a pending approval whose expires_at has passed to
+// expired. It returns the number of rows changed (0 when the approval is no
+// longer pending or is not due yet).
+func (t *DomainTx) ApprovalMarkExpired(ctx context.Context, id string, now int64) (int64, error) {
+	return t.exec(ctx, sqlApprovalExpire, id, now)
+}
+
+// ApprovalDueIDs lists the ids of pending approvals whose expires_at has
+// passed, oldest first.
+func (t *DomainTx) ApprovalDueIDs(ctx context.Context, now int64) ([]string, error) {
+	return t.queryStrings(ctx, sqlApprovalDueIDs, []any{now})
+}
+
 // ---------------------------------------------------------------- guides
 
 // Guide is one guides row. SourceNodeID / SourceDocID are set when the guide

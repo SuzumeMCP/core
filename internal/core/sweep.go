@@ -50,6 +50,8 @@ type sweepStep struct {
 //	console.challenges     console_challenges > 7 days past expiry
 //	console.lockouts       auth_failures / rate_counters older than 24 h
 //	nodes.pairings         due pairings -> expired; terminal pairings > 24 h deleted
+//	approvals              due pending approvals -> expired, each one emits
+//	                       approval.resolved in the same transaction (PR-E3)
 //	jobs                   lease expiry, requeue, finished jobs > 7 days with
 //	                       their dependent rows, expired locks and idempotency keys
 //
@@ -191,6 +193,16 @@ func (a *App) sweepSteps() []sweepStep {
 				return 0, err
 			}
 			return expired + deleted, nil
+		}},
+		{name: "approvals", run: func(ctx context.Context, now int64) (int64, error) {
+			if a.st == nil {
+				return 0, nil
+			}
+			n, e := a.expireDueApprovals(ctx, now)
+			if e != nil {
+				return 0, e
+			}
+			return n, nil
 		}},
 		{name: "jobs", run: func(ctx context.Context, _ int64) (int64, error) {
 			if a.jobs == nil {

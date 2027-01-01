@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuzumeMCP/server/internal/events"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/store"
 )
@@ -30,7 +31,11 @@ func TestJobSweepRetention(t *testing.T) {
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	svc, err := New(Options{Store: st, Clock: clock})
+	evSvc, eerr := events.New(events.Options{Store: st, Clock: clock})
+	if eerr != nil {
+		t.Fatalf("events.New: %v", eerr)
+	}
+	svc, err := New(Options{Store: st, Clock: clock, Events: evSvc})
 	if err != nil {
 		t.Fatalf("jobs.New: %v", err)
 	}

@@ -79,6 +79,51 @@ type Record struct {
 	Visibility Visibility
 }
 
+// PrincipalVisibility returns the visibility of an event that belongs to one
+// principal (the requester of a job, the owner of an approval): only that
+// principal reads it through /api/v0/events and briefing(after=...), while
+// Console administrators (AllVisibility) still see every event. An empty
+// principalID falls back to every authenticated principal.
+func PrincipalVisibility(principalID string) Visibility {
+	if principalID == "" {
+		return Visibility{All: true}
+	}
+	return Visibility{Principals: []string{principalID}}
+}
+
+// JobFinishedData is the factual payload of a job.finished event. It carries
+// identifiers and the terminal state only: never arguments, environment,
+// output, result bodies or any secret.
+type JobFinishedData struct {
+	EntityType  string `json:"entity_type"`
+	EntityID    string `json:"entity_id"`
+	JobID       string `json:"job_id"`
+	NodeID      string `json:"node_id"`
+	PrincipalID string `json:"principal_id"`
+	Operation   string `json:"operation"`
+	State       string `json:"state"`
+	ResultState string `json:"result_state,omitempty"`
+	ErrorCode   string `json:"error_code,omitempty"`
+	ApprovalID  string `json:"approval_id,omitempty"`
+	ActorType   string `json:"actor_type"`
+}
+
+// ApprovalResolvedData is the factual payload of an approval.resolved event.
+// It carries the approval identifiers and its final status only: never the
+// request body, the argument values or the operator's free-text reason.
+type ApprovalResolvedData struct {
+	EntityType  string `json:"entity_type"`
+	EntityID    string `json:"entity_id"`
+	ApprovalID  string `json:"approval_id"`
+	Status      string `json:"status"`
+	PrincipalID string `json:"principal_id"`
+	Kind        string `json:"kind"`
+	NodeID      string `json:"node_id,omitempty"`
+	Operation   string `json:"operation,omitempty"`
+	DecidedBy   string `json:"decided_by,omitempty"`
+	ActorType   string `json:"actor_type"`
+}
+
 // PublishInput describes one event to append inside a caller transaction.
 type PublishInput struct {
 	Type       string

@@ -183,17 +183,17 @@ func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv 
 	gdSvc := guides.New(st, clock, nil)
 	eng := authz.New(st, clock)
 	auditor := audit.NewRecorder(clock)
-	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: eng})
+	evSvc, err := events.New(events.Options{Store: st, Clock: clock})
+	if err != nil {
+		t.Fatalf("events.New: %v", err)
+	}
+	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: eng, Events: evSvc})
 	if err != nil {
 		t.Fatalf("jobs.New: %v", err)
 	}
 	filesSvc, err := files.New(files.Options{Store: st, Clock: clock, Authz: eng, Config: cfg, IPHashSalt: salt, Trust: cfg.ProxyTrust()})
 	if err != nil {
 		t.Fatalf("files.New: %v", err)
-	}
-	evSvc, err := events.New(events.Options{Store: st, Clock: clock})
-	if err != nil {
-		t.Fatalf("events.New: %v", err)
 	}
 	boardSvc, err := board.New(board.Options{Store: st, Clock: clock, Events: evSvc, Authz: eng})
 	if err != nil {

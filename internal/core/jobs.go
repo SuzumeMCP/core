@@ -63,7 +63,9 @@ func (a *App) CancelJob(ctx context.Context, actor Actor, id, reason string) (*j
 	if len(reason) > 500 {
 		return nil, invalidParam("reason is too long")
 	}
-	v, e := a.jobs.Cancel(ctx, id)
+	// The caller's audit actor type (owner / cli / ai) is recorded as the
+	// job.finished actor_type of the cancellation event (PR-E3).
+	v, e := a.jobs.CancelBy(ctx, id, actor.Type)
 	if e != nil {
 		return nil, e
 	}

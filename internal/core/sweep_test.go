@@ -35,6 +35,7 @@ type sweepEnv struct {
 	clock  *platform.FakeClock
 	st     *store.Store
 	app    *App
+	ev     *events.Service
 	files  *files.Service
 	jobs   *jobs.Service
 	logBuf *bytes.Buffer
@@ -96,7 +97,11 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 	eng := authz.New(st, clock)
 	guardrailSvc := guardrails.New(st, clock, nil)
 	guideSvc := guides.New(st, clock, nil)
-	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: eng})
+	evSvc, err := events.New(events.Options{Store: st, Clock: clock, Logger: logger})
+	if err != nil {
+		t.Fatalf("events.New: %v", err)
+	}
+	jobSvc, err := jobs.New(jobs.Options{Store: st, Clock: clock, Authz: eng, Events: evSvc})
 	if err != nil {
 		t.Fatalf("jobs.New: %v", err)
 	}
@@ -106,10 +111,6 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 	})
 	if err != nil {
 		t.Fatalf("files.New: %v", err)
-	}
-	evSvc, err := events.New(events.Options{Store: st, Clock: clock, Logger: logger})
-	if err != nil {
-		t.Fatalf("events.New: %v", err)
 	}
 	boardSvc, err := board.New(board.Options{Store: st, Clock: clock, Events: evSvc, Authz: eng, Logger: logger})
 	if err != nil {
@@ -123,7 +124,7 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
 	}
-	return &sweepEnv{t: t, ctx: ctx, clock: clock, st: st, app: app, files: filesSvc, jobs: jobSvc, logBuf: logBuf, data: data, uplDir: uplDir}
+	return &sweepEnv{t: t, ctx: ctx, clock: clock, st: st, app: app, ev: evSvc, files: filesSvc, jobs: jobSvc, logBuf: logBuf, data: data, uplDir: uplDir}
 }
 
 func (e *sweepEnv) putSettings(doc string) {
@@ -362,7 +363,7 @@ func TestSweepWithFakeClock(t *testing.T) {
 	wantSteps := []string{
 		"files.uploads", "files.screenshots", "files.share_hit_windows",
 		"oauth.authorize_requests", "oauth.auth_codes", "oauth.pending_clients", "oauth.unused_clients", "oauth.tokens", "oauth.nonces",
-		"console.sessions", "console.challenges", "console.lockouts", "nodes.pairings", "jobs",
+		"console.sessions", "console.challenges", "console.lockouts", "nodes.pairings", "approvals", "jobs",
 	}
 	if len(res.Steps) != len(wantSteps) {
 		t.Fatalf("Sweep ran %d steps, want %d: %+v", len(res.Steps), len(wantSteps), res.Steps)
