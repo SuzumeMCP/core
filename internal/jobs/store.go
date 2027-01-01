@@ -102,6 +102,18 @@ const (
 	sqlIdemInsert = `INSERT INTO idempotency_keys (principal_id, key, endpoint, request_hash,
 		response_status, response_json_enc, created_at, expires_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`
 
+	// Periodic sweep statements (plan §2.4, H-02). Terminal jobs past the
+	// retention window are deleted one by one so the ON DELETE CASCADE of
+	// job_events / job_content_chunks / job_live_sessions fires; exclusive_locks
+	// (no cascade) is released first.
+	sqlSweepFinishedJobs = `SELECT id FROM jobs
+		WHERE state IN ('succeeded','failed','cancelled','expired','unknown')
+		  AND COALESCE(finished_at,0) > 0 AND finished_at < ?
+		ORDER BY finished_at LIMIT 1000`
+	sqlSweepDeleteJob      = `DELETE FROM jobs WHERE id = ?`
+	sqlSweepExpiredLocks   = `DELETE FROM exclusive_locks WHERE lease_expires_at < ?`
+	sqlSweepExpiredIdemKey = `DELETE FROM idempotency_keys WHERE expires_at < ?`
+
 	sqlApprovalInsert = `INSERT INTO approvals (id, principal_id, kind, node_id, operation, request_json,
 		request_hash, status, created_at, expires_at, decided_at, decided_by, decision_reason, consumed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, NULL, NULL)`

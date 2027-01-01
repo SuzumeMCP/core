@@ -42,10 +42,10 @@ func (s *Service) Deliver(ctx context.Context, nodeID string) (*DeliveryBatch, *
 	batch := &DeliveryBatch{Jobs: []DeliveryJob{}, Cancel: []string{}}
 	now := s.nowUnix()
 	err := s.st.WithDomainTx(ctx, func(tx *store.DomainTx) error {
-		if err := txExpireLeases(ctx, tx, now); err != nil {
+		if _, err := txExpireLeases(ctx, tx, now); err != nil {
 			return err
 		}
-		if err := txRequeueExpiredAcks(ctx, tx, now); err != nil {
+		if _, err := txRequeueExpiredAcks(ctx, tx, now); err != nil {
 			return err
 		}
 		cancel, err := txCancelledIDsForNode(ctx, tx, nodeID, now-300)

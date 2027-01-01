@@ -158,42 +158,43 @@ func txCancelJob(ctx context.Context, tx *store.DomainTx, jobID, code string, no
 
 // txExpireLeases applies the 30-second idle-lease expiry: the lock is released
 // and the job is marked unknown (never auto-retried). Late results are still
-// accepted as the terminal state.
-func txExpireLeases(ctx context.Context, tx *store.DomainTx, now int64) error {
+// accepted as the terminal state. It returns the number of expired jobs.
+func txExpireLeases(ctx context.Context, tx *store.DomainTx, now int64) (int, error) {
 	ids, err := txIDsForQuery(ctx, tx, sqlSelectLeaseExpired, []any{now})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, id := range ids {
 		if _, err := tx.Exec(ctx, sqlMarkUnknown, now, id); err != nil {
-			return err
+			return 0, err
 		}
 		if err := txReleaseLock(ctx, tx, id); err != nil {
-			return err
+			return 0, err
 		}
 		if err := txStopLive(ctx, tx, id, "live_gone", now); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return len(ids), nil
 }
 
 // txRequeueExpiredAcks returns jobs whose ack_within_sec deadline passed to
-// queued (eligible for redispatch) and releases their locks.
-func txRequeueExpiredAcks(ctx context.Context, tx *store.DomainTx, now int64) error {
+// queued (eligible for redispatch) and releases their locks. It returns the
+// number of requeued jobs.
+func txRequeueExpiredAcks(ctx context.Context, tx *store.DomainTx, now int64) (int, error) {
 	ids, err := txIDsForQuery(ctx, tx, sqlSelectExpiredAck, []any{now})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, id := range ids {
 		if err := txReleaseLock(ctx, tx, id); err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := tx.Exec(ctx, sqlRequeueExpiredAck, id); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return len(ids), nil
 }
 
 // ------------------------------------------------------------------ hashing helpers

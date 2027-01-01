@@ -541,9 +541,11 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 	if socketPath == "" {
 		socketPath = consoleipc.DefaultSocketPath
 	}
-	// PR-14 retention cleanup: every 60 s apply settings.events_retention
-	// (delete old events, raise min_retained_seq, rotate the epoch when the
-	// window expired in full) while serve runs.
+	// PR-14 retention cleanup and H-02 periodic sweep: every 60 s apply
+	// settings.events_retention (delete old events, raise min_retained_seq,
+	// rotate the epoch when the window expired in full) and run core.Sweep
+	// (plan §2.4 TTL cleanup of uploads, screenshots, share hit windows, oauth,
+	// console auth, rate counters, node pairings and jobs) while serve runs.
 	go func() {
 		t := time.NewTicker(60 * time.Second)
 		defer t.Stop()
@@ -553,6 +555,7 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 				return
 			case <-t.C:
 				_, _ = eventsSvc.Prune(ctx)
+				_, _ = app.Sweep(ctx)
 			}
 		}
 	}()
