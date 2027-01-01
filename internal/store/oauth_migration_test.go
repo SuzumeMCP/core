@@ -74,10 +74,10 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 1 || res.CurrentVersion != 12 {
-		t.Errorf("versions = %d -> %d, want 1 -> 12", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 1 || res.CurrentVersion != 13 {
+		t.Errorf("versions = %d -> %d, want 1 -> 13", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 11 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
+	if len(res.Applied) != 12 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
 		res.Applied[1].Version != 3 || res.Applied[1].Name != "console_auth" ||
 		res.Applied[2].Version != 4 || res.Applied[2].Name != "console_oauth_admin" ||
 		res.Applied[3].Version != 5 || res.Applied[3].Name != "snp_nodes" ||
@@ -87,8 +87,9 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 		res.Applied[7].Version != 9 || res.Applied[7].Name != "board_events" ||
 		res.Applied[8].Version != 10 || res.Applied[8].Name != "dav_app_passwords" ||
 		res.Applied[9].Version != 11 || res.Applied[9].Name != "mcp_idempotency" ||
-		res.Applied[10].Version != 12 || res.Applied[10].Name != "snp_server_p256_key" {
-		t.Errorf("applied = %+v, want v2..v12 (oauth, console_auth, console_oauth_admin, snp_nodes, authz_manifest, jobs, files, board_events, dav_app_passwords, mcp_idempotency, snp_server_p256_key)", res.Applied)
+		res.Applied[10].Version != 12 || res.Applied[10].Name != "snp_server_p256_key" ||
+		res.Applied[11].Version != 13 || res.Applied[11].Name != "e0_spec_align" {
+		t.Errorf("applied = %+v, want v2..v13 (oauth, console_auth, console_oauth_admin, snp_nodes, authz_manifest, jobs, files, board_events, dav_app_passwords, mcp_idempotency, snp_server_p256_key, e0_spec_align)", res.Applied)
 	}
 	if res.BackupPath == "" {
 		t.Errorf("upgrade of an existing database must write a pre-migration backup")
@@ -111,8 +112,8 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 12 || again.CurrentVersion != 12 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 12", again)
+	if again.PreviousVersion != 13 || again.CurrentVersion != 13 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 13", again)
 	}
 }
 

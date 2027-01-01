@@ -49,10 +49,12 @@ func (s *Service) RotateNodeKey(ctx context.Context, nodeID, oldKeyID string, ne
 	if err := newKey.Validate(); err != nil {
 		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
 	}
-	newKeyID, terr := newKey.Thumbprint()
-	if terr != nil {
-		return npErr("NP_TRN101", "node_key thumbprint failed")
+	spki, serr := spkiFromJWK(newKey)
+	if serr != nil {
+		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
 	}
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	newKeyID := svcrypto.KeyIDFromSPKI(spki)
 	if newKeyID == oldKeyID {
 		return npErr("NP_TRN107", "new node_key must differ from the current key")
 	}
@@ -65,10 +67,6 @@ func (s *Service) RotateNodeKey(ctx context.Context, nodeID, oldKeyID string, ne
 	}
 	if node.Status != "active" {
 		return npErr("NP_AUT201", "node is revoked")
-	}
-	spki, serr := spkiFromJWK(newKey)
-	if serr != nil {
-		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
 	}
 	if err := s.st.NodeKeyRotate(ctx, nodeID, oldKeyID, newKeyID, spki, s.now().Unix()); err != nil {
 		if isConflict(err) {

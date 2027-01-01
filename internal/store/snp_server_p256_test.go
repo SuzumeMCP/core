@@ -202,7 +202,7 @@ func TestSNPServerP256Migration0012(t *testing.T) {
 		t.Fatalf("seed snp_server_keys at v11: %v", err)
 	}
 
-	res, err := st.Migrate(ctx)
+	res, err := st.MigrateWith(ctx, list[:12])
 	if err != nil {
 		t.Fatalf("upgrade to v12: %v", err)
 	}

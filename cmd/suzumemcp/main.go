@@ -533,6 +533,7 @@ func runServeContext(ctx context.Context, cfg *config.Config, stdout, stderr io.
 		Files:       filesSvc,
 		Events:      eventsSvc,
 		Board:       boardSvc,
+		KEK:         kek,
 	})
 	if err != nil {
 		return fail(stderr, "serve", err)

@@ -318,12 +318,10 @@ func (s *Service) Reveal(ctx context.Context, pairingID string, nodeKey svcrypto
 	if serr != nil {
 		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
 	}
-	thumb, terr := nodeKey.Thumbprint()
-	if terr != nil {
-		return npErr("NP_TRN101", "node_key thumbprint failed")
-	}
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	keyID := svcrypto.KeyIDFromSPKI(spki)
 	// A key already bound to any node_id (including a revoked one) is refused.
-	if bound, berr := s.st.NodeKeyExists(ctx, thumb); berr != nil {
+	if bound, berr := s.st.NodeKeyExists(ctx, keyID); berr != nil {
 		return npErr("NP_SYS803", "node key lookup failed")
 	} else if bound {
 		return npErr("NP_TRN107", "node_key is already bound to another node")
@@ -413,10 +411,8 @@ func (s *Service) Approve(ctx context.Context, pairingID, code, decidedBy string
 		}
 		return nil, npErr("NP_AUT205", "confirmation code does not match the pairing")
 	}
-	keyID, terr := nodeJWK.Thumbprint()
-	if terr != nil {
-		return nil, npErr("NP_SYS803", "node_key thumbprint failed")
-	}
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	keyID := svcrypto.KeyIDFromSPKI(spki)
 	nodeID, gerr := s.gen.New(platform.PrefixNode)
 	if gerr != nil {
 		return nil, npErr("NP_SYS803", "cannot generate node id")

@@ -206,7 +206,7 @@ type ApproveNodeParams struct {
 	SoftwareJSON  string
 	Host          string
 	TagsJSON      string
-	KeyID         string // RFC 7638 thumbprint
+	KeyID         string // 'sha256:' + hex(sha256(SPKI DER))
 	PublicKeySPKI []byte
 	ApprovedBy    string
 	Now           int64
@@ -343,7 +343,8 @@ func (s *Store) NodeManifestExists(ctx context.Context, nodeID string) (bool, er
 	return n > 0, nil
 }
 
-// NodeKeyByKeyID looks up a node key by its RFC 7638 thumbprint across all
+// NodeKeyByKeyID looks up a node key by its 'sha256:' + hex(sha256(SPKI DER))
+// key id across all
 // nodes (including revoked ones so the caller can answer 401 AUT201).
 // Multiple rows with the same key id cannot be created by this package; when
 // several exist the active key wins.

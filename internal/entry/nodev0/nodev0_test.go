@@ -91,6 +91,21 @@ func newTestEnvOpts(t *testing.T, mutate func(*nodes.Options), receiveTimeout ti
 	return &testEnv{t: t, st: st, clock: clock, svc: svc, jobs: jobSvc, srv: srv, host: strings.TrimPrefix(srv.URL, "http://")}
 }
 
+// nodeKeyID is node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER))
+// (plan §2.3.4, Q4 A).
+func nodeKeyID(t *testing.T, jwk svcrypto.JWK) string {
+	t.Helper()
+	pub, err := jwk.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := svcrypto.MarshalP256SPKI(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svcrypto.KeyIDFromSPKI(spki)
+}
+
 type nodeIdent struct {
 	nodeID string
 	priv   *ecdsa.PrivateKey
@@ -129,7 +144,7 @@ func (e *testEnv) approvedNode(name string) nodeIdent {
 	if ae != nil {
 		e.t.Fatalf("Approve: %v", ae)
 	}
-	keyID, _ := jwk.Thumbprint()
+	keyID := nodeKeyID(e.t, jwk)
 	return nodeIdent{nodeID: res.NodeID, priv: priv, jwk: jwk, keyID: keyID}
 }
 
@@ -271,9 +286,9 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	}
 
 	// GET /pair/{id} before reveal (signed with the new node_key) -> 401 AUT201.
-	nodeIDThumb, _ := nodeJWK.Thumbprint()
+	nodeIDKeyID := nodeKeyID(t, nodeJWK)
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
-	env.sign(req, nil, "sig1", nodeIDThumb, nodePriv, nonce(t))
+	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
 		t.Fatalf("pre-reveal GET = %d %s", resp.StatusCode, body)
@@ -284,7 +299,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	revealBody, _ := json.Marshal(map[string]any{"node_key": nodeJWK, "node_nonce": nodeNonce})
 	req = env.newReq(http.MethodPost, "/node/v0/pair/"+pairResp.PairingID+"/reveal", revealBody)
 	req.Header.Set("Content-Type", "application/json")
-	env.sign(req, revealBody, "sig1", nodeIDThumb, nodePriv, nonce(t))
+	env.sign(req, revealBody, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusNoContent || len(body) != 0 {
 		t.Fatalf("reveal = %d %s", resp.StatusCode, body)
@@ -296,7 +311,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 
 	// GET /pair/{id} -> pending.
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
-	env.sign(req, nil, "sig1", nodeIDThumb, nodePriv, nonce(t))
+	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET pair = %d %s", resp.StatusCode, body)
@@ -317,7 +332,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 		t.Fatalf("Approve: %v", ae)
 	}
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
-	env.sign(req, nil, "sig1", nodeIDThumb, nodePriv, nonce(t))
+	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET approved pair = %d %s", resp.StatusCode, body)
@@ -330,7 +345,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 
 	// Invalid wait parameter -> 400 NP_TRN101 (signed).
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID+"?wait=-1", nil)
-	env.sign(req, nil, "sig1", nodeIDThumb, nodePriv, nonce(t))
+	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "NP_TRN101" {
 		t.Fatalf("wait=-1 -> %d %s", resp.StatusCode, body)
@@ -339,7 +354,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 
 	// Unknown pairing -> 410 NP_AUT206.
 	req = env.newReq(http.MethodGet, "/node/v0/pair/pair_01ARZ3NDEKTSV4RRFFQ69G5FAV", nil)
-	env.sign(req, nil, "sig1", nodeIDThumb, nodePriv, nonce(t))
+	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusGone || errCode(t, resp, body) != "NP_AUT206" {
 		t.Fatalf("unknown pairing -> %d %s", resp.StatusCode, body)
@@ -470,7 +485,7 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 	// Unknown keyid -> 401 NP_AUT201.
 	otherPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	otherJWK, _ := svcrypto.JWKFromP256(&otherPriv.PublicKey)
-	otherID, _ := otherJWK.Thumbprint()
+	otherID := nodeKeyID(t, otherJWK)
 	req = env.newReq(http.MethodPost, "/node/v0/ping", pingBody)
 	env.sign(req, pingBody, "sig1", otherID, otherPriv, nonce(t))
 	resp, body = env.do(req)
@@ -528,7 +543,7 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	// Build PUT /keys with dual signatures sig1 (old) and sig2 (new).
 	newPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	newJWK, _ := svcrypto.JWKFromP256(&newPriv.PublicKey)
-	newID, _ := newJWK.Thumbprint()
+	newID := nodeKeyID(t, newJWK)
 	putBody, _ := json.Marshal(map[string]any{"node_key": newJWK})
 	makeDual := func(sig1KeyID string, sig1Priv *ecdsa.PrivateKey, sig2KeyID string, sig2Priv *ecdsa.PrivateKey) (*http.Request, *snp.ResponseBinding) {
 		r := env.newReq(http.MethodPut, "/node/v0/keys", putBody)

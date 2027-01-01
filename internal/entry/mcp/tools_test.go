@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/files"
 	"github.com/SuzumeMCP/server/internal/jobs"
 	"github.com/SuzumeMCP/server/internal/store"
@@ -188,6 +189,106 @@ func TestToolExecutionFailuresAreResultIsErrorAndAuthzParity(t *testing.T) {
 	}
 }
 
+// TestMCPIdempotencyUnifiedEncrypted pins Q6 A: non-job MCP idempotency lives
+// in the shared idempotency_keys table with the replayable response sealed by
+// AES-256-GCM under the KEK (never plaintext), and the same (principal_id, key)
+// namespace collides across MCP tools and jobs.Enqueue with SV_REQ401.
+func TestMCPIdempotencyUnifiedEncrypted(t *testing.T) {
+	e := newMCPEnv(t)
+
+	// 1. Stored row: endpoint mcp:<tool>, encrypted blob, no plaintext.
+	mailArgs := map[string]any{
+		"to": []any{"ai_2"}, "subject": "secret-subject-xyz9", "body": "secret-body-xyz9",
+		"idempotency_key": "mail-enc-1",
+	}
+	_, first := e.modernCall("ai_1", "mail_send", mailArgs, nil)
+	if first.Error != nil {
+		t.Fatalf("mail_send failed: %+v", first.Error)
+	}
+	rec, found, err := e.st.IdempotencyGet(e.ctx, "ai_1", "mail-enc-1", e.clock.Now().Unix())
+	if err != nil || !found {
+		t.Fatalf("IdempotencyGet = found %v err %v", found, err)
+	}
+	if rec.Endpoint != "mcp:mail_send" || rec.RequestHash == "" || len(rec.ResponseJSONEnc) == 0 {
+		t.Fatalf("stored idempotency row = %+v", rec)
+	}
+	for _, leak := range []string{"secret-subject-xyz9", "secret-body-xyz9", "subject", `"id"`} {
+		if bytes.Contains(rec.ResponseJSONEnc, []byte(leak)) {
+			t.Fatalf("idempotency_keys.response_json_enc contains plaintext %q", leak)
+		}
+	}
+	aad := "idempotency_keys|ai_1|mail-enc-1|mcp:mail_send"
+	plain, oerr := crypto.Open(e.kek, aad, rec.ResponseJSONEnc)
+	var decrypted map[string]any
+	if oerr != nil || json.Unmarshal(plain, &decrypted) != nil || decrypted["id"] == nil {
+		t.Fatalf("stored response does not decrypt with the bound AAD: err=%v plain=%q", oerr, plain)
+	}
+	if _, wrongErr := crypto.Open(e.kek, "idempotency_keys|ai_1|mail-enc-1|mcp:file_write", rec.ResponseJSONEnc); wrongErr == nil {
+		t.Fatalf("response opened under a different AAD")
+	}
+
+	// 2. Identical replay decrypts and returns the stored response without
+	// executing again (only one message exists).
+	_, replay := e.modernCall("ai_1", "mail_send", mailArgs, nil)
+	if replay.Error != nil {
+		t.Fatalf("mail_send replay failed: %+v", replay.Error)
+	}
+	var mf1, mf2 struct {
+		ID string `json:"id"`
+	}
+	parseToolJSON(t, first, &mf1)
+	parseToolJSON(t, replay, &mf2)
+	if mf1.ID == "" || mf1.ID != mf2.ID {
+		t.Fatalf("replay id = %q, want %q", mf2.ID, mf1.ID)
+	}
+	_, ml := e.modernCall("ai_1", "mail_list", map[string]any{}, nil)
+	var mlist struct {
+		Messages []struct {
+			ID string `json:"id"`
+		} `json:"messages"`
+	}
+	parseToolJSON(t, ml, &mlist)
+	if len(mlist.Messages) != 1 {
+		t.Fatalf("mail_list after replay = %d messages, want 1", len(mlist.Messages))
+	}
+
+	// 3. Same key + different request -> SV_REQ401 (already covered too, kept
+	// here on the unified path).
+	_, diff := e.modernCall("ai_1", "mail_send", map[string]any{
+		"to": []any{"ai_2"}, "subject": "other", "body": "secret-body-xyz9", "idempotency_key": "mail-enc-1",
+	}, nil)
+	if code := toolErrorCode(t, diff); code != "SV_REQ401" {
+		t.Fatalf("different request same key = %s, want SV_REQ401", code)
+	}
+
+	// 4. One namespace across MCP and jobs: a key first used by a job collides
+	// with mail_send and vice versa.
+	_, jobFirst := e.modernCall("ai_1", "command_run", map[string]any{
+		"node_id": e.nodeID, "command": "echo unified", "idempotency_key": "shared-job-first",
+	}, nil)
+	if jobFirst.Error != nil {
+		t.Fatalf("command_run failed: %+v", jobFirst.Error)
+	}
+	_, mcpAfterJob := e.modernCall("ai_1", "mail_send", map[string]any{
+		"to": []any{"ai_2"}, "subject": "s", "body": "b", "idempotency_key": "shared-job-first",
+	}, nil)
+	if code := toolErrorCode(t, mcpAfterJob); code != "SV_REQ401" {
+		t.Fatalf("mail_send reusing a job key = %s, want SV_REQ401", code)
+	}
+	_, mcpFirst := e.modernCall("ai_1", "mail_send", map[string]any{
+		"to": []any{"ai_2"}, "subject": "s2", "body": "b2", "idempotency_key": "shared-mcp-first",
+	}, nil)
+	if mcpFirst.Error != nil {
+		t.Fatalf("mail_send failed: %+v", mcpFirst.Error)
+	}
+	_, jobAfterMCP := e.modernCall("ai_1", "command_run", map[string]any{
+		"node_id": e.nodeID, "command": "echo unified 2", "idempotency_key": "shared-mcp-first",
+	}, nil)
+	if code := toolErrorCode(t, jobAfterMCP); code != "SV_REQ401" {
+		t.Fatalf("command_run reusing an MCP key = %s, want SV_REQ401", code)
+	}
+}
+
 func TestIdempotencyAndFPS(t *testing.T) {
 	e := newMCPEnv(t)
 
@@ -212,7 +313,7 @@ func TestIdempotencyAndFPS(t *testing.T) {
 		t.Fatalf("command_run key reuse code = %s, want SV_REQ401", code)
 	}
 
-	// mail_send idempotency (mcp_idempotency 0011 path).
+	// mail_send idempotency (shared idempotency_keys path, Q6 A).
 	mailArgs := map[string]any{"to": []any{"ai_2"}, "subject": "hello", "body": "world", "idempotency_key": "mail-key-1"}
 	_, m1 := e.modernCall("ai_1", "mail_send", mailArgs, nil)
 	_, m2 := e.modernCall("ai_1", "mail_send", mailArgs, nil)
