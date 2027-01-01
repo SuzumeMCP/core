@@ -54,6 +54,13 @@ func withAIToolsEnabled(c *config.Config)       { c.MCP.AIToolsEnabled = true }
 
 func newMCPEnv(t *testing.T, mods ...envOpt) *mcpEnv {
 	t.Helper()
+	return newMCPEnvWith(t, nil, mods...)
+}
+
+// newMCPEnvWith is newMCPEnv with a hook to adjust the mcpentry Options given
+// to Register (for example an injected tools/call deadline or tool executor).
+func newMCPEnvWith(t *testing.T, regMod func(*Options), mods ...envOpt) *mcpEnv {
+	t.Helper()
 	ctx := context.Background()
 	clock := platform.NewFakeClock(time.Unix(1798513200, 0).UTC())
 	cfg := config.Default()
@@ -226,7 +233,11 @@ func newMCPEnv(t *testing.T, mods ...envOpt) *mcpEnv {
 	tokens["ai_1_access_api"] = accessAPI.Token
 
 	rt := httpapi.NewRouter(httpapi.Options{Config: cfg, Clock: clock})
-	if err := Register(rt, Options{Config: cfg, Clock: clock, Logger: logger, Core: app}); err != nil {
+	regOpts := Options{Config: cfg, Clock: clock, Logger: logger, Core: app}
+	if regMod != nil {
+		regMod(&regOpts)
+	}
+	if err := Register(rt, regOpts); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	e := &mcpEnv{

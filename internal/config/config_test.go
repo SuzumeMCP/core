@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -98,7 +99,7 @@ func TestDefaultsMatchDocs(t *testing.T) {
 		if !reflect.DeepEqual(c.Console, wantConsole) {
 			t.Errorf("%s: Console = %+v, want %+v", name, c.Console, wantConsole)
 		}
-		if c.MCP.StaticBearerEnabled != true || c.MCP.AIToolsEnabled != false {
+		if c.MCP.StaticBearerEnabled != true || c.MCP.AIToolsEnabled != false || c.MCP.ToolTimeoutSec != 90 {
 			t.Errorf("%s: MCP defaults wrong: %+v", name, c.MCP)
 		}
 		if c.API.EventsLongPollSec != 30 || c.API.UploadsEnabled != true {
@@ -174,6 +175,7 @@ refresh_rotation = false
 [mcp]
 static_bearer_enabled = false
 ai_tools_enabled = true
+tool_timeout_sec = 120
 
 [api]
 events_long_poll_sec = 60
@@ -236,7 +238,7 @@ chunk_max_bytes = 1_000_000
 	if !reflect.DeepEqual(cfg.Console, wantConsole) {
 		t.Errorf("Console = %+v, want %+v", cfg.Console, wantConsole)
 	}
-	if cfg.MCP.StaticBearerEnabled != false || cfg.MCP.AIToolsEnabled != true {
+	if cfg.MCP.StaticBearerEnabled != false || cfg.MCP.AIToolsEnabled != true || cfg.MCP.ToolTimeoutSec != 120 {
 		t.Errorf("MCP = %+v", cfg.MCP)
 	}
 	if cfg.API.EventsLongPollSec != 60 || cfg.API.UploadsEnabled != false {
@@ -315,6 +317,7 @@ func TestTypeMismatchesRejected(t *testing.T) {
 		{"features given bool", "experimental.features = true", "experimental.features", "table of feature name = boolean"},
 		{"feature toggle given string", "[experimental.features]\nfoo = \"true\"", "experimental.features", "boolean"},
 		{"int overflow", "oauth.dcr_pending_ttl_sec = 99999999999999999999999999", "", "integer out of range"},
+		{"mcp tool timeout string", `mcp.tool_timeout_sec = "90"`, "mcp.tool_timeout_sec", "integer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -347,6 +350,9 @@ func TestOutOfRangeValuesRejected(t *testing.T) {
 		{"console session max above cap", "console.session_max_ttl_sec = 604801", "console.session_max_ttl_sec", "allowed 300..604800"},
 		{"events long poll above max", "api.events_long_poll_sec = 61", "api.events_long_poll_sec", "allowed 1..60"},
 		{"events long poll zero", "api.events_long_poll_sec = 0", "api.events_long_poll_sec", "at least 1"},
+		{"mcp tool timeout zero", "mcp.tool_timeout_sec = 0", "mcp.tool_timeout_sec", "at least 1"},
+		{"mcp tool timeout negative", "mcp.tool_timeout_sec = -1", "mcp.tool_timeout_sec", "at least 1"},
+		{"mcp tool timeout above max", "mcp.tool_timeout_sec = 301", "mcp.tool_timeout_sec", "allowed 1..300"},
 		{"pre signature zero", "pre_signature_body_max_bytes = 0", "pre_signature_body_max_bytes", "at least 1"},
 		{"pre signature above cap", "pre_signature_body_max_bytes = 1048577", "pre_signature_body_max_bytes", "allowed 1..1048576"},
 		{"storage zero", "limits.storage_max_bytes = 0", "limits.storage_max_bytes", "at least 1"},
@@ -372,6 +378,73 @@ func TestOutOfRangeValuesRejected(t *testing.T) {
 				t.Errorf("detail = %q, want %q", typed.Detail, tc.wantSub)
 			}
 		})
+	}
+}
+
+func TestMCPToolTimeoutSec(t *testing.T) {
+	// Default is 90 seconds, above api.events_long_poll_sec's maximum (60s).
+	if got := Default().MCP.ToolTimeoutSec; got != 90 {
+		t.Fatalf("default mcp.tool_timeout_sec = %d, want 90", got)
+	}
+	if Default().MCP.ToolTimeoutSec <= MaxEventsLongPollSec {
+		t.Fatalf("default mcp.tool_timeout_sec %d must exceed api.events_long_poll_sec max %d",
+			Default().MCP.ToolTimeoutSec, MaxEventsLongPollSec)
+	}
+
+	// Boundary values 1 and 300 are accepted from TOML, environment and flags.
+	for _, sec := range []int64{1, 90, 300} {
+		cfg := mustLoad(t, fmt.Sprintf("[mcp]\ntool_timeout_sec = %d\n", sec))
+		if cfg.MCP.ToolTimeoutSec != sec {
+			t.Errorf("TOML tool_timeout_sec = %d: got %d", sec, cfg.MCP.ToolTimeoutSec)
+		}
+		lookup := func(name string) (string, bool) {
+			if name == "SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC" {
+				return fmt.Sprintf(" %d ", sec), true
+			}
+			return "", false
+		}
+		cfg, err := Load(Options{LookupEnv: lookup})
+		if err != nil {
+			t.Fatalf("env tool_timeout_sec = %d: %v", sec, err)
+		}
+		if cfg.MCP.ToolTimeoutSec != sec {
+			t.Errorf("env SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC=%d: got %d", sec, cfg.MCP.ToolTimeoutSec)
+		}
+		cfg = mustLoadWithFlags(t, "", map[string]string{"mcp.tool_timeout_sec": fmt.Sprintf("%d", sec)})
+		if cfg.MCP.ToolTimeoutSec != sec {
+			t.Errorf("flag tool_timeout_sec = %d: got %d", sec, cfg.MCP.ToolTimeoutSec)
+		}
+	}
+
+	// Out-of-range values fail with CO_CFG101 from every layer.
+	for _, raw := range []int64{0, -1, 301} {
+		_, err := loadContent(t, fmt.Sprintf("mcp.tool_timeout_sec = %d", raw))
+		typed := requireConfigError(t, err)
+		if !strings.Contains(typed.Detail, "mcp.tool_timeout_sec") {
+			t.Errorf("TOML tool_timeout_sec = %d: detail = %q", raw, typed.Detail)
+		}
+		lookup := func(name string) (string, bool) {
+			if name == "SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC" {
+				return fmt.Sprintf("%d", raw), true
+			}
+			return "", false
+		}
+		_, err = Load(Options{LookupEnv: lookup})
+		requireConfigError(t, err)
+		_, err = Load(Options{LookupEnv: noEnv, Flags: map[string]string{"mcp.tool_timeout_sec": fmt.Sprintf("%d", raw)}})
+		requireConfigError(t, err)
+	}
+
+	// A non-integer TOML value (float) is a CO_CFG101 load error.
+	if _, err := loadContent(t, "mcp.tool_timeout_sec = 1.5"); err == nil {
+		t.Fatal("TOML float mcp.tool_timeout_sec was accepted, want CO_CFG101")
+	} else {
+		requireConfigError(t, err)
+	}
+
+	// The default applies when no layer sets the key.
+	if cfg := mustLoad(t, ""); cfg.MCP.ToolTimeoutSec != 90 {
+		t.Errorf("unset mcp.tool_timeout_sec = %d, want 90", cfg.MCP.ToolTimeoutSec)
 	}
 }
 
@@ -685,6 +758,7 @@ func TestEnvVarNames(t *testing.T) {
 		"console.socket_path":          "SUZUMEMCP_CONSOLE_SOCKET_PATH",
 		"mcp.static_bearer_enabled":    "SUZUMEMCP_MCP_STATIC_BEARER_ENABLED",
 		"mcp.ai_tools_enabled":         "SUZUMEMCP_MCP_AI_TOOLS_ENABLED",
+		"mcp.tool_timeout_sec":         "SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC",
 		"api.events_long_poll_sec":     "SUZUMEMCP_API_EVENTS_LONG_POLL_SEC",
 		"api.uploads_enabled":          "SUZUMEMCP_API_UPLOADS_ENABLED",
 		"files.share_enabled":          "SUZUMEMCP_FILES_SHARE_ENABLED",
@@ -729,6 +803,7 @@ func TestEnvValuesParse(t *testing.T) {
 		"SUZUMEMCP_CONSOLE_MFA":                  "totp",
 		"SUZUMEMCP_CONSOLE_ALLOWED_ORIGINS":      "https://A.example/, http://localhost:5173",
 		"SUZUMEMCP_MCP_AI_TOOLS_ENABLED":         "true",
+		"SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC":         "120",
 		"SUZUMEMCP_API_EVENTS_LONG_POLL_SEC":     "45",
 		"SUZUMEMCP_FILES_SHARE_ENABLED":          "false",
 		"SUZUMEMCP_LIMITS_CHUNK_MAX_BYTES":       "1000",
@@ -761,7 +836,7 @@ func TestEnvValuesParse(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Console.AllowedOrigins, []string{"https://a.example", "http://localhost:5173"}) {
 		t.Errorf("allowed_origins = %v", cfg.Console.AllowedOrigins)
 	}
-	if !cfg.MCP.AIToolsEnabled || cfg.API.EventsLongPollSec != 45 || cfg.Files.ShareEnabled {
+	if !cfg.MCP.AIToolsEnabled || cfg.MCP.ToolTimeoutSec != 120 || cfg.API.EventsLongPollSec != 45 || cfg.Files.ShareEnabled {
 		t.Errorf("MCP/API/Files wrong: %+v %+v %+v", cfg.MCP, cfg.API, cfg.Files)
 	}
 	if cfg.Limits.ChunkMaxBytes != 1000 || cfg.Limits.ContentMaxBytes != 2000 || cfg.Limits.StorageMaxBytes != 5000 {
@@ -786,6 +861,8 @@ func TestEnvValidationErrors(t *testing.T) {
 		leak    string
 	}{
 		{"bad int", map[string]string{"SUZUMEMCP_CONSOLE_ACCESS_TOKEN_TTL_SEC": "DUMMYSECRET_ENV_INT"}, "SUZUMEMCP_CONSOLE_ACCESS_TOKEN_TTL_SEC", "DUMMYSECRET_ENV_INT"},
+		{"mcp tool timeout non-integer", map[string]string{"SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC": "DUMMYSECRET_TOOL_TIMEOUT"}, "SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC", "DUMMYSECRET_TOOL_TIMEOUT"},
+		{"mcp tool timeout out of range", map[string]string{"SUZUMEMCP_MCP_TOOL_TIMEOUT_SEC": "301"}, "mcp.tool_timeout_sec", ""},
 		{"bad bool", map[string]string{"SUZUMEMCP_EXPERIMENTAL_ENABLED": "DUMMYSECRET_ENV_BOOL"}, "SUZUMEMCP_EXPERIMENTAL_ENABLED", "DUMMYSECRET_ENV_BOOL"},
 		{"bad feature value", map[string]string{"SUZUMEMCP_EXPERIMENTAL_FEATURES": "foo=DUMMYSECRET_ENV_FEAT"}, "SUZUMEMCP_EXPERIMENTAL_FEATURES", "DUMMYSECRET_ENV_FEAT"},
 		{"bad feature name", map[string]string{"SUZUMEMCP_EXPERIMENTAL_FEATURES": "bad name!"}, "SUZUMEMCP_EXPERIMENTAL_FEATURES", "bad name!"},

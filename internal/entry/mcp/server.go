@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	stderrors "errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,6 +43,10 @@ const (
 	defaultStreamHeartbeat = 15 * time.Second
 	// serverVersion is the serverInfo.version advertised by initialize.
 	serverVersion = "0.1.0"
+	// DefaultToolTimeout is the fallback tools/call deadline used when neither
+	// Options.ToolTimeout nor Config.MCP.ToolTimeoutSec is set (90s, above the
+	// 60s long-poll maximum).
+	DefaultToolTimeout = time.Duration(config.DefaultMCPToolTimeoutSec) * time.Second
 )
 
 // Options configures Register.
@@ -53,6 +58,12 @@ type Options struct {
 	Core *core.App
 	// StreamHeartbeat overrides the GET /mcp SSE heartbeat interval (tests).
 	StreamHeartbeat time.Duration
+	// ToolTimeout overrides the tools/call deadline (tests). Zero uses
+	// Config.MCP.ToolTimeoutSec; a zero config value falls back to 90s.
+	ToolTimeout time.Duration
+	// callTool overrides Core.MCPCallTool (tests: deterministic slow tool
+	// handler for the deadline path). Nil uses Core.MCPCallTool.
+	callTool func(ctx context.Context, principalID, tool string, args map[string]any) (any, *errors.Error)
 }
 
 type mcpSession struct {
@@ -65,11 +76,13 @@ type mcpSession struct {
 }
 
 type handler struct {
-	cfg       *config.Config
-	core      *core.App
-	clock     platform.Clock
-	logger    *slog.Logger
-	heartbeat time.Duration
+	cfg         *config.Config
+	core        *core.App
+	clock       platform.Clock
+	logger      *slog.Logger
+	heartbeat   time.Duration
+	toolTimeout time.Duration
+	callTool    func(ctx context.Context, principalID, tool string, args map[string]any) (any, *errors.Error)
 
 	mu       sync.Mutex
 	sessions map[string]*mcpSession
@@ -99,14 +112,32 @@ func Register(r *httpapi.Router, opts Options) error {
 	if hb <= 0 {
 		hb = defaultStreamHeartbeat
 	}
+	callTool := opts.callTool
+	if callTool == nil {
+		callTool = opts.Core.MCPCallTool
+	}
 	h := &handler{
 		cfg: cfg, core: opts.Core, clock: clock, logger: opts.Logger,
-		heartbeat: hb, sessions: map[string]*mcpSession{},
+		heartbeat: hb, toolTimeout: resolveToolTimeout(opts, cfg), callTool: callTool,
+		sessions: map[string]*mcpSession{},
 	}
 	r.HandleFunc(http.MethodPost, PathMCP, h.handlePost)
 	r.HandleFunc(http.MethodGet, PathMCP, h.handleGet)
 	r.HandleFunc(http.MethodDelete, PathMCP, h.handleDelete)
 	return nil
+}
+
+// resolveToolTimeout picks the MCP tools/call deadline: an injected
+// Options.ToolTimeout (tests) wins, then Config.MCP.ToolTimeoutSec, then the
+// documented default of 90 seconds.
+func resolveToolTimeout(opts Options, cfg *config.Config) time.Duration {
+	if opts.ToolTimeout > 0 {
+		return opts.ToolTimeout
+	}
+	if cfg != nil && cfg.MCP.ToolTimeoutSec > 0 {
+		return time.Duration(cfg.MCP.ToolTimeoutSec) * time.Second
+	}
+	return DefaultToolTimeout
 }
 
 func requestURL(r *http.Request) string {
@@ -525,7 +556,17 @@ func (h *handler) handleToolsCall(w http.ResponseWriter, ctx context.Context, id
 		}
 		callArgs["_op"] = op
 	}
-	out, e := h.core.MCPCallTool(ctx, ident.PrincipalID, name, callArgs)
+	// The tool execution runs under the mcp.tool_timeout_sec deadline. A call
+	// that reaches that deadline (whether it returned a result or an error) is
+	// reported as result.isError: true with MC_TOL901, never a JSON-RPC error.
+	callCtx, cancel := context.WithTimeout(ctx, h.toolTimeout)
+	out, e := h.callTool(callCtx, ident.PrincipalID, name, callArgs)
+	timedOut := stderrors.Is(callCtx.Err(), context.DeadlineExceeded)
+	cancel()
+	if timedOut {
+		writeRPCResult(w, id, errors.ToolErrorResult(errors.New("MC_TOL901").WithDetail("tool execution exceeded the deadline")))
+		return
+	}
 	if e != nil {
 		// Every tool-execution failure is result.isError: true with HTTP 200
 		// and the common error JSON string in content[0].text.
