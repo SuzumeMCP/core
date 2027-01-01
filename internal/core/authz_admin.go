@@ -684,6 +684,16 @@ func (a *App) ListPairings(ctx context.Context, status string) ([]PairingView, *
 // DecidePairing approves (with the confirmation code) or denies a revealed
 // pairing. Approval opens the one-shot manifest auto-approval window of the
 // new node (nodes.Approve -> CreateNodeFromPairing).
+//
+// State errors follow the Console profile (docs/suzumemcp-errors-draft.md):
+//   - already decided (approved/denied) or not yet confirmed (committed, no
+//     revealed node_key): 409 CO_RES401 PAIRING_STATE_CONFLICT.
+//   - expired or discarded: 410 NP_AUT206 PAIRING_EXPIRED, the SNP pairing
+//     error relayed on this Console node operation.
+//   - unknown pairing_id: 404 CO_RES301 CONSOLE_RESOURCE_NOT_FOUND.
+//   - confirmation code mismatch: 403 NP_AUT205, and 410 NP_AUT206 on the
+//     third mismatch (the pairing is discarded), as the pairing state machine
+//     defines (docs/suzumemcp-server-implementation-plan.md PR-10).
 func (a *App) DecidePairing(ctx context.Context, actor Actor, pairingID string, approve bool, code string) (*PairingView, *errors.Error) {
 	if e := a.requireNodes(); e != nil {
 		return nil, e
@@ -691,10 +701,33 @@ func (a *App) DecidePairing(ctx context.Context, actor Actor, pairingID string, 
 	if a.st == nil {
 		return nil, notWired("store")
 	}
+	// Mark due pairings expired first so a stale row is classified as expired
+	// (410 NP_AUT206) rather than as unknown (404 CO_RES301).
+	if _, err := a.st.PairingExpireDue(ctx, a.clock.Now().Unix()); err != nil {
+		return nil, errors.New("SV_SYS902").WithDetail("pairing expiry failed")
+	}
+	p, err := a.st.PairingGet(ctx, pairingID)
+	if err != nil {
+		if store.IsKind(err, store.KindNotFound) {
+			return nil, errors.New("CO_RES301").WithDetail("pairing does not exist")
+		}
+		return nil, errors.New("SV_SYS902").WithDetail("pairing lookup failed")
+	}
+	switch p.Status {
+	case store.PairingApproved, store.PairingDenied:
+		return nil, errors.New("CO_RES401").WithDetail("pairing has already been " + p.Status)
+	case store.PairingExpired, store.PairingDiscarded:
+		return nil, errors.New("NP_AUT206").WithDetail("pairing is expired or discarded")
+	}
+	if p.Status == store.PairingCommitted || p.NodeKey == "" {
+		// Unconfirmed pairing: the Node has not revealed its node_key yet, so
+		// there is nothing the human could have verified.
+		return nil, errors.New("CO_RES401").WithDetail("pairing has not been confirmed (not revealed)")
+	}
 	if approve {
 		res, e := a.nodes.Approve(ctx, pairingID, code, actor.ID)
 		if e != nil {
-			return nil, e
+			return nil, mapPairingDecisionError(e)
 		}
 		p, err := a.st.PairingGet(ctx, res.PairingID)
 		if err != nil {
@@ -705,15 +738,35 @@ func (a *App) DecidePairing(ctx context.Context, actor Actor, pairingID string, 
 		return &v, nil
 	}
 	if e := a.nodes.Deny(ctx, pairingID, actor.ID); e != nil {
-		return nil, e
+		return nil, mapPairingDecisionError(e)
 	}
-	p, err := a.st.PairingGet(ctx, pairingID)
+	p, err = a.st.PairingGet(ctx, pairingID)
 	if err != nil {
 		return nil, errors.New("SV_SYS902").WithDetail("pairing lookup failed")
 	}
 	v := pairingView(p)
 	a.recordAudit(ctx, actor, audit.ActionNodePairingDenied, "pairing", v.PairingID, audit.OutcomeSuccess, nil)
 	return &v, nil
+}
+
+// mapPairingDecisionError maps the pairing state errors that nodes.Approve /
+// nodes.Deny can still report after the DecidePairing pre-check (a concurrent
+// state change) onto the Console profile: already decided or unrevealed is
+// 409 CO_RES401. Every other error (NP_AUT206 expired/discarded, NP_AUT205
+// confirmation code mismatch, internal failures) keeps its canonical code.
+func mapPairingDecisionError(e *errors.Error) *errors.Error {
+	if e == nil {
+		return nil
+	}
+	switch e.Code {
+	case "NP_TRN107":
+		return errors.New("CO_RES401").WithDetail(e.Detail)
+	case "NP_AUT205":
+		if e.Detail == "pairing has not been revealed yet" {
+			return errors.New("CO_RES401").WithDetail(e.Detail)
+		}
+	}
+	return e
 }
 
 // ListNodeRequests lists Node-originated requests.
