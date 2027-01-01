@@ -230,7 +230,7 @@ func TestAllPrefixes(t *testing.T) {
 	want := []string{
 		"owner_", "ai_", "node_", "job_", "file_", "shr_", "upl_", "pair_", "nreq_",
 		"apr_", "thr_", "post_", "mail_", "att_", "gr_", "stop_", "gd_", "tf_",
-		"tok_", "cs_", "chl_", "ep_",
+		"tok_", "cli_", "oar_", "cs_", "chl_", "ep_",
 	}
 	if len(AllPrefixes) != len(want) {
 		t.Fatalf("AllPrefixes has %d entries, want %d", len(AllPrefixes), len(want))

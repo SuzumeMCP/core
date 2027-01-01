@@ -38,10 +38,14 @@ const (
 const (
 	// ActionServerKeyCreated is recorded by `suzumemcp init` for each server key.
 	ActionServerKeyCreated = "server.key.created"
+	// ActionOAuthTokenRefreshReuse is recorded when a used refresh token is
+	// presented again and its whole token family is revoked (PR-06).
+	ActionOAuthTokenRefreshReuse = "oauth.token.refresh_reuse"
 )
 
 var registeredActions = map[string]struct{}{
-	ActionServerKeyCreated: {},
+	ActionServerKeyCreated:       {},
+	ActionOAuthTokenRefreshReuse: {},
 }
 
 // IsRegisteredAction reports whether action is in the action-type registry.
