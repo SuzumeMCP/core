@@ -187,6 +187,14 @@ type Actor struct {
 	PrincipalID string
 	RequestID   string
 	IPHash      string
+	// AuthMethod / KeyID carry the Console authentication identity of an
+	// authenticated Console request (session_cookie, device_key_rfc9421 or
+	// device_key_dpop; and the authenticating device key's key_id for
+	// per-request device-key authentication). They are written to
+	// audit_logs.detail_json as auth_method / key_id. CLI actors leave them
+	// empty.
+	AuthMethod string
+	KeyID      string
 }
 
 // recordAudit appends one audit entry. Plaintext approval codes, tokens and
@@ -199,6 +207,9 @@ func (a *App) recordAudit(ctx context.Context, actor Actor, action, targetType, 
 	app := a.consoleauth.AuditAppender()
 	if app == nil {
 		return
+	}
+	if actor.AuthMethod != "" {
+		detail = consoleauth.WithAuditIdentity(detail, actor.AuthMethod, actor.KeyID)
 	}
 	if _, err := a.auditor.Record(ctx, app, audit.Entry{
 		ActorType:  actor.Type,

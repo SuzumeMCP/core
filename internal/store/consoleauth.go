@@ -86,12 +86,16 @@ type ConsoleChallenge struct {
 	ConsumedAt       *int64
 }
 
-// ReauthToken is one reauth_tokens row.
+// ReauthToken is one reauth_tokens row. A token is bound either to a Cookie
+// session (SessionID set, KeyID empty) or to a per-request device-key
+// authentication (KeyID set to device_keys.key_id, SessionID empty); the
+// reauth_tokens CHECK constraint forbids both and neither.
 type ReauthToken struct {
 	ID               string
 	TokenHash        string
 	AdminPrincipalID string
 	SessionID        string
+	KeyID            string
 	ActionScope      string
 	Mode             string
 	TargetID         string
@@ -632,9 +636,9 @@ func (s *Store) CreateReauthToken(ctx context.Context, t ReauthToken) error {
 	return s.WithTx(ctx, func(tx *Tx) error {
 		if _, err := tx.q.ExecContext(ctx,
 			`INSERT INTO reauth_tokens
-			   (id, token_hash, admin_principal_id, session_id, action_scope, mode, target_id, created_at, expires_at, consumed_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ID, t.TokenHash, t.AdminPrincipalID, t.SessionID, t.ActionScope, t.Mode,
+			   (id, token_hash, admin_principal_id, session_id, key_id, action_scope, mode, target_id, created_at, expires_at, consumed_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.TokenHash, t.AdminPrincipalID, nullIfEmpty(t.SessionID), nullIfEmpty(t.KeyID), t.ActionScope, t.Mode,
 			nullIfEmpty(t.TargetID), t.CreatedAt, t.ExpiresAt, nullIntPtr(t.ConsumedAt)); err != nil {
 			return convertError("insert reauth_tokens", err)
 		}
@@ -644,13 +648,15 @@ func (s *Store) CreateReauthToken(ctx context.Context, t ReauthToken) error {
 
 func scanReauthToken(row rowScanner) (ReauthToken, error) {
 	var t ReauthToken
-	var target sql.NullString
+	var sessionID, keyID, target sql.NullString
 	var consumed sql.NullInt64
-	err := row.Scan(&t.ID, &t.TokenHash, &t.AdminPrincipalID, &t.SessionID, &t.ActionScope, &t.Mode,
+	err := row.Scan(&t.ID, &t.TokenHash, &t.AdminPrincipalID, &sessionID, &keyID, &t.ActionScope, &t.Mode,
 		&target, &t.CreatedAt, &t.ExpiresAt, &consumed)
 	if err != nil {
 		return ReauthToken{}, err
 	}
+	t.SessionID = sessionID.String
+	t.KeyID = keyID.String
 	t.TargetID = target.String
 	t.ConsumedAt = int64Ptr(consumed)
 	return t, nil
@@ -659,7 +665,7 @@ func scanReauthToken(row rowScanner) (ReauthToken, error) {
 // GetReauthTokenByHash returns the reauth token with token_hash or KindNotFound.
 func (s *Store) GetReauthTokenByHash(ctx context.Context, tokenHash string) (ReauthToken, error) {
 	t, err := scanReauthToken(s.read.QueryRowContext(ctx,
-		`SELECT id, token_hash, admin_principal_id, session_id, action_scope, mode, target_id,
+		`SELECT id, token_hash, admin_principal_id, session_id, key_id, action_scope, mode, target_id,
 		        created_at, expires_at, consumed_at
 		   FROM reauth_tokens WHERE token_hash = ?`, tokenHash))
 	if err != nil {

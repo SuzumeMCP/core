@@ -58,10 +58,16 @@ func writeAPIError(w http.ResponseWriter, e *errors.Error, retryAfter int) {
 
 // recordAudit appends one audit entry through internal/audit; the store
 // appender is owned by consoleauth so entry/console never imports store.
-// Secrets and plaintext approval codes must never be put in detail.
+// Secrets and plaintext approval codes must never be put in detail. When the
+// request carries an authenticated Console session, detail also records the
+// authentication identity (auth_method, and key_id for per-request device-key
+// authentication) required by the audit specification.
 func (h *handler) recordAudit(ctx context.Context, actorID, action, targetType, targetID, outcome string, detail map[string]any, ipHash string) {
 	if h.auditor == nil {
 		return
+	}
+	if sess, ok := consoleauth.SessionFromContext(ctx); ok {
+		detail = consoleauth.WithAuditIdentity(detail, sess.AuditAuthMethod(), sess.KeyID)
 	}
 	if _, err := h.auditor.Record(ctx, h.svc.AuditAppender(), audit.Entry{
 		ActorType:  audit.ActorOwner,
@@ -81,6 +87,9 @@ func (h *handler) recordAudit(ctx context.Context, actorID, action, targetType, 
 // ownerActor builds the core.Actor for an authenticated Console session: the
 // audit actor is the principal (actor_type "owner") and approvals are
 // attributed to that principal. The local console socket uses actor_type "cli".
+// AuthMethod / KeyID carry the audit authentication identity of the session
+// (session_cookie, or device_key_rfc9421 / device_key_dpop with the device
+// key's key_id).
 func (h *handler) ownerActor(r *http.Request, sess *consoleauth.SessionInfo) core.Actor {
 	return core.Actor{
 		Type:        audit.ActorOwner,
@@ -88,6 +97,8 @@ func (h *handler) ownerActor(r *http.Request, sess *consoleauth.SessionInfo) cor
 		PrincipalID: sess.PrincipalID,
 		RequestID:   httpapi.RequestID(r.Context()),
 		IPHash:      h.svc.BucketIP(r),
+		AuthMethod:  sess.AuditAuthMethod(),
+		KeyID:       sess.KeyID,
 	}
 }
 

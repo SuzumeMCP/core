@@ -139,171 +139,273 @@ func Register(r *httpapi.Router, opts Options) error {
 	}
 
 	r.HandleFunc(http.MethodPost, PathLogin, h.handleLogin)
-	r.HandleFunc(http.MethodPost, PathLogout, h.withSession(h.handleLogout))
-	r.HandleFunc(http.MethodPost, PathReauth, h.withSession(h.handleReauth))
-	r.HandleFunc(http.MethodGet, PathMe, h.withSession(h.handleMe))
-	r.HandleFunc(http.MethodGet, PathCredentials, h.withSession(h.handleCredentials))
-	r.HandleFunc(http.MethodDelete, PathCredential, h.withSession(h.handleCredentialDelete))
-	r.HandleFunc(http.MethodPost, PathCredentialDisable, h.withSession(h.handleCredentialDisable))
-	r.HandleFunc(http.MethodPost, PathDeviceKeys, h.withSession(h.handleDeviceKeyRegister))
-	r.HandleFunc(http.MethodPost, PathWebAuthnRegBegin, h.withSession(h.handleWebAuthnRegBegin))
-	r.HandleFunc(http.MethodPost, PathWebAuthnRegFinish, h.withSession(h.handleWebAuthnRegFinish))
-	r.HandleFunc(http.MethodPost, PathTOTPEnrollBegin, h.withSession(h.handleTOTPEnrollBegin))
-	r.HandleFunc(http.MethodPost, PathTOTPEnrollFinish, h.withSession(h.handleTOTPEnrollFinish))
+	r.HandleFunc(http.MethodPost, PathLogout, h.withAuth(h.handleLogout))
+	r.HandleFunc(http.MethodPost, PathReauth, h.withAuth(h.handleReauth))
+	r.HandleFunc(http.MethodGet, PathMe, h.withAuth(h.handleMe))
+	r.HandleFunc(http.MethodGet, PathCredentials, h.withAuth(h.handleCredentials))
+	r.HandleFunc(http.MethodDelete, PathCredential, h.withAuth(h.handleCredentialDelete))
+	r.HandleFunc(http.MethodPost, PathCredentialDisable, h.withAuth(h.handleCredentialDisable))
+	r.HandleFunc(http.MethodPost, PathDeviceKeys, h.withAuth(h.handleDeviceKeyRegister))
+	r.HandleFunc(http.MethodPost, PathWebAuthnRegBegin, h.withAuth(h.handleWebAuthnRegBegin))
+	r.HandleFunc(http.MethodPost, PathWebAuthnRegFinish, h.withAuth(h.handleWebAuthnRegFinish))
+	r.HandleFunc(http.MethodPost, PathTOTPEnrollBegin, h.withAuth(h.handleTOTPEnrollBegin))
+	r.HandleFunc(http.MethodPost, PathTOTPEnrollFinish, h.withAuth(h.handleTOTPEnrollFinish))
 
 	// PR-08: Console OAuth administration API. There is deliberately NO
 	// listing endpoint for 8-digit approval codes (GET /console/v0/oauth/code
 	// etc. fall through to 404 SV_REQ301).
-	r.HandleFunc(http.MethodPost, PathOAuthCodeLookup, h.withSession(h.handleOAuthCodeLookup))
-	r.HandleFunc(http.MethodPost, PathOAuthCodeDecide, h.withSession(h.handleOAuthCodeDecide))
-	r.HandleFunc(http.MethodGet, PathOAuthDCRPending, h.withSession(h.handleDCRPending))
-	r.HandleFunc(http.MethodGet, PathOAuthDCRClient, h.withSession(h.handleDCRGet))
-	r.HandleFunc(http.MethodPost, PathOAuthDCRApprove, h.withSession(h.handleDCRApprove))
-	r.HandleFunc(http.MethodPost, PathOAuthDCRDeny, h.withSession(h.handleDCRDeny))
-	r.HandleFunc(http.MethodGet, PathOAuthClients, h.withSession(h.handleClientsList))
-	r.HandleFunc(http.MethodPost, PathOAuthClients, h.withSession(h.handleClientCreate))
-	r.HandleFunc(http.MethodGet, PathOAuthClient, h.withSession(h.handleClientGet))
-	r.HandleFunc(http.MethodPut, PathOAuthClient, h.withSession(h.handleClientUpdate))
-	r.HandleFunc(http.MethodDelete, PathOAuthClient, h.withSession(h.handleClientDelete))
+	r.HandleFunc(http.MethodPost, PathOAuthCodeLookup, h.withAuth(h.handleOAuthCodeLookup))
+	r.HandleFunc(http.MethodPost, PathOAuthCodeDecide, h.withAuth(h.handleOAuthCodeDecide))
+	r.HandleFunc(http.MethodGet, PathOAuthDCRPending, h.withAuth(h.handleDCRPending))
+	r.HandleFunc(http.MethodGet, PathOAuthDCRClient, h.withAuth(h.handleDCRGet))
+	r.HandleFunc(http.MethodPost, PathOAuthDCRApprove, h.withAuth(h.handleDCRApprove))
+	r.HandleFunc(http.MethodPost, PathOAuthDCRDeny, h.withAuth(h.handleDCRDeny))
+	r.HandleFunc(http.MethodGet, PathOAuthClients, h.withAuth(h.handleClientsList))
+	r.HandleFunc(http.MethodPost, PathOAuthClients, h.withAuth(h.handleClientCreate))
+	r.HandleFunc(http.MethodGet, PathOAuthClient, h.withAuth(h.handleClientGet))
+	r.HandleFunc(http.MethodPut, PathOAuthClient, h.withAuth(h.handleClientUpdate))
+	r.HandleFunc(http.MethodDelete, PathOAuthClient, h.withAuth(h.handleClientDelete))
 
 	// PR-08: principals, grants, tokens and sessions.
-	r.HandleFunc(http.MethodGet, PathPrincipals, h.withSession(h.handlePrincipalsList))
-	r.HandleFunc(http.MethodPost, PathPrincipals, h.withSession(h.handlePrincipalCreate))
-	r.HandleFunc(http.MethodGet, PathPrincipal, h.withSession(h.handlePrincipalGet))
-	r.HandleFunc(http.MethodPut, PathPrincipal, h.withSession(h.handlePrincipalUpdate))
-	r.HandleFunc(http.MethodDelete, PathPrincipal, h.withSession(h.handlePrincipalDelete))
-	r.HandleFunc(http.MethodPut, PathPrincipalNotify, h.withSession(h.handlePrincipalNotify))
-	r.HandleFunc(http.MethodPut, PathPrincipalWake, h.withSession(h.handlePrincipalWake))
-	r.HandleFunc(http.MethodGet, PathPrincipalGrants, h.withSession(h.handlePrincipalGrantsGet))
-	r.HandleFunc(http.MethodPut, PathPrincipalGrants, h.withSession(h.handlePrincipalGrantsPut))
-	r.HandleFunc(http.MethodPost, PathPrincipalRevokeAll, h.withSession(h.handlePrincipalRevokeAll))
-	r.HandleFunc(http.MethodGet, PathPrincipalTokens, h.withSession(h.handlePrincipalTokensList))
-	r.HandleFunc(http.MethodPost, PathPrincipalTokens, h.withSession(h.handlePrincipalTokenIssue))
-	r.HandleFunc(http.MethodDelete, PathPrincipalToken, h.withSession(h.handlePrincipalTokenDelete))
-	r.HandleFunc(http.MethodGet, PathTokens, h.withSession(h.handleTokensList))
-	r.HandleFunc(http.MethodGet, PathSessions, h.withSession(h.handleSessionsList))
-	r.HandleFunc(http.MethodDelete, PathSession, h.withSession(h.handleSessionDelete))
+	r.HandleFunc(http.MethodGet, PathPrincipals, h.withAuth(h.handlePrincipalsList))
+	r.HandleFunc(http.MethodPost, PathPrincipals, h.withAuth(h.handlePrincipalCreate))
+	r.HandleFunc(http.MethodGet, PathPrincipal, h.withAuth(h.handlePrincipalGet))
+	r.HandleFunc(http.MethodPut, PathPrincipal, h.withAuth(h.handlePrincipalUpdate))
+	r.HandleFunc(http.MethodDelete, PathPrincipal, h.withAuth(h.handlePrincipalDelete))
+	r.HandleFunc(http.MethodPut, PathPrincipalNotify, h.withAuth(h.handlePrincipalNotify))
+	r.HandleFunc(http.MethodPut, PathPrincipalWake, h.withAuth(h.handlePrincipalWake))
+	r.HandleFunc(http.MethodGet, PathPrincipalGrants, h.withAuth(h.handlePrincipalGrantsGet))
+	r.HandleFunc(http.MethodPut, PathPrincipalGrants, h.withAuth(h.handlePrincipalGrantsPut))
+	r.HandleFunc(http.MethodPost, PathPrincipalRevokeAll, h.withAuth(h.handlePrincipalRevokeAll))
+	r.HandleFunc(http.MethodGet, PathPrincipalTokens, h.withAuth(h.handlePrincipalTokensList))
+	r.HandleFunc(http.MethodPost, PathPrincipalTokens, h.withAuth(h.handlePrincipalTokenIssue))
+	r.HandleFunc(http.MethodDelete, PathPrincipalToken, h.withAuth(h.handlePrincipalTokenDelete))
+	r.HandleFunc(http.MethodGet, PathTokens, h.withAuth(h.handleTokensList))
+	r.HandleFunc(http.MethodGet, PathSessions, h.withAuth(h.handleSessionsList))
+	r.HandleFunc(http.MethodDelete, PathSession, h.withAuth(h.handleSessionDelete))
 
 	// PR-11: safety documents and administration API.
-	r.HandleFunc(http.MethodGet, PathStops, h.withSession(h.handleStopsList))
-	r.HandleFunc(http.MethodPost, PathStops, h.withSession(h.handleStopCreate))
-	r.HandleFunc(http.MethodDelete, PathStop, h.withSession(h.handleStopRelease))
-	r.HandleFunc(http.MethodGet, PathGuardrails, h.withSession(h.handleGuardrailsGet))
-	r.HandleFunc(http.MethodPut, PathGuardrails, h.withSession(h.handleGuardrailsPut))
-	r.HandleFunc(http.MethodPost, PathGuardrailRule, h.withSession(h.handleGuardrailRuleCreate))
-	r.HandleFunc(http.MethodPut, PathGuardrailByID, h.withSession(h.handleGuardrailRuleUpdate))
-	r.HandleFunc(http.MethodDelete, PathGuardrailByID, h.withSession(h.handleGuardrailRuleDelete))
-	r.HandleFunc(http.MethodGet, PathSettings, h.withSession(h.handleSettingsGet))
-	r.HandleFunc(http.MethodPut, PathSettings, h.withSession(h.handleSettingsPut))
-	r.HandleFunc(http.MethodGet, PathFeatures, h.withSession(h.handleFeaturesGet))
-	r.HandleFunc(http.MethodPut, PathFeatures, h.withSession(h.handleFeaturesPut))
-	r.HandleFunc(http.MethodGet, PathMCPAliases, h.withSession(h.handleMCPAliasesList))
-	r.HandleFunc(http.MethodPost, PathMCPAliases, h.withSession(h.handleMCPAliasCreate))
-	r.HandleFunc(http.MethodDelete, PathMCPAlias, h.withSession(h.handleMCPAliasDelete))
-	r.HandleFunc(http.MethodGet, PathApprovals, h.withSession(h.handleApprovalsList))
-	r.HandleFunc(http.MethodGet, PathApproval, h.withSession(h.handleApprovalGet))
-	r.HandleFunc(http.MethodPost, PathApprovalDecision, h.withSession(h.handleApprovalDecision))
-	r.HandleFunc(http.MethodGet, PathGuideProposals, h.withSession(h.handleGuideProposalsList))
-	r.HandleFunc(http.MethodGet, PathGuideProposal, h.withSession(h.handleGuideProposalGet))
-	r.HandleFunc(http.MethodPost, PathGuideProposalDecide, h.withSession(h.handleGuideProposalDecision))
-	r.HandleFunc(http.MethodGet, PathGuides, h.withSession(h.handleGuidesList))
-	r.HandleFunc(http.MethodPost, PathGuides, h.withSession(h.handleGuideCreate))
-	r.HandleFunc(http.MethodGet, PathGuide, h.withSession(h.handleGuideGet))
-	r.HandleFunc(http.MethodPut, PathGuide, h.withSession(h.handleGuideUpdate))
-	r.HandleFunc(http.MethodDelete, PathGuide, h.withSession(h.handleGuideDelete))
-	r.HandleFunc(http.MethodGet, PathNodeGroups, h.withSession(h.handleNodeGroupsList))
-	r.HandleFunc(http.MethodPost, PathNodeGroups, h.withSession(h.handleNodeGroupCreate))
-	r.HandleFunc(http.MethodPut, PathNodeGroup, h.withSession(h.handleNodeGroupUpdate))
-	r.HandleFunc(http.MethodDelete, PathNodeGroup, h.withSession(h.handleNodeGroupDelete))
-	r.HandleFunc(http.MethodPost, PathNodeGroupStop, h.withSession(h.handleNodeGroupStop))
-	r.HandleFunc(http.MethodGet, PathNodePairings, h.withSession(h.handlePairingsList))
-	r.HandleFunc(http.MethodPost, PathNodePairingDecision, h.withSession(h.handlePairingDecision))
-	r.HandleFunc(http.MethodGet, PathNodeRequests, h.withSession(h.handleNodeRequestsList))
-	r.HandleFunc(http.MethodPost, PathNodeRequestDecision, h.withSession(h.handleNodeRequestDecision))
-	r.HandleFunc(http.MethodGet, PathNodes, h.withSession(h.handleNodesList))
-	r.HandleFunc(http.MethodGet, PathNode, h.withSession(h.handleNodeGet))
-	r.HandleFunc(http.MethodDelete, PathNode, h.withSession(h.handleNodeDelete))
-	r.HandleFunc(http.MethodPut, PathNodeGroupAssign, h.withSession(h.handleNodeGroupAssign))
-	r.HandleFunc(http.MethodGet, PathNodeManifest, h.withSession(h.handleNodeManifestGet))
-	r.HandleFunc(http.MethodPut, PathNodeManifestOp, h.withSession(h.handleNodeManifestOperationPut))
-	r.HandleFunc(http.MethodPut, PathNodeManifestDoc, h.withSession(h.handleNodeManifestDocPut))
-	r.HandleFunc(http.MethodGet, PathSigns, h.withSession(h.handleSignsList))
-	r.HandleFunc(http.MethodPut, PathSign, h.withSession(h.handleSignSet))
-	r.HandleFunc(http.MethodDelete, PathSign, h.withSession(h.handleSignClear))
+	r.HandleFunc(http.MethodGet, PathStops, h.withAuth(h.handleStopsList))
+	r.HandleFunc(http.MethodPost, PathStops, h.withAuth(h.handleStopCreate))
+	r.HandleFunc(http.MethodDelete, PathStop, h.withAuth(h.handleStopRelease))
+	r.HandleFunc(http.MethodGet, PathGuardrails, h.withAuth(h.handleGuardrailsGet))
+	r.HandleFunc(http.MethodPut, PathGuardrails, h.withAuth(h.handleGuardrailsPut))
+	r.HandleFunc(http.MethodPost, PathGuardrailRule, h.withAuth(h.handleGuardrailRuleCreate))
+	r.HandleFunc(http.MethodPut, PathGuardrailByID, h.withAuth(h.handleGuardrailRuleUpdate))
+	r.HandleFunc(http.MethodDelete, PathGuardrailByID, h.withAuth(h.handleGuardrailRuleDelete))
+	r.HandleFunc(http.MethodGet, PathSettings, h.withAuth(h.handleSettingsGet))
+	r.HandleFunc(http.MethodPut, PathSettings, h.withAuth(h.handleSettingsPut))
+	r.HandleFunc(http.MethodGet, PathFeatures, h.withAuth(h.handleFeaturesGet))
+	r.HandleFunc(http.MethodPut, PathFeatures, h.withAuth(h.handleFeaturesPut))
+	r.HandleFunc(http.MethodGet, PathMCPAliases, h.withAuth(h.handleMCPAliasesList))
+	r.HandleFunc(http.MethodPost, PathMCPAliases, h.withAuth(h.handleMCPAliasCreate))
+	r.HandleFunc(http.MethodDelete, PathMCPAlias, h.withAuth(h.handleMCPAliasDelete))
+	r.HandleFunc(http.MethodGet, PathApprovals, h.withAuth(h.handleApprovalsList))
+	r.HandleFunc(http.MethodGet, PathApproval, h.withAuth(h.handleApprovalGet))
+	r.HandleFunc(http.MethodPost, PathApprovalDecision, h.withAuth(h.handleApprovalDecision))
+	r.HandleFunc(http.MethodGet, PathGuideProposals, h.withAuth(h.handleGuideProposalsList))
+	r.HandleFunc(http.MethodGet, PathGuideProposal, h.withAuth(h.handleGuideProposalGet))
+	r.HandleFunc(http.MethodPost, PathGuideProposalDecide, h.withAuth(h.handleGuideProposalDecision))
+	r.HandleFunc(http.MethodGet, PathGuides, h.withAuth(h.handleGuidesList))
+	r.HandleFunc(http.MethodPost, PathGuides, h.withAuth(h.handleGuideCreate))
+	r.HandleFunc(http.MethodGet, PathGuide, h.withAuth(h.handleGuideGet))
+	r.HandleFunc(http.MethodPut, PathGuide, h.withAuth(h.handleGuideUpdate))
+	r.HandleFunc(http.MethodDelete, PathGuide, h.withAuth(h.handleGuideDelete))
+	r.HandleFunc(http.MethodGet, PathNodeGroups, h.withAuth(h.handleNodeGroupsList))
+	r.HandleFunc(http.MethodPost, PathNodeGroups, h.withAuth(h.handleNodeGroupCreate))
+	r.HandleFunc(http.MethodPut, PathNodeGroup, h.withAuth(h.handleNodeGroupUpdate))
+	r.HandleFunc(http.MethodDelete, PathNodeGroup, h.withAuth(h.handleNodeGroupDelete))
+	r.HandleFunc(http.MethodPost, PathNodeGroupStop, h.withAuth(h.handleNodeGroupStop))
+	r.HandleFunc(http.MethodGet, PathNodePairings, h.withAuth(h.handlePairingsList))
+	r.HandleFunc(http.MethodPost, PathNodePairingDecision, h.withAuth(h.handlePairingDecision))
+	r.HandleFunc(http.MethodGet, PathNodeRequests, h.withAuth(h.handleNodeRequestsList))
+	r.HandleFunc(http.MethodPost, PathNodeRequestDecision, h.withAuth(h.handleNodeRequestDecision))
+	r.HandleFunc(http.MethodGet, PathNodes, h.withAuth(h.handleNodesList))
+	r.HandleFunc(http.MethodGet, PathNode, h.withAuth(h.handleNodeGet))
+	r.HandleFunc(http.MethodDelete, PathNode, h.withAuth(h.handleNodeDelete))
+	r.HandleFunc(http.MethodPut, PathNodeGroupAssign, h.withAuth(h.handleNodeGroupAssign))
+	r.HandleFunc(http.MethodGet, PathNodeManifest, h.withAuth(h.handleNodeManifestGet))
+	r.HandleFunc(http.MethodPut, PathNodeManifestOp, h.withAuth(h.handleNodeManifestOperationPut))
+	r.HandleFunc(http.MethodPut, PathNodeManifestDoc, h.withAuth(h.handleNodeManifestDocPut))
+	r.HandleFunc(http.MethodGet, PathSigns, h.withAuth(h.handleSignsList))
+	r.HandleFunc(http.MethodPut, PathSign, h.withAuth(h.handleSignSet))
+	r.HandleFunc(http.MethodDelete, PathSign, h.withAuth(h.handleSignClear))
 	// PR-12: job queue listing, detail and cancellation.
-	r.HandleFunc(http.MethodGet, PathJobs, h.withSession(h.handleJobsList))
-	r.HandleFunc(http.MethodGet, PathJob, h.withSession(h.handleJobGet))
-	r.HandleFunc(http.MethodPost, PathJobCancel, h.withSession(h.handleJobCancel))
+	r.HandleFunc(http.MethodGet, PathJobs, h.withAuth(h.handleJobsList))
+	r.HandleFunc(http.MethodGet, PathJob, h.withAuth(h.handleJobGet))
+	r.HandleFunc(http.MethodPost, PathJobCancel, h.withAuth(h.handleJobCancel))
 	// PR-13: files, share links and upload sessions.
-	r.HandleFunc(http.MethodGet, PathFileStats, h.withSession(h.handleFileStats))
-	r.HandleFunc(http.MethodGet, PathFiles, h.withSession(h.handleFilesList))
-	r.HandleFunc(http.MethodGet, PathFile, h.withSession(h.handleFileGet))
-	r.HandleFunc(http.MethodGet, PathFileVersions, h.withSession(h.handleFileVersions))
-	r.HandleFunc(http.MethodPost, PathFileRestore, h.withSession(h.handleFileRestore))
-	r.HandleFunc(http.MethodDelete, PathFile, h.withSession(h.handleFileDelete))
-	r.HandleFunc(http.MethodGet, PathShares, h.withSession(h.handleSharesList))
-	r.HandleFunc(http.MethodDelete, PathShare, h.withSession(h.handleShareRevoke))
-	r.HandleFunc(http.MethodGet, PathUploads, h.withSession(h.handleUploadsList))
-	r.HandleFunc(http.MethodDelete, PathUpload, h.withSession(h.handleUploadAbort))
+	r.HandleFunc(http.MethodGet, PathFileStats, h.withAuth(h.handleFileStats))
+	r.HandleFunc(http.MethodGet, PathFiles, h.withAuth(h.handleFilesList))
+	r.HandleFunc(http.MethodGet, PathFile, h.withAuth(h.handleFileGet))
+	r.HandleFunc(http.MethodGet, PathFileVersions, h.withAuth(h.handleFileVersions))
+	r.HandleFunc(http.MethodPost, PathFileRestore, h.withAuth(h.handleFileRestore))
+	r.HandleFunc(http.MethodDelete, PathFile, h.withAuth(h.handleFileDelete))
+	r.HandleFunc(http.MethodGet, PathShares, h.withAuth(h.handleSharesList))
+	r.HandleFunc(http.MethodDelete, PathShare, h.withAuth(h.handleShareRevoke))
+	r.HandleFunc(http.MethodGet, PathUploads, h.withAuth(h.handleUploadsList))
+	r.HandleFunc(http.MethodDelete, PathUpload, h.withAuth(h.handleUploadAbort))
 	// PR-14: Console SSE stream, mail, board threads/posts, schema update and
 	// overview/dashboard/badges aggregations.
-	r.HandleFunc(http.MethodGet, PathConsoleEvents, h.withSession(h.handleConsoleEvents))
-	r.HandleFunc(http.MethodGet, PathConsoleMail, h.withSession(h.handleConsoleMailList))
-	r.HandleFunc(http.MethodGet, PathConsoleMessage, h.withSession(h.handleConsoleMailGet))
-	r.HandleFunc(http.MethodDelete, PathConsoleMessage, h.withSession(h.handleConsoleMailDelete))
-	r.HandleFunc(http.MethodGet, PathBoardThreads, h.withSession(h.handleBoardThreadsList))
-	r.HandleFunc(http.MethodGet, PathBoardThread, h.withSession(h.handleBoardThreadGet))
-	r.HandleFunc(http.MethodPut, PathBoardThread, h.withSession(h.handleBoardThreadUpdate))
-	r.HandleFunc(http.MethodDelete, PathBoardThread, h.withSession(h.handleBoardThreadDelete))
-	r.HandleFunc(http.MethodDelete, PathBoardPost, h.withSession(h.handleBoardPostDelete))
-	r.HandleFunc(http.MethodGet, PathBoardSchema, h.withSession(h.handleBoardSchemaGet))
-	r.HandleFunc(http.MethodPut, PathBoardSchema, h.withSession(h.handleBoardSchemaPut))
-	r.HandleFunc(http.MethodGet, PathOverview, h.withSession(h.handleOverview))
-	r.HandleFunc(http.MethodGet, PathDashboard, h.withSession(h.handleDashboard))
-	r.HandleFunc(http.MethodGet, PathBadges, h.withSession(h.handleBadges))
+	r.HandleFunc(http.MethodGet, PathConsoleEvents, h.withAuth(h.handleConsoleEvents))
+	r.HandleFunc(http.MethodGet, PathConsoleMail, h.withAuth(h.handleConsoleMailList))
+	r.HandleFunc(http.MethodGet, PathConsoleMessage, h.withAuth(h.handleConsoleMailGet))
+	r.HandleFunc(http.MethodDelete, PathConsoleMessage, h.withAuth(h.handleConsoleMailDelete))
+	r.HandleFunc(http.MethodGet, PathBoardThreads, h.withAuth(h.handleBoardThreadsList))
+	r.HandleFunc(http.MethodGet, PathBoardThread, h.withAuth(h.handleBoardThreadGet))
+	r.HandleFunc(http.MethodPut, PathBoardThread, h.withAuth(h.handleBoardThreadUpdate))
+	r.HandleFunc(http.MethodDelete, PathBoardThread, h.withAuth(h.handleBoardThreadDelete))
+	r.HandleFunc(http.MethodDelete, PathBoardPost, h.withAuth(h.handleBoardPostDelete))
+	r.HandleFunc(http.MethodGet, PathBoardSchema, h.withAuth(h.handleBoardSchemaGet))
+	r.HandleFunc(http.MethodPut, PathBoardSchema, h.withAuth(h.handleBoardSchemaPut))
+	r.HandleFunc(http.MethodGet, PathOverview, h.withAuth(h.handleOverview))
+	r.HandleFunc(http.MethodGet, PathDashboard, h.withAuth(h.handleDashboard))
+	r.HandleFunc(http.MethodGet, PathBadges, h.withAuth(h.handleBadges))
 	// PR-15: read-only WebDAV (/dav/) app passwords (issue / list / revoke).
-	r.HandleFunc(http.MethodGet, PathDAVAppPasswords, h.withSession(h.handleDAVAppPasswordsList))
-	r.HandleFunc(http.MethodPost, PathDAVAppPasswords, h.withSession(h.handleDAVAppPasswordIssue))
-	r.HandleFunc(http.MethodDelete, PathDAVAppPassword, h.withSession(h.handleDAVAppPasswordRevoke))
+	r.HandleFunc(http.MethodGet, PathDAVAppPasswords, h.withAuth(h.handleDAVAppPasswordsList))
+	r.HandleFunc(http.MethodPost, PathDAVAppPasswords, h.withAuth(h.handleDAVAppPasswordIssue))
+	r.HandleFunc(http.MethodDelete, PathDAVAppPassword, h.withAuth(h.handleDAVAppPasswordRevoke))
 	// PR-E4: screenshot (画面ログ) list, detail and immediate delete
 	// (DELETE requires the screenshots.delete reauth scope and is audited).
-	r.HandleFunc(http.MethodGet, PathScreenshots, h.withSession(h.handleScreenshotsList))
-	r.HandleFunc(http.MethodGet, PathScreenshot, h.withSession(h.handleScreenshotGet))
-	r.HandleFunc(http.MethodDelete, PathScreenshot, h.withSession(h.handleScreenshotDelete))
+	r.HandleFunc(http.MethodGet, PathScreenshots, h.withAuth(h.handleScreenshotsList))
+	r.HandleFunc(http.MethodGet, PathScreenshot, h.withAuth(h.handleScreenshotGet))
+	r.HandleFunc(http.MethodDelete, PathScreenshot, h.withAuth(h.handleScreenshotDelete))
 	// Console 監査・ログ area: audit log search and action types, merged
 	// system logs, and AI activity list/detail/review. This closes the last
 	// spec-only routes of §2.4 (spec-only 0).
-	r.HandleFunc(http.MethodGet, PathAudit, h.withSession(h.handleAuditList))
-	r.HandleFunc(http.MethodGet, PathAuditActionTypes, h.withSession(h.handleAuditActionTypes))
-	r.HandleFunc(http.MethodGet, PathLogs, h.withSession(h.handleLogsList))
-	r.HandleFunc(http.MethodGet, PathActivity, h.withSession(h.handleActivityList))
-	r.HandleFunc(http.MethodGet, PathActivityByID, h.withSession(h.handleActivityGet))
-	r.HandleFunc(http.MethodPost, PathActivityReview, h.withSession(h.handleActivityReview))
+	r.HandleFunc(http.MethodGet, PathAudit, h.withAuth(h.handleAuditList))
+	r.HandleFunc(http.MethodGet, PathAuditActionTypes, h.withAuth(h.handleAuditActionTypes))
+	r.HandleFunc(http.MethodGet, PathLogs, h.withAuth(h.handleLogsList))
+	r.HandleFunc(http.MethodGet, PathActivity, h.withAuth(h.handleActivityList))
+	r.HandleFunc(http.MethodGet, PathActivityByID, h.withAuth(h.handleActivityGet))
+	r.HandleFunc(http.MethodPost, PathActivityReview, h.withAuth(h.handleActivityReview))
 	return nil
 }
 
-// withSession authenticates the __Host-suzume_session Cookie and, for unsafe
-// methods, verifies CSRF/Origin/Sec-Fetch-Site (403 CO_AUT203). The
-// authenticated session is attached to the request context so
-// consoleauth.Service.RequireReauth can consume it.
-func (h *handler) withSession(fn func(http.ResponseWriter, *http.Request, *consoleauth.SessionInfo)) http.HandlerFunc {
+// RFC 9421 signature header names (the Console verifier lives in consoleauth).
+const (
+	headerSignatureInput = "Signature-Input"
+	headerSignature      = "Signature"
+)
+
+// hasSessionCookie reports whether the request carries a non-empty
+// __Host-suzume_session Cookie.
+func hasSessionCookie(r *http.Request) bool {
+	c, err := r.Cookie(consoleauth.SessionCookieName)
+	return err == nil && c != nil && c.Value != ""
+}
+
+// parseDPoPAuthorization extracts the credential of an Authorization: DPoP
+// header. ok is true whenever the header uses the DPoP scheme (even when the
+// token after the scheme is empty); token is the trimmed credential.
+func parseDPoPAuthorization(h string) (token string, ok bool) {
+	h = strings.TrimSpace(h)
+	if len(h) < 4 || !strings.EqualFold(h[:4], "DPoP") {
+		return "", false
+	}
+	if len(h) > 4 && h[4] != ' ' && h[4] != '\t' {
+		return "", false
+	}
+	return strings.TrimSpace(h[4:]), true
+}
+
+// readSignedBody reads the request body (bounded by maxRequestBodyBytes; over
+// the bound is 413 SV_REQ501) for RFC 9421 signature verification and restores
+// r.Body with io.NopCloser(bytes.NewReader(body)) so the handler can read the
+// very same bytes again.
+func readSignedBody(w http.ResponseWriter, r *http.Request) ([]byte, *consoleauth.Fault) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil, nil
+	}
+	limited := http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	body, err := io.ReadAll(limited)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if stderrors.As(err, &mbe) {
+			return nil, consoleauth.FaultFromCode("SV_REQ501", "request body is too large")
+		}
+		return nil, consoleauth.FaultFromCode("SV_REQ101", "request body could not be read")
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body, nil
+}
+
+// withAuth authenticates a Console API request as one of:
+//
+//   - a __Host-suzume_session Cookie session (with the X-Suzume-CSRF / Origin /
+//     Sec-Fetch-Site verification on unsafe methods, 403 CO_AUT203), or
+//   - a per-request P-256 device-key RFC 9421 signature (Signature-Input +
+//     Signature headers), or
+//   - a per-request P-256 device-key DPoP proof (DPoP header, optionally with
+//     Authorization: DPoP <aud=console token> bound through ath and cnf.jkt).
+//
+// Authorization: Bearer is refused first with 403 CO_AUT201 (before any mixed
+// detection). A request carrying both the session Cookie and any device-key
+// authentication header (DPoP / Signature-Input / Signature / Authorization:
+// DPoP), or both the RFC 9421 headers and a DPoP header, is refused up front
+// with 400 SV_REQ102 (mixed authentication). Per-request device-key
+// authentication fabricates no session (no console_sessions row, no
+// Set-Cookie) and skips the Cookie-only CSRF checks; its SessionInfo has an
+// empty ID, AuthMethod device_key_rfc9421 / device_key_dpop and KeyID set to
+// the authenticating device key's key_id. The authenticated session is attached
+// to the request context so consoleauth.Service.RequireReauth and the audit
+// helpers can consume it.
+func (h *handler) withAuth(fn func(http.ResponseWriter, *http.Request, *consoleauth.SessionInfo)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// AI principal tokens and OAuth client tokens (Bearer) may never access
-		// the Console API: 403 CO_AUT201 before any session check.
+		// the Console API: 403 CO_AUT201 before any session or mixed check.
 		if bf := h.svc.RejectBearerCredential(r.Context(), r); bf != nil {
 			writeFault(w, bf)
 			return
 		}
-		sess, f := h.svc.Authenticate(r.Context(), r)
+		hasCookie := hasSessionCookie(r)
+		dpopHeader := strings.TrimSpace(r.Header.Get(consoleauth.DPoPHeaderName)) != ""
+		hasSigHeaders := strings.TrimSpace(r.Header.Get(headerSignatureInput)) != "" ||
+			strings.TrimSpace(r.Header.Get(headerSignature)) != ""
+		dpopToken, hasDPoPAuth := parseDPoPAuthorization(r.Header.Get("Authorization"))
+		hasDeviceHeader := dpopHeader || hasSigHeaders || hasDPoPAuth
+
+		// Mixed authentication is ambiguous: refuse it before verifying anything.
+		if hasCookie && hasDeviceHeader {
+			writeFault(w, consoleauth.FaultFromCode("SV_REQ102", "mixed authentication: session cookie and device key headers must not be combined"))
+			return
+		}
+		if hasSigHeaders && dpopHeader {
+			writeFault(w, consoleauth.FaultFromCode("SV_REQ102", "mixed authentication: RFC 9421 signature and DPoP headers must not be combined"))
+			return
+		}
+
+		var sess *consoleauth.SessionInfo
+		var f *consoleauth.Fault
+		switch {
+		case hasSigHeaders:
+			body, bf := readSignedBody(w, r)
+			if bf != nil {
+				writeFault(w, bf)
+				return
+			}
+			sess, f = h.svc.AuthenticateDeviceKeyRFC9421(r.Context(), r, body)
+		case dpopHeader || hasDPoPAuth:
+			if hasDPoPAuth && dpopToken == "" {
+				f = consoleauth.FaultFromCode("CO_AUT206", "DPoP access token is missing")
+				break
+			}
+			var nonce string
+			sess, nonce, f = h.svc.AuthenticateDeviceKeyDPoP(r.Context(), r.Header.Get(consoleauth.DPoPHeaderName), dpopToken, r)
+			if nonce != "" {
+				w.Header().Set(consoleauth.DPoPNonceHeaderName, nonce)
+			}
+		default:
+			sess, f = h.svc.Authenticate(r.Context(), r)
+			if f == nil && consoleauth.IsUnsafeMethod(r.Method) {
+				if cf := h.svc.ValidateUnsafeRequest(sess, r); cf != nil {
+					f = cf
+				}
+			}
+		}
 		if f != nil {
 			writeFault(w, f)
 			return
-		}
-		if consoleauth.IsUnsafeMethod(r.Method) {
-			if cf := h.svc.ValidateUnsafeRequest(sess, r); cf != nil {
-				writeFault(w, cf)
-				return
-			}
 		}
 		ctx := consoleauth.WithSession(r.Context(), sess)
 		fn(w, r.WithContext(ctx), sess)
@@ -625,7 +727,7 @@ func writeFault(w http.ResponseWriter, f *consoleauth.Fault) {
 		w.Header().Set("Retry-After", strconv.Itoa(f.RetryAfter))
 	}
 	if f.Err != nil {
-		if f.Err.Code == "CO_AUT501" || f.Err.Code == "CO_AUT208" || f.Err.Code == "CO_AUT205" || f.Err.Code == "CO_AUT201" {
+		if f.Err.Code == "CO_AUT501" || f.Err.Code == "CO_AUT208" || f.Err.Code == "CO_AUT205" || f.Err.Code == "CO_AUT201" || f.Err.Code == "CO_AUT206" || f.Err.Code == "CO_AUT207" {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		httpapi.WriteError(w, f.Err)
