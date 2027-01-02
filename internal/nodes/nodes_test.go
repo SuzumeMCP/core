@@ -71,7 +71,7 @@ func newTestEnv(t *testing.T, mutate func(*Options)) *testEnv {
 }
 
 // nodeKeyID is node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER))
-// (plan §2.3.4, Q4 A).
+// (plan §2.3.4, Q4 A): the internal database key id, never the wire keyid.
 func nodeKeyID(t *testing.T, jwk svcrypto.JWK) string {
 	t.Helper()
 	pub, err := jwk.PublicKey()
@@ -85,6 +85,19 @@ func nodeKeyID(t *testing.T, jwk svcrypto.JWK) string {
 	return svcrypto.KeyIDFromSPKI(spki)
 }
 
+// nodeKeyJKT independently computes the RFC 7638 JWK thumbprint (unpadded
+// base64url SHA-256 of {"crv","kty","x","y"} in lexicographic order) that
+// is the SNP v0.2.0 HTTP-signature wire keyid (node_keys.jkt).
+func nodeKeyJKT(t *testing.T, jwk svcrypto.JWK) string {
+	t.Helper()
+	if jwk.Kty != "EC" || jwk.Crv != "P-256" {
+		t.Fatalf("jwk = %+v, want EC P-256", jwk)
+	}
+	canonical := `{"crv":"` + jwk.Crv + `","kty":"` + jwk.Kty + `","x":"` + jwk.X + `","y":"` + jwk.Y + `"}`
+	sum := sha256.Sum256([]byte(canonical))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 func newNodeKey(t *testing.T) (*ecdsa.PrivateKey, svcrypto.JWK, string) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -95,7 +108,7 @@ func newNodeKey(t *testing.T) (*ecdsa.PrivateKey, svcrypto.JWK, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return priv, jwk, nodeKeyID(t, jwk)
+	return priv, jwk, nodeKeyJKT(t, jwk)
 }
 
 func newNonce(t *testing.T) string {
@@ -137,7 +150,7 @@ func (e *testEnv) approvedNode(t *testing.T, name string) (nodeID string, nodeJW
 	if ae != nil {
 		t.Fatalf("Approve: %v", ae)
 	}
-	keyID = nodeKeyID(t, nodeJWK)
+	keyID = nodeKeyJKT(t, nodeJWK)
 	return res.NodeID, nodeJWK, keyID
 }
 
@@ -254,13 +267,13 @@ func TestStartupVerificationFailClosedAndKeyPersistence(t *testing.T) {
 	}
 }
 
-// TestNodeKeyIDIsSHA256SPKI pins Q4 A: node_keys.key_id is
-// 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4), not the RFC 7638 JWK
-// thumbprint.
+// TestNodeKeyIDIsSHA256SPKI pins Q4 A + the wire keyid rule: node_keys.key_id
+// is 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4) while node_keys.jkt is the
+// RFC 7638 thumbprint (SNP v0.2.0 §4 HTTP-signature keyid).
 func TestNodeKeyIDIsSHA256SPKI(t *testing.T) {
 	env := newTestEnv(t, nil)
 	ctx := context.Background()
-	nodeID, nodeJWK, keyID := env.approvedNode(t, "q4-node")
+	nodeID, nodeJWK, wireJKT := env.approvedNode(t, "q4-node")
 	pub, err := nodeJWK.PublicKey()
 	if err != nil {
 		t.Fatal(err)
@@ -269,16 +282,44 @@ func TestNodeKeyIDIsSHA256SPKI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := svcrypto.KeyIDFromSPKI(spki)
-	if keyID != want || !strings.HasPrefix(keyID, "sha256:") || len(keyID) != len("sha256:")+64 {
-		t.Fatalf("approved keyID = %q, want %q", keyID, want)
+	wantKeyID := svcrypto.KeyIDFromSPKI(spki)
+	if !strings.HasPrefix(wantKeyID, "sha256:") || len(wantKeyID) != len("sha256:")+64 {
+		t.Fatalf("SPKI key id = %q, want sha256:<64 hex>", wantKeyID)
 	}
-	if thumb, _ := nodeJWK.Thumbprint(); keyID == thumb {
-		t.Fatalf("node_keys.key_id is still the RFC 7638 thumbprint")
+	wantJKT := nodeKeyJKT(t, nodeJWK)
+	if wireJKT != wantJKT {
+		t.Fatalf("wire keyid = %q, independent RFC 7638 thumbprint = %q", wireJKT, wantJKT)
 	}
-	ref, err := env.st.NodeKeyByKeyID(ctx, keyID)
-	if err != nil || ref.NodeID != nodeID || string(ref.PublicKey) != string(spki) {
-		t.Fatalf("NodeKeyByKeyID(%q) = %+v err=%v", keyID, ref, err)
+	if got, _ := nodeJWK.Thumbprint(); got != wantJKT {
+		t.Fatalf("JWK.Thumbprint() = %q, independent = %q", got, wantJKT)
+	}
+	if raw, derr := base64.RawURLEncoding.DecodeString(wantJKT); derr != nil || len(raw) != 32 || len(wantJKT) != 43 {
+		t.Fatalf("thumbprint %q is not 43-char unpadded base64url of 32 bytes", wantJKT)
+	}
+	if wantJKT == wantKeyID {
+		t.Fatalf("RFC 7638 thumbprint equals the sha256 SPKI key id")
+	}
+	ref, err := env.st.NodeKeyByKeyID(ctx, wantKeyID)
+	if err != nil || ref.NodeID != nodeID || string(ref.PublicKey) != string(spki) || ref.KeyID != wantKeyID || ref.JKT != wantJKT {
+		t.Fatalf("NodeKeyByKeyID(%q) = %+v err=%v", wantKeyID, ref, err)
+	}
+	byJKT, err := env.st.NodeKeyByJKT(ctx, wantJKT)
+	if err != nil || byJKT.NodeID != nodeID || byJKT.KeyID != wantKeyID || byJKT.JKT != wantJKT {
+		t.Fatalf("NodeKeyByJKT(%q) = %+v err=%v", wantJKT, byJKT, err)
+	}
+	// The wire keyid resolves the active key only when it is the RFC 7638
+	// thumbprint; the sha256:hex(SPKI) key id is rejected as unknown.
+	if pub, e := env.svc.LookupNodeKey(ctx, wantJKT); e != nil || pub == nil {
+		t.Errorf("LookupNodeKey(thumbprint) = %v, want the node key", e)
+	}
+	if pub, e := env.svc.LookupNodeKey(ctx, wantKeyID); e != nil || pub != nil {
+		t.Errorf("LookupNodeKey(sha256 SPKI key id) = (%v, %v), want (nil, nil)", pub, e)
+	}
+	if _, _, e := env.svc.NodeIdentityForKey(ctx, wantKeyID); e == nil || e.Code != "NP_AUT201" {
+		t.Errorf("NodeIdentityForKey(sha256 SPKI key id) = %v, want NP_AUT201", e)
+	}
+	if _, _, e := env.svc.NodeIdentityForKey(ctx, wantJKT); e != nil {
+		t.Errorf("NodeIdentityForKey(thumbprint) = %v", e)
 	}
 }
 
@@ -288,10 +329,14 @@ func TestPairingCommitRevealApproveFlow(t *testing.T) {
 	pairingID, nodePriv, nodeJWK, nodeNonce, serverNonce := env.pairAndReveal(t, "desk-pc")
 	_ = nodePriv
 
-	// PairingKey resolves the revealed node_key for the matching keyid only.
-	thumb := nodeKeyID(t, nodeJWK)
+	// PairingKey resolves the revealed node_key for the matching RFC 7638
+	// thumbprint keyid only; the sha256 SPKI key id is rejected.
+	thumb := nodeKeyJKT(t, nodeJWK)
 	if pub, e := env.svc.PairingKey(ctx, pairingID, thumb); e != nil || pub == nil || pub.X.Cmp(nodePriv.PublicKey.X) != 0 {
 		t.Errorf("PairingKey matching = %v", e)
+	}
+	if _, e := env.svc.PairingKey(ctx, pairingID, nodeKeyID(t, nodeJWK)); e == nil || e.Code != "NP_AUT201" {
+		t.Errorf("PairingKey(sha256 SPKI key id) = %v, want NP_AUT201", e)
 	}
 	otherThumb := func() string { _, _, id := newNodeKey(t); return id }()
 	if _, e := env.svc.PairingKey(ctx, pairingID, otherThumb); e == nil || e.Code != "NP_AUT201" {
@@ -399,7 +444,7 @@ func TestPairingCommitRevealApproveFlow(t *testing.T) {
 		}
 		return resp.PairingID, j, nn
 	}()
-	t4 := nodeKeyID(t, jwk4)
+	t4 := nodeKeyJKT(t, jwk4)
 	if _, e := env.svc.PairingKey(ctx, p4, t4); e == nil || e.Code != "NP_AUT201" {
 		t.Errorf("pre-reveal PairingKey = %v, want NP_AUT201", e)
 	}
@@ -515,10 +560,10 @@ func TestKeyRotationAndProtocolDowngrade(t *testing.T) {
 	_, otherJWK, otherThumb := newNodeKey(t)
 	_ = otherJWK
 	// Binding another node's active key fails with TRN107.
-	keyOfOther, _ := env.st.NodeKeyByKeyID(ctx, otherID)
+	keyOfOther, _ := env.st.NodeKeyByJKT(ctx, otherID)
 	_ = keyOfOther
 	if e := env.svc.RotateNodeKey(ctx, nodeID, newID, func() svcrypto.JWK {
-		k, _ := env.st.NodeKeyByKeyID(ctx, otherID)
+		k, _ := env.st.NodeKeyByJKT(ctx, otherID)
 		pub, _ := svcrypto.ParseP256SPKI(k.PublicKey)
 		j, _ := svcrypto.JWKFromP256(pub)
 		return j

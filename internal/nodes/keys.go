@@ -22,9 +22,10 @@ func (s *Service) KeysInfo() KeysInfo {
 }
 
 // NodeIdentityForKey resolves the active node and its P-256 key for an
-// HTTP-signature keyid (used by PUT /keys sig1 verification).
+// HTTP-signature keyid (the RFC 7638 JWK thumbprint of node_key, stored in
+// node_keys.jkt).
 func (s *Service) NodeIdentityForKey(ctx context.Context, keyID string) (nodeID string, pub *ecdsa.PublicKey, e *errors.Error) {
-	ref, err := s.st.NodeKeyByKeyID(ctx, keyID)
+	ref, err := s.st.NodeKeyByJKT(ctx, keyID)
 	if err != nil {
 		if store.IsKind(err, store.KindNotFound) {
 			return "", nil, npErr("NP_AUT201", "keyid is not bound to an approved node")
@@ -53,9 +54,14 @@ func (s *Service) RotateNodeKey(ctx context.Context, nodeID, oldKeyID string, ne
 	if serr != nil {
 		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
 	}
-	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A);
+	// the wire keyid / node_keys.jkt is the RFC 7638 JWK thumbprint.
 	newKeyID := svcrypto.KeyIDFromSPKI(spki)
-	if newKeyID == oldKeyID {
+	newJKT, terr := newKey.Thumbprint()
+	if terr != nil {
+		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
+	}
+	if newJKT == oldKeyID {
 		return npErr("NP_TRN107", "new node_key must differ from the current key")
 	}
 	node, err := s.st.NodeGet(ctx, nodeID)
@@ -68,7 +74,7 @@ func (s *Service) RotateNodeKey(ctx context.Context, nodeID, oldKeyID string, ne
 	if node.Status != "active" {
 		return npErr("NP_AUT201", "node is revoked")
 	}
-	if err := s.st.NodeKeyRotate(ctx, nodeID, oldKeyID, newKeyID, spki, s.now().Unix()); err != nil {
+	if err := s.st.NodeKeyRotate(ctx, nodeID, oldKeyID, newKeyID, newJKT, spki, s.now().Unix()); err != nil {
 		if isConflict(err) {
 			return npErr("NP_TRN107", "new node_key is already bound or the old key is not active")
 		}

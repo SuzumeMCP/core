@@ -91,7 +91,7 @@ func TestPairingStateMachineStore(t *testing.T) {
 		t.Errorf("status = %s, want discarded", got.Status)
 	}
 	// A discarded pairing cannot be approved.
-	err = st.CreateNodeFromPairing(ctx, ApproveNodeParams{PairingID: p.PairingID, NodeID: "node_01", Name: "n", KeyID: "k1", PublicKeySPKI: []byte{1}, Now: 1300})
+	err = st.CreateNodeFromPairing(ctx, ApproveNodeParams{PairingID: p.PairingID, NodeID: "node_01", Name: "n", KeyID: "k1", JKT: "jkt-1", PublicKeySPKI: []byte{1}, Now: 1300})
 	if !IsKind(err, KindConflict) {
 		t.Errorf("approve discarded = %v, want KindConflict", err)
 	}
@@ -133,7 +133,7 @@ func TestNodeCreationRotationAndKeys(t *testing.T) {
 	if _, err := st.PairingMarkRevealed(ctx, "pair_a", "spki", "n", 1100); err != nil {
 		t.Fatal(err)
 	}
-	params := ApproveNodeParams{PairingID: "pair_a", NodeID: "node_a", Name: "desk", Platform: "windows/amd64", KeyID: "key-1", PublicKeySPKI: []byte{0x30, 1}, ApprovedBy: "owner_1", Now: 1200}
+	params := ApproveNodeParams{PairingID: "pair_a", NodeID: "node_a", Name: "desk", Platform: "windows/amd64", KeyID: "key-1", JKT: "jkt-1", PublicKeySPKI: []byte{0x30, 1}, ApprovedBy: "owner_1", Now: 1200}
 	if err := st.CreateNodeFromPairing(ctx, params); err != nil {
 		t.Fatalf("CreateNodeFromPairing: %v", err)
 	}
@@ -150,25 +150,35 @@ func TestNodeCreationRotationAndKeys(t *testing.T) {
 		t.Errorf("node = %+v %v", node, err)
 	}
 	ref, err := st.NodeKeyByKeyID(ctx, "key-1")
-	if err != nil || ref.NodeID != "node_a" || ref.KeyStatus != "active" || ref.NodeStatus != "active" {
+	if err != nil || ref.NodeID != "node_a" || ref.KeyStatus != "active" || ref.NodeStatus != "active" || ref.JKT != "jkt-1" {
 		t.Errorf("node key lookup = %+v %v", ref, err)
+	}
+	byJKT, err := st.NodeKeyByJKT(ctx, "jkt-1")
+	if err != nil || byJKT.NodeID != "node_a" || byJKT.KeyID != "key-1" || byJKT.JKT != "jkt-1" {
+		t.Errorf("NodeKeyByJKT = %+v %v", byJKT, err)
 	}
 	// Binding the same key to another pairing/node is a conflict.
 	p2 := Pairing{PairingID: "pair_b", NodeCommit: "c", NodeNonce: "n", ServerNonce: "s", ServerKeyID: "srv", CreatedAt: 1000, ExpiresAt: 1600}
 	_ = st.PairingCreate(ctx, p2)
 	_, _ = st.PairingMarkRevealed(ctx, "pair_b", "spki", "n", 1100)
-	if err := st.CreateNodeFromPairing(ctx, ApproveNodeParams{PairingID: "pair_b", NodeID: "node_b", Name: "desk2", KeyID: "key-1", PublicKeySPKI: []byte{0x30, 1}, Now: 1200}); !IsKind(err, KindConflict) {
+	if err := st.CreateNodeFromPairing(ctx, ApproveNodeParams{PairingID: "pair_b", NodeID: "node_b", Name: "desk2", KeyID: "key-1", JKT: "jkt-1", PublicKeySPKI: []byte{0x30, 1}, Now: 1200}); !IsKind(err, KindConflict) {
 		t.Errorf("duplicate key binding = %v, want KindConflict", err)
 	}
+	if err := st.CreateNodeFromPairing(ctx, ApproveNodeParams{PairingID: "pair_b", NodeID: "node_b", Name: "desk2", KeyID: "key-x", JKT: "jkt-1", PublicKeySPKI: []byte{0x30, 1}, Now: 1200}); !IsKind(err, KindConflict) {
+		t.Errorf("duplicate jkt binding = %v, want KindConflict", err)
+	}
 	// Rotate the key; rotating to an existing key id is rejected.
-	if err := st.NodeKeyRotate(ctx, "node_a", "key-1", "key-2", []byte{0x30, 2}, 1300); err != nil {
+	if err := st.NodeKeyRotate(ctx, "node_a", "jkt-1", "key-2", "jkt-2", []byte{0x30, 2}, 1300); err != nil {
 		t.Fatalf("NodeKeyRotate: %v", err)
 	}
-	if err := st.NodeKeyRotate(ctx, "node_a", "key-1", "key-3", []byte{0x30, 3}, 1301); !IsKind(err, KindConflict) {
+	if err := st.NodeKeyRotate(ctx, "node_a", "jkt-1", "key-3", "jkt-3", []byte{0x30, 3}, 1301); !IsKind(err, KindConflict) {
 		t.Errorf("rotate with stale old key = %v, want KindConflict", err)
 	}
-	if err := st.NodeKeyRotate(ctx, "node_a", "key-2", "key-1", []byte{0x30, 1}, 1302); !IsKind(err, KindConflict) {
+	if err := st.NodeKeyRotate(ctx, "node_a", "jkt-2", "key-1", "jkt-1", []byte{0x30, 1}, 1302); !IsKind(err, KindConflict) {
 		t.Errorf("rotate to retired key = %v, want KindConflict", err)
+	}
+	if err := st.NodeKeyRotate(ctx, "node_a", "jkt-2", "key-4", "jkt-1", []byte{0x30, 4}, 1303); !IsKind(err, KindConflict) {
+		t.Errorf("rotate to retired jkt = %v, want KindConflict", err)
 	}
 	keys, err := st.NodeKeyList(ctx, "node_a")
 	if err != nil || len(keys) != 2 {
@@ -179,8 +189,8 @@ func TestNodeCreationRotationAndKeys(t *testing.T) {
 	for _, k := range keys {
 		if k.KeyStatus == KeyStatusActive {
 			active++
-			if k.KeyID != "key-2" {
-				t.Errorf("active key = %s, want key-2", k.KeyID)
+			if k.KeyID != "key-2" || k.JKT != "jkt-2" {
+				t.Errorf("active key = %s/%s, want key-2/jkt-2", k.KeyID, k.JKT)
 			}
 		}
 	}

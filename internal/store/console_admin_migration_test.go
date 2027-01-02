@@ -20,8 +20,8 @@ func TestConsoleAdminMigration0004Schema(t *testing.T) {
 	st := openMigratedStore(t)
 	// After PR-S3 the latest embedded schema version is 14
 	// (0014_reauth_key_binding); 0004 must still be applied as version 4.
-	if got := schemaVersion(t, st); got != 14 {
-		t.Fatalf("schema version = %d, want 14", got)
+	if got := schemaVersion(t, st); got != 15 {
+		t.Fatalf("schema version = %d, want 15", got)
 	}
 	wantCols := []string{"principal_id", "version", "etag", "rules_json", "updated_at", "updated_by"}
 	rows, err := st.read.Query(`PRAGMA table_info(principal_grants)`)

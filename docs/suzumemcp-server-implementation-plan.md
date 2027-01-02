@@ -670,6 +670,7 @@ CREATE TABLE nodes (
 CREATE TABLE node_keys (
   node_id    TEXT NOT NULL REFERENCES nodes(node_id),
   key_id     TEXT NOT NULL,                             -- 'sha256:' + hex(SPKI)
+  jkt        TEXT NOT NULL,                             -- RFC 7638 JWK thumbprint（HTTP-signature ワイヤ keyid）
   public_key BLOB NOT NULL,                             -- ECDSA P-256 SPKI
   alg        TEXT NOT NULL DEFAULT 'ecdsa-p256-sha256',
   status     TEXT NOT NULL CHECK (status IN ('active','next','retired','revoked')),
@@ -679,6 +680,9 @@ CREATE TABLE node_keys (
   PRIMARY KEY (node_id, key_id)
 );
 CREATE UNIQUE INDEX ux_node_keys_active ON node_keys(node_id) WHERE status = 'active';
+CREATE UNIQUE INDEX ux_node_keys_jkt ON node_keys(jkt);
+
+Node の HTTP 署名（`POST /pair/{id}/reveal`、`GET /pair/{id}`、`PUT /keys` の `sig1`/`sig2`、その他すべての署名付き Node リクエスト）におけるワイヤの `keyid` は、SNP `v0.2.0` SPEC §4 どおり **RFC 7638 JWK thumbprint**（base64url 無パディング、`node_keys.jkt` に格納。`device_keys.jkt` と同じ値・同じ UNIQUE 制約）と照合する。`node_keys.key_id` は従来どおり `'sha256:' + hex(SHA-256(SPKI DER))`（サーバ内部 ID・監査用）を維持し、ワイヤの `keyid` には使わない。`node_keys.jkt` は migration `0015_node_keys_jkt.sql` で追加する（既存 migration 0001〜0014 は変更しない。既存行の移行はプレリリース DB 前提で、実 thumbprint を持たない行には一意な `legacy:<rowid>` を入れて保持する）。
 
 CREATE TABLE node_e2ee (
   node_id               TEXT PRIMARY KEY REFERENCES nodes(node_id),

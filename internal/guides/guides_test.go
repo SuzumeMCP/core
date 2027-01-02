@@ -116,7 +116,7 @@ func TestNodeDocsAreQuarantinedUntilApproved(t *testing.T) {
 	if ok, err := st.PairingMarkRevealed(ctx, "pair_1", "a2V5", "nn", now); err != nil || !ok {
 		t.Fatalf("PairingMarkRevealed: ok=%v err=%v", ok, err)
 	}
-	if err := st.CreateNodeFromPairing(ctx, store.ApproveNodeParams{PairingID: "pair_1", NodeID: "node_1", Name: "node_1", KeyID: "kid_1", PublicKeySPKI: []byte{0x04, 0x01}, ApprovedBy: "owner", Now: now}); err != nil {
+	if err := st.CreateNodeFromPairing(ctx, store.ApproveNodeParams{PairingID: "pair_1", NodeID: "node_1", Name: "node_1", KeyID: "kid_1", JKT: "jkt_1", PublicKeySPKI: []byte{0x04, 0x01}, ApprovedBy: "owner", Now: now}); err != nil {
 		t.Fatalf("CreateNodeFromPairing: %v", err)
 	}
 	content := "# Node usage\nSecret instructions from the node."

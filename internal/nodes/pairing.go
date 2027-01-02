@@ -318,10 +318,20 @@ func (s *Service) Reveal(ctx context.Context, pairingID string, nodeKey svcrypto
 	if serr != nil {
 		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
 	}
-	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A);
+	// node_keys.jkt = RFC 7638 JWK thumbprint (HTTP-signature wire keyid).
 	keyID := svcrypto.KeyIDFromSPKI(spki)
+	jkt, jerr := nodeKey.Thumbprint()
+	if jerr != nil {
+		return npErr("NP_TRN101", "node_key is not a valid P-256 JWK")
+	}
 	// A key already bound to any node_id (including a revoked one) is refused.
 	if bound, berr := s.st.NodeKeyExists(ctx, keyID); berr != nil {
+		return npErr("NP_SYS803", "node key lookup failed")
+	} else if bound {
+		return npErr("NP_TRN107", "node_key is already bound to another node")
+	}
+	if bound, berr := s.st.NodeKeyExistsByJKT(ctx, jkt); berr != nil {
 		return npErr("NP_SYS803", "node key lookup failed")
 	} else if bound {
 		return npErr("NP_TRN107", "node_key is already bound to another node")
@@ -411,8 +421,13 @@ func (s *Service) Approve(ctx context.Context, pairingID, code, decidedBy string
 		}
 		return nil, npErr("NP_AUT205", "confirmation code does not match the pairing")
 	}
-	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
+	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A);
+	// node_keys.jkt = RFC 7638 JWK thumbprint (HTTP-signature wire keyid).
 	keyID := svcrypto.KeyIDFromSPKI(spki)
+	jkt, jerr := nodeJWK.Thumbprint()
+	if jerr != nil {
+		return nil, npErr("NP_SYS803", "stored pairing node_key is invalid")
+	}
 	nodeID, gerr := s.gen.New(platform.PrefixNode)
 	if gerr != nil {
 		return nil, npErr("NP_SYS803", "cannot generate node id")
@@ -430,7 +445,7 @@ func (s *Service) Approve(ctx context.Context, pairingID, code, decidedBy string
 	err := s.st.CreateNodeFromPairing(ctx, store.ApproveNodeParams{
 		PairingID: pairingID, NodeID: nodeID, Name: name, Platform: p.Platform,
 		SoftwareJSON: softwareJSON, Host: p.Host, TagsJSON: p.TagsJSON,
-		KeyID: keyID, PublicKeySPKI: spki, ApprovedBy: decidedBy, Now: now,
+		KeyID: keyID, JKT: jkt, PublicKeySPKI: spki, ApprovedBy: decidedBy, Now: now,
 	})
 	if err != nil {
 		if isConflict(err) {

@@ -271,14 +271,15 @@ func (s *Service) SupportedProtocolVersions() []string { return []string{Support
 // now returns the current time.
 func (s *Service) now() time.Time { return s.clock.Now().UTC() }
 
-// LookupNodeKey resolves an HTTP-signature keyid to the Node's active P-256
-// public key. Unknown key ids return (nil, nil) so the caller answers 401
-// NP_AUT201; revoked nodes/keys return NP_AUT201.
+// LookupNodeKey resolves an HTTP-signature keyid (the RFC 7638 JWK thumbprint
+// of the node_key, node_keys.jkt) to the Node's active P-256 public key.
+// Unknown key ids return (nil, nil) so the caller answers 401 NP_AUT201;
+// revoked nodes/keys return NP_AUT201.
 func (s *Service) LookupNodeKey(ctx context.Context, keyID string) (*ecdsa.PublicKey, *errors.Error) {
 	if strings.TrimSpace(keyID) == "" {
 		return nil, nil
 	}
-	ref, err := s.st.NodeKeyByKeyID(ctx, keyID)
+	ref, err := s.st.NodeKeyByJKT(ctx, keyID)
 	if err != nil {
 		if store.IsKind(err, store.KindNotFound) {
 			return nil, nil
@@ -323,7 +324,11 @@ func (s *Service) PairingKey(ctx context.Context, pairingID, keyID string) (*ecd
 	if perr != nil {
 		return nil, npErr("NP_AUT201", "pairing node_key is invalid")
 	}
-	wantID := svcrypto.KeyIDFromSPKI(spki)
+	// The wire keyid is the RFC 7638 JWK thumbprint of node_key (§4).
+	wantID, terr := svcrypto.JWKThumbprintP256(pub)
+	if terr != nil {
+		return nil, npErr("NP_AUT201", "pairing node_key is invalid")
+	}
 	if wantID != keyID {
 		return nil, npErr("NP_AUT201", "signature keyid is not the pairing node_key")
 	}

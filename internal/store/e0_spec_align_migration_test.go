@@ -61,8 +61,8 @@ func TestE0SpecAlignMigration0013(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade to latest: %v", err)
 	}
-	if res.PreviousVersion != 12 || res.CurrentVersion != 14 || len(res.Applied) != 2 ||
-		res.Applied[0].Name != "e0_spec_align" || res.Applied[1].Name != "reauth_key_binding" {
+	if res.PreviousVersion != 12 || res.CurrentVersion != 15 || len(res.Applied) != 3 ||
+		res.Applied[0].Name != "e0_spec_align" || res.Applied[1].Name != "reauth_key_binding" || res.Applied[2].Name != "node_keys_jkt" {
 		t.Fatalf("upgrade result = %+v", res)
 	}
 	if tableExists(t, st, "mcp_idempotency") {

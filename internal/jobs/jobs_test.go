@@ -99,7 +99,7 @@ func (e *testEnv) seedNode(id string) {
 	}
 	spki := make([]byte, 91)
 	spki[0] = 0x30
-	if err := e.st.CreateNodeFromPairing(ctx, store.ApproveNodeParams{PairingID: "pair_" + id, NodeID: id, Name: id, Platform: "windows/amd64", KeyID: "kid_" + id, PublicKeySPKI: spki, ApprovedBy: "owner", Now: now}); err != nil {
+	if err := e.st.CreateNodeFromPairing(ctx, store.ApproveNodeParams{PairingID: "pair_" + id, NodeID: id, Name: id, Platform: "windows/amd64", KeyID: "kid_" + id, JKT: "jkt_" + id, PublicKeySPKI: spki, ApprovedBy: "owner", Now: now}); err != nil {
 		e.t.Fatalf("CreateNodeFromPairing: %v", err)
 	}
 	ops, err := snp.LoadOfficialOperations()

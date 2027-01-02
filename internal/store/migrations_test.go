@@ -130,10 +130,10 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 0 || res.CurrentVersion != 14 {
-		t.Errorf("versions = %d -> %d, want 0 -> 14", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 0 || res.CurrentVersion != 15 {
+		t.Errorf("versions = %d -> %d, want 0 -> 15", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 14 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
+	if len(res.Applied) != 15 || res.Applied[0].Version != 1 || res.Applied[0].Name != "init" ||
 		res.Applied[1].Version != 2 || res.Applied[1].Name != "oauth" ||
 		res.Applied[2].Version != 3 || res.Applied[2].Name != "console_auth" ||
 		res.Applied[3].Version != 4 || res.Applied[3].Name != "console_oauth_admin" ||
@@ -146,8 +146,9 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 		res.Applied[10].Version != 11 || res.Applied[10].Name != "mcp_idempotency" ||
 		res.Applied[11].Version != 12 || res.Applied[11].Name != "snp_server_p256_key" ||
 		res.Applied[12].Version != 13 || res.Applied[12].Name != "e0_spec_align" ||
-		res.Applied[13].Version != 14 || res.Applied[13].Name != "reauth_key_binding" {
-		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin} {5 snp_nodes} {6 authz_manifest} {7 jobs} {8 files} {9 board_events} {10 dav_app_passwords} {11 mcp_idempotency} {12 snp_server_p256_key} {13 e0_spec_align} {14 reauth_key_binding}]", res.Applied)
+		res.Applied[13].Version != 14 || res.Applied[13].Name != "reauth_key_binding" ||
+		res.Applied[14].Version != 15 || res.Applied[14].Name != "node_keys_jkt" {
+		t.Errorf("applied = %+v, want [{1 init} {2 oauth} {3 console_auth} {4 console_oauth_admin} {5 snp_nodes} {6 authz_manifest} {7 jobs} {8 files} {9 board_events} {10 dav_app_passwords} {11 mcp_idempotency} {12 snp_server_p256_key} {13 e0_spec_align} {14 reauth_key_binding} {15 node_keys_jkt}]", res.Applied)
 	}
 	if res.BackupPath != "" {
 		t.Errorf("fresh database should not be backed up, got %q", res.BackupPath)
@@ -202,8 +203,8 @@ func TestMigrateEmptyDatabaseToLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 14 || again.CurrentVersion != 14 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 14", again)
+	if again.PreviousVersion != 15 || again.CurrentVersion != 15 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 15", again)
 	}
 	// 0012 drops the legacy snp_server_keys table: the final applied schema
 	// never contains it.

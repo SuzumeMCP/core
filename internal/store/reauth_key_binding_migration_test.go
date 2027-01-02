@@ -33,8 +33,8 @@ func TestReauthKeyBindingMigration0014(t *testing.T) {
 
 	// Upgrade path: a v13 database with an existing Cookie-bound reauth token.
 	st := openMigratedStore(t)
-	if got := schemaVersion(t, st); got != 14 {
-		t.Fatalf("fresh schema version = %d, want 14", got)
+	if got := schemaVersion(t, st); got != 15 {
+		t.Fatalf("fresh schema version = %d, want 15", got)
 	}
 	hasKeyID := false
 	rows, err := st.read.Query(`PRAGMA table_info(reauth_tokens)`)
@@ -85,7 +85,7 @@ func TestReauthKeyBindingMigration0014(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade to latest: %v", err)
 	}
-	if res.PreviousVersion != 13 || res.CurrentVersion != 14 || len(res.Applied) != 1 || res.Applied[0].Name != "reauth_key_binding" {
+	if res.PreviousVersion != 13 || res.CurrentVersion != 15 || len(res.Applied) != 2 || res.Applied[0].Name != "reauth_key_binding" || res.Applied[1].Name != "node_keys_jkt" {
 		t.Fatalf("upgrade result = %+v", res)
 	}
 	old, err := st2.GetReauthTokenByHash(ctx, "tok_hash")

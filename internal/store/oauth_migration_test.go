@@ -74,10 +74,10 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if res.PreviousVersion != 1 || res.CurrentVersion != 14 {
-		t.Errorf("versions = %d -> %d, want 1 -> 14", res.PreviousVersion, res.CurrentVersion)
+	if res.PreviousVersion != 1 || res.CurrentVersion != 15 {
+		t.Errorf("versions = %d -> %d, want 1 -> 15", res.PreviousVersion, res.CurrentVersion)
 	}
-	if len(res.Applied) != 13 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
+	if len(res.Applied) != 14 || res.Applied[0].Version != 2 || res.Applied[0].Name != "oauth" ||
 		res.Applied[1].Version != 3 || res.Applied[1].Name != "console_auth" ||
 		res.Applied[2].Version != 4 || res.Applied[2].Name != "console_oauth_admin" ||
 		res.Applied[3].Version != 5 || res.Applied[3].Name != "snp_nodes" ||
@@ -89,8 +89,9 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 		res.Applied[9].Version != 11 || res.Applied[9].Name != "mcp_idempotency" ||
 		res.Applied[10].Version != 12 || res.Applied[10].Name != "snp_server_p256_key" ||
 		res.Applied[11].Version != 13 || res.Applied[11].Name != "e0_spec_align" ||
-		res.Applied[12].Version != 14 || res.Applied[12].Name != "reauth_key_binding" {
-		t.Errorf("applied = %+v, want v2..v14 (oauth, console_auth, console_oauth_admin, snp_nodes, authz_manifest, jobs, files, board_events, dav_app_passwords, mcp_idempotency, snp_server_p256_key, e0_spec_align, reauth_key_binding)", res.Applied)
+		res.Applied[12].Version != 14 || res.Applied[12].Name != "reauth_key_binding" ||
+		res.Applied[13].Version != 15 || res.Applied[13].Name != "node_keys_jkt" {
+		t.Errorf("applied = %+v, want v2..v15 (oauth, console_auth, console_oauth_admin, snp_nodes, authz_manifest, jobs, files, board_events, dav_app_passwords, mcp_idempotency, snp_server_p256_key, e0_spec_align, reauth_key_binding, node_keys_jkt)", res.Applied)
 	}
 	if res.BackupPath == "" {
 		t.Errorf("upgrade of an existing database must write a pre-migration backup")
@@ -113,8 +114,8 @@ func TestOAuthMigrationUpgradeFromV1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
-	if again.PreviousVersion != 14 || again.CurrentVersion != 14 || len(again.Applied) != 0 || again.BackupPath != "" {
-		t.Errorf("second Migrate = %+v, want no-op at version 14", again)
+	if again.PreviousVersion != 15 || again.CurrentVersion != 15 || len(again.Applied) != 0 || again.BackupPath != "" {
+		t.Errorf("second Migrate = %+v, want no-op at version 15", again)
 	}
 }
 

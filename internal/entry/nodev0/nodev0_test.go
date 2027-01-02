@@ -97,7 +97,7 @@ func newTestEnvOpts(t *testing.T, mutate func(*nodes.Options), receiveTimeout ti
 }
 
 // nodeKeyID is node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER))
-// (plan §2.3.4, Q4 A).
+// (plan §2.3.4, Q4 A): the internal database key id, never the wire keyid.
 func nodeKeyID(t *testing.T, jwk svcrypto.JWK) string {
 	t.Helper()
 	pub, err := jwk.PublicKey()
@@ -109,6 +109,17 @@ func nodeKeyID(t *testing.T, jwk svcrypto.JWK) string {
 		t.Fatal(err)
 	}
 	return svcrypto.KeyIDFromSPKI(spki)
+}
+
+// nodeWireKeyID is the SNP v0.2.0 HTTP-signature wire keyid of jwk: its
+// RFC 7638 JWK thumbprint (node_keys.jkt).
+func nodeWireKeyID(t *testing.T, jwk svcrypto.JWK) string {
+	t.Helper()
+	thumb, err := jwk.Thumbprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return thumb
 }
 
 type nodeIdent struct {
@@ -149,7 +160,7 @@ func (e *testEnv) approvedNode(name string) nodeIdent {
 	if ae != nil {
 		e.t.Fatalf("Approve: %v", ae)
 	}
-	keyID := nodeKeyID(e.t, jwk)
+	keyID := nodeWireKeyID(e.t, jwk)
 	return nodeIdent{nodeID: res.NodeID, priv: priv, jwk: jwk, keyID: keyID}
 }
 
@@ -290,8 +301,24 @@ func TestPairFlowOverHTTP(t *testing.T) {
 		t.Errorf("201 Content-Digest missing or wrong")
 	}
 
+	// The wire keyid is the RFC 7638 thumbprint; the sha256:hex(SPKI) key id
+	// is rejected as an unknown keyid on reveal and on signed requests.
+	nodeIDKeyID := nodeWireKeyID(t, nodeJWK)
+	spkiKeyID := nodeKeyID(t, nodeJWK)
+	if nodeIDKeyID == spkiKeyID || strings.HasPrefix(nodeIDKeyID, "sha256:") {
+		t.Fatalf("wire keyid %q is not an RFC 7638 thumbprint distinct from the SPKI key id", nodeIDKeyID)
+	}
+	revealBody, _ := json.Marshal(map[string]any{"node_key": nodeJWK, "node_nonce": nodeNonce})
+	req = env.newReq(http.MethodPost, "/node/v0/pair/"+pairResp.PairingID+"/reveal", revealBody)
+	req.Header.Set("Content-Type", "application/json")
+	env.sign(req, revealBody, "sig1", spkiKeyID, nodePriv, nonce(t))
+	resp, body = env.do(req)
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+		t.Fatalf("reveal signed with sha256 SPKI keyid = %d %s, want 401 NP_AUT201", resp.StatusCode, body)
+	}
+	env.verifyResp(resp, body, req, nil)
+
 	// GET /pair/{id} before reveal (signed with the new node_key) -> 401 AUT201.
-	nodeIDKeyID := nodeKeyID(t, nodeJWK)
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
 	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
@@ -300,8 +327,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	}
 	env.verifyResp(resp, body, req, nil)
 
-	// POST /pair/{id}/reveal signed with the new node_key -> 204.
-	revealBody, _ := json.Marshal(map[string]any{"node_key": nodeJWK, "node_nonce": nodeNonce})
+	// POST /pair/{id}/reveal signed with the RFC 7638 thumbprint -> 204.
 	req = env.newReq(http.MethodPost, "/node/v0/pair/"+pairResp.PairingID+"/reveal", revealBody)
 	req.Header.Set("Content-Type", "application/json")
 	env.sign(req, revealBody, "sig1", nodeIDKeyID, nodePriv, nonce(t))
@@ -314,7 +340,15 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	}
 	env.verifyResp(resp, body, req, nil)
 
-	// GET /pair/{id} -> pending.
+	// After reveal, GET /pair/{id} with the sha256 SPKI key id -> 401 AUT201,
+	// and with the RFC 7638 thumbprint -> 200 pending.
+	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
+	env.sign(req, nil, "sig1", spkiKeyID, nodePriv, nonce(t))
+	resp, body = env.do(req)
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+		t.Fatalf("GET pair with sha256 SPKI keyid = %d %s, want 401 NP_AUT201", resp.StatusCode, body)
+	}
+	env.verifyResp(resp, body, req, nil)
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
 	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
@@ -490,13 +524,22 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 	// Unknown keyid -> 401 NP_AUT201.
 	otherPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	otherJWK, _ := svcrypto.JWKFromP256(&otherPriv.PublicKey)
-	otherID := nodeKeyID(t, otherJWK)
+	otherID := nodeWireKeyID(t, otherJWK)
 	req = env.newReq(http.MethodPost, "/node/v0/ping", pingBody)
 	env.sign(req, pingBody, "sig1", otherID, otherPriv, nonce(t))
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
 		t.Errorf("unknown key -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
+
+	// The node's own sha256:hex(SPKI) key id is not a valid wire keyid -> 401 NP_AUT201.
+	req = env.newReq(http.MethodPost, "/node/v0/ping", pingBody)
+	env.sign(req, pingBody, "sig1", nodeKeyID(t, n.jwk), n.priv, nonce(t))
+	resp, body = env.do(req)
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+		t.Errorf("ping with sha256 SPKI keyid -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
+	}
+	env.verifyResp(resp, body, req, nil)
 
 	// Unsupported Node-Protocol -> 426 NP_TRN105.
 	req = env.newReq(http.MethodPost, "/node/v0/ping", pingBody)
@@ -545,10 +588,19 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	}
 	env.verifyResp(resp, body, req, nil)
 
-	// Build PUT /keys with dual signatures sig1 (old) and sig2 (new).
+	// GET /keys with the sha256:hex(SPKI) key id fails -> 401 NP_AUT201.
+	req = env.newReq(http.MethodGet, "/node/v0/keys", nil)
+	env.sign(req, nil, "sig1", nodeKeyID(t, n.jwk), n.priv, nonce(t))
+	resp, body = env.do(req)
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+		t.Errorf("GET /keys with sha256 SPKI keyid -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
+	}
+
+	// Build PUT /keys with dual signatures sig1 (old) and sig2 (new); the wire
+	// keyid of each signature is the RFC 7638 thumbprint of that node_key.
 	newPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	newJWK, _ := svcrypto.JWKFromP256(&newPriv.PublicKey)
-	newID := nodeKeyID(t, newJWK)
+	newID := nodeWireKeyID(t, newJWK)
 	putBody, _ := json.Marshal(map[string]any{"node_key": newJWK})
 	makeDual := func(sig1KeyID string, sig1Priv *ecdsa.PrivateKey, sig2KeyID string, sig2Priv *ecdsa.PrivateKey) (*http.Request, *snp.ResponseBinding) {
 		r := env.newReq(http.MethodPut, "/node/v0/keys", putBody)
@@ -570,6 +622,19 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	resp, body = env.do(req)
 	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT202" {
 		t.Errorf("sig2 wrong key -> %d %s, want 401 NP_AUT202", resp.StatusCode, body)
+	}
+	// sig1 using the sha256:hex(SPKI) key id of the old key -> 401 NP_AUT201.
+	req, _ = makeDual(nodeKeyID(t, n.jwk), n.priv, newID, newPriv)
+	resp, body = env.do(req)
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+		t.Errorf("PUT /keys sig1 with sha256 SPKI keyid -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
+	}
+	// sig2 keyid must be the RFC 7638 thumbprint of the new node_key; the
+	// sha256:hex(SPKI) key id of the new key -> 401 NP_AUT202.
+	req, _ = makeDual(n.keyID, n.priv, nodeKeyID(t, newJWK), newPriv)
+	resp, body = env.do(req)
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT202" {
+		t.Errorf("PUT /keys sig2 with sha256 SPKI keyid -> %d %s, want 401 NP_AUT202", resp.StatusCode, body)
 	}
 	// Identical new key -> 409 NP_TRN107.
 	sameJWK := n.jwk
