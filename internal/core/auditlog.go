@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SuzumeMCP/server/internal/audit"
+	"github.com/SuzumeMCP/server/internal/consoleauth"
 	"github.com/SuzumeMCP/server/internal/errors"
 	"github.com/SuzumeMCP/server/internal/store"
 )
@@ -432,6 +433,9 @@ func (a *App) ReviewActivity(ctx context.Context, actor Actor, rawID string, in 
 	detail := map[string]any{"decision": decision, "activity_action": rec.Action}
 	if note != "" {
 		detail["note"] = note
+	}
+	if actor.AuthMethod != "" {
+		detail = consoleauth.WithAuditIdentity(detail, actor.AuthMethod, actor.KeyID)
 	}
 	if _, err := a.auditor.Record(ctx, a.consoleauth.AuditAppender(), audit.Entry{
 		ActorType: audit.ActorOwner, ActorID: actor.ID, Action: audit.ActionActivityReviewed,

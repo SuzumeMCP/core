@@ -59,6 +59,11 @@ const (
 	AuthMethodDeviceKeyRFC9421 = "device_key_rfc9421"
 )
 
+// AuditAuthMethodSessionCookie is the audit_logs detail auth_method value for
+// every Cookie session (both cookie_webauthn and cookie_totp). The per-request
+// device-key methods are recorded as device_key_rfc9421 / device_key_dpop.
+const AuditAuthMethodSessionCookie = "session_cookie"
+
 // Challenge purposes (console_challenges.purpose CHECK).
 const (
 	PurposeWebAuthnLogin    = "webauthn_login"
@@ -468,10 +473,16 @@ type LoginResult struct {
 }
 
 // SessionInfo is the authenticated session attached to a request.
+//
+// For a Cookie session ID is the console_sessions.id. For per-request
+// device-key authentication (RFC 9421 / DPoP) no session is fabricated: ID is
+// empty, AuthMethod is device_key_rfc9421 / device_key_dpop and KeyID holds
+// the authenticating device key's key_id (device_keys.key_id).
 type SessionInfo struct {
 	ID            string
 	PrincipalID   string
 	AuthMethod    string
+	KeyID         string
 	CSRFTokenHash string
 	UAHash        string
 	IPHash        string
@@ -479,6 +490,57 @@ type SessionInfo struct {
 	LastSeenAt    int64
 	IdleExpiresAt int64
 	MaxExpiresAt  int64
+}
+
+// IsDeviceKey reports whether the request was authenticated per request with a
+// device key (RFC 9421 or DPoP) instead of a Cookie session.
+func (sess *SessionInfo) IsDeviceKey() bool {
+	if sess == nil {
+		return false
+	}
+	return sess.AuthMethod == AuthMethodDeviceKeyRFC9421 || sess.AuthMethod == AuthMethodDeviceKeyDPoP
+}
+
+// AuditAuthMethod returns the audit_logs detail auth_method value of the
+// session: session_cookie for a Cookie session, device_key_rfc9421 or
+// device_key_dpop for per-request device-key authentication.
+func (sess *SessionInfo) AuditAuthMethod() string {
+	if sess == nil {
+		return ""
+	}
+	if sess.IsDeviceKey() {
+		return sess.AuthMethod
+	}
+	if sess.ID != "" || sess.AuthMethod == AuthMethodCookieWebAuthn || sess.AuthMethod == AuthMethodCookieTOTP {
+		return AuditAuthMethodSessionCookie
+	}
+	return sess.AuthMethod
+}
+
+// WithAuditIdentity returns a copy of detail carrying the Console
+// authentication identity required in audit_logs.detail_json: auth_method is
+// always set and, for per-request device-key authentication, key_id is the
+// authenticating device key's key_id (device_keys.key_id). When detail
+// already carries a different "key_id" (a device key being registered), that
+// target value is preserved under "target_key_id". The input map is never
+// mutated, so callers can share a detail literal across requests.
+func WithAuditIdentity(detail map[string]any, authMethod, keyID string) map[string]any {
+	out := make(map[string]any, len(detail)+2)
+	for k, v := range detail {
+		out[k] = v
+	}
+	if authMethod != "" {
+		out["auth_method"] = authMethod
+	}
+	if keyID != "" {
+		if prev, ok := out["key_id"]; ok && prev != keyID {
+			if _, hasTarget := out["target_key_id"]; !hasTarget {
+				out["target_key_id"] = prev
+			}
+		}
+		out["key_id"] = keyID
+	}
+	return out
 }
 
 // createSession inserts a new console session and builds the LoginResult.
@@ -655,10 +717,15 @@ func (s *Service) ValidateUnsafeRequest(sess *SessionInfo, r *http.Request) *Fau
 	return fault("CO_AUT203", "Origin does not match the Console origin")
 }
 
-// Logout revokes the session and is idempotent.
+// Logout revokes the session and is idempotent. A per-request device-key
+// authentication has no session row (ID is empty): there is nothing to revoke,
+// so logout is a successful no-op for it.
 func (s *Service) Logout(ctx context.Context, sess *SessionInfo) *Fault {
 	if sess == nil {
 		return fault("CO_AUT205", "console session required")
+	}
+	if sess.ID == "" {
+		return nil
 	}
 	if err := s.st.RevokeConsoleSession(ctx, sess.ID, "logout", s.nowUnix()); err != nil {
 		return internalFault("session revocation failed")

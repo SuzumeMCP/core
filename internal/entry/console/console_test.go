@@ -812,7 +812,7 @@ func TestReauthHTTPAndRequireReauthMiddleware(t *testing.T) {
 		next := e.svc.RequireReauth(scope, target)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteJSON(w, http.StatusOK, map[string]any{"probe": target})
 		}))
-		return h.withSession(func(w http.ResponseWriter, r *http.Request, _ *consoleauth.SessionInfo) {
+		return h.withAuth(func(w http.ResponseWriter, r *http.Request, _ *consoleauth.SessionInfo) {
 			next.ServeHTTP(w, r)
 		})
 	}

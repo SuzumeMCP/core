@@ -229,8 +229,11 @@ func (s *Service) RegisterDeviceKey(ctx context.Context, sess *SessionInfo, labe
 
 // auditDeviceKey appends one device-key registration audit row. Accepted
 // registrations use console.device_key.registered; rejected or failed attempts
-// use console.device_key.denied. An audit write failure is logged but never
-// masks the registration outcome.
+// use console.device_key.denied. Detail always carries the authentication
+// identity (auth_method and, for a per-request device key, key_id of the
+// authenticating key; the newly registered key's id is then kept under
+// target_key_id). An audit write failure is logged but never masks the
+// registration outcome.
 func (s *Service) auditDeviceKey(ctx context.Context, sess *SessionInfo, outcome, targetID string, detail map[string]any) {
 	rec := s.auditor
 	if rec == nil {
@@ -241,6 +244,7 @@ func (s *Service) auditDeviceKey(ctx context.Context, sess *SessionInfo, outcome
 		action = audit.ActionConsoleDeviceKeyDenied
 	}
 	meta := auditMetaFromContext(ctx)
+	detail = WithAuditIdentity(detail, sess.AuditAuthMethod(), sess.KeyID)
 	if _, err := rec.Record(ctx, s.st, audit.Entry{
 		ActorType:  audit.ActorOwner,
 		ActorID:    sess.PrincipalID,

@@ -279,103 +279,103 @@ func componentValue(name string, r *http.Request, body []byte) (string, bool) {
 	}
 }
 
-// LoginDeviceKeyRFC9421 authenticates a Console administrator with a
-// registered P-256 device key using an RFC 9421 HTTP Message Signature:
-// ecdsa-p256-sha256 only, tag "suzume-console" only (the SNP "suzume-node" tag
-// and Ed25519 keys are rejected), raw r||s 64-byte signatures only (DER is
-// rejected), mandatory @method/@authority/@path (+@query when present,
-// +content-digest when a body is present), created ±60 s and a single-use
-// nonce of at least 16 bytes. Every failure is 401 CO_AUT207.
-func (s *Service) LoginDeviceKeyRFC9421(ctx context.Context, r *http.Request, body []byte) (*LoginResult, *Fault) {
+// verifyDeviceKeyRFC9421 verifies the RFC 9421 device-key signature on r over
+// body and returns the authenticating device key and its principal. It is the
+// shared verification for LoginDeviceKeyRFC9421 (session login) and
+// AuthenticateDeviceKeyRFC9421 (per-request authentication).
+func (s *Service) verifyDeviceKeyRFC9421(ctx context.Context, r *http.Request, body []byte) (store.DeviceKey, store.Principal, *Fault) {
 	inputHeader := r.Header.Get(signatureInputHeader)
 	sigHeader := r.Header.Get(signatureHeader)
 	if inputHeader == "" || sigHeader == "" {
-		return nil, fault("CO_AUT207", "Signature-Input and Signature headers are required")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "Signature-Input and Signature headers are required")
 	}
 	label, compsText, paramsText, comps, params, ok := parseSignatureInput(inputHeader)
 	if !ok {
-		return nil, fault("CO_AUT207", "Signature-Input is malformed")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "Signature-Input is malformed")
 	}
 	sig, ok := parseSignatureValue(sigHeader, label)
 	if !ok {
-		return nil, fault("CO_AUT207", "Signature is missing or malformed")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "Signature is missing or malformed")
 	}
 	// Raw r||s 64 bytes only: any DER-encoded signature has a different length.
 	if len(sig) != 64 {
-		return nil, fault("CO_AUT207", "signature must be raw r||s (64 bytes); DER is rejected")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature must be raw r||s (64 bytes); DER is rejected")
 	}
 
 	alg := params["alg"]
 	if alg != AlgDeviceRFC9421 {
-		return nil, fault("CO_AUT207", "signature alg must be ecdsa-p256-sha256")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature alg must be ecdsa-p256-sha256")
 	}
 	tag := params["tag"]
 	if tag != RFC9421TagConsole {
-		return nil, fault("CO_AUT207", "signature tag must be suzume-console")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature tag must be suzume-console")
 	}
 	keyID := params["keyid"]
 	if keyID == "" {
-		return nil, fault("CO_AUT207", "signature keyid is required")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature keyid is required")
 	}
 	nonce := params["nonce"]
 	if len(nonce) < 16 || len(nonce) > 512 {
-		return nil, fault("CO_AUT207", "signature nonce must be at least 16 bytes")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature nonce must be at least 16 bytes")
 	}
 	createdRaw := params["created"]
 	created, cerr := strconv.ParseInt(createdRaw, 10, 64)
 	if cerr != nil || createdRaw == "" {
-		return nil, fault("CO_AUT207", "signature created is required")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature created is required")
 	}
 	now := s.nowUnix()
 	if created < now-httpSigClockSkewSec || created > now+httpSigClockSkewSec {
-		return nil, fault("CO_AUT207", "signature created is outside the allowed ±60 seconds")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature created is outside the allowed ±60 seconds")
 	}
 
 	// Mandatory covered components.
 	covered := map[string]bool{}
 	for _, c := range comps {
 		if !signatureCoveredAllowed[c] {
-			return nil, fault("CO_AUT207", "unsupported covered component")
+			return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "unsupported covered component")
 		}
 		if covered[c] {
-			return nil, fault("CO_AUT207", "duplicate covered component")
+			return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "duplicate covered component")
 		}
 		covered[c] = true
 	}
 	if !covered["@method"] || !covered["@authority"] || !covered["@path"] {
-		return nil, fault("CO_AUT207", "@method, @authority and @path must be covered")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "@method, @authority and @path must be covered")
 	}
 	if r.URL.RawQuery != "" && !covered["@query"] {
-		return nil, fault("CO_AUT207", "@query must be covered when the request has a query")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "@query must be covered when the request has a query")
+	}
+	if strings.TrimSpace(r.Header.Get("Authorization")) != "" && !covered["authorization"] {
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "authorization must be covered when an Authorization header is present")
 	}
 	if len(body) > 0 {
 		if !covered["content-digest"] {
-			return nil, fault("CO_AUT207", "content-digest must be covered when a body is present")
+			return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "content-digest must be covered when a body is present")
 		}
 		if !verifyContentDigest(r.Header.Get(contentDigestHeader), body) {
-			return nil, fault("CO_AUT207", "Content-Digest does not match the request body")
+			return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "Content-Digest does not match the request body")
 		}
 	}
 
 	key, kerr := s.st.GetDeviceKeyByKeyID(ctx, keyID)
 	if kerr != nil {
 		if store.IsKind(kerr, store.KindNotFound) {
-			return nil, fault("CO_AUT207", "device key is not registered")
+			return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "device key is not registered")
 		}
-		return nil, internalFault("device key lookup failed")
+		return store.DeviceKey{}, store.Principal{}, internalFault("device key lookup failed")
 	}
 	if key.Status != "active" || key.Alg != AlgDeviceRFC9421 {
-		return nil, fault("CO_AUT207", "device key is not active or not an ecdsa-p256-sha256 key")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "device key is not active or not an ecdsa-p256-sha256 key")
 	}
 	pub, pok := p256PublicKeyFromSPKI(key.PublicKey)
 	if !pok {
 		// Ed25519 and every non-P-256 key are refused for device signatures.
-		return nil, fault("CO_AUT207", "device key must be an ECDSA P-256 key")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "device key must be an ECDSA P-256 key")
 	}
 
 	bucket := lockoutBucket(authKindLogin, key.AdminPrincipalID, s.ipHash(r))
 	if f := s.checkLockout(ctx, authKindLogin, bucket); f != nil {
-		return nil, f
+		return store.DeviceKey{}, store.Principal{}, f
 	}
 
 	// Rebuild the RFC 9421 signature base byte for byte.
@@ -384,7 +384,7 @@ func (s *Service) LoginDeviceKeyRFC9421(ctx context.Context, r *http.Request, bo
 		val, vok := componentValue(name, r, body)
 		if !vok {
 			s.recordFailure(ctx, authKindLogin, bucket)
-			return nil, fault("CO_AUT207", "covered component has no value")
+			return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "covered component has no value")
 		}
 		base.WriteString(`"` + name + `": ` + val + "\n")
 	}
@@ -394,31 +394,78 @@ func (s *Service) LoginDeviceKeyRFC9421(ctx context.Context, r *http.Request, bo
 	ss := new(big.Int).SetBytes(sig[32:])
 	if !ecdsa.Verify(pub, digest[:], rr, ss) {
 		s.recordFailure(ctx, authKindLogin, bucket)
-		return nil, fault("CO_AUT207", "HTTP signature verification failed")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "HTTP signature verification failed")
 	}
 
 	// Single-use nonce (≥16 bytes) and single-use app-supplied keyid replay
 	// window. The nonce is recorded under the key id.
 	fresh, uerr := s.st.UseNonce(ctx, "http_sig_nonce", keyID, sha256Hex(nonce), now, now+2*httpSigClockSkewSec)
 	if uerr != nil {
-		return nil, internalFault("signature nonce cache write failed")
+		return store.DeviceKey{}, store.Principal{}, internalFault("signature nonce cache write failed")
 	}
 	if !fresh {
 		s.recordFailure(ctx, authKindLogin, bucket)
-		return nil, fault("CO_AUT207", "signature nonce was already used")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "signature nonce was already used")
 	}
 
 	p, perr := s.st.GetPrincipal(ctx, key.AdminPrincipalID)
 	if perr != nil || p.Status != "active" || !p.IsConsoleAdmin || p.Kind != "owner" {
-		return nil, fault("CO_AUT207", "device key principal is not an active Console administrator")
+		return store.DeviceKey{}, store.Principal{}, fault("CO_AUT207", "device key principal is not an active Console administrator")
 	}
 	if terr := s.st.TouchDeviceKey(ctx, key.ID, now); terr != nil {
-		return nil, internalFault("device key touch failed")
+		return store.DeviceKey{}, store.Principal{}, internalFault("device key touch failed")
 	}
 	s.clearFailures(ctx, authKindLogin, bucket)
+	return key, p, nil
+}
+
+// LoginDeviceKeyRFC9421 authenticates a Console administrator with a
+// registered P-256 device key using an RFC 9421 HTTP Message Signature:
+// ecdsa-p256-sha256 only, tag "suzume-console" only (the SNP "suzume-node" tag
+// and Ed25519 keys are rejected), raw r||s 64-byte signatures only (DER is
+// rejected), mandatory @method/@authority/@path (+@query when present,
+// +content-digest when a body is present, +authorization when an Authorization
+// header is present), created ±60 s and a single-use nonce of at least 16
+// bytes. Every failure is 401 CO_AUT207.
+func (s *Service) LoginDeviceKeyRFC9421(ctx context.Context, r *http.Request, body []byte) (*LoginResult, *Fault) {
+	_, p, f := s.verifyDeviceKeyRFC9421(ctx, r, body)
+	if f != nil {
+		return nil, f
+	}
 	res, cf := s.createSession(ctx, p, AuthMethodDeviceKeyRFC9421, r)
 	if cf != nil {
 		return nil, cf
 	}
 	return res, nil
+}
+
+// AuthenticateDeviceKeyRFC9421 authenticates one Console request with a
+// registered P-256 device key using an RFC 9421 HTTP Message Signature (the
+// per-request device-key authentication for cookie-less clients). It verifies
+// exactly the same things as LoginDeviceKeyRFC9421, but fabricates no session:
+// no console_sessions row and no Set-Cookie. The returned SessionInfo has an
+// empty ID, AuthMethod device_key_rfc9421 and KeyID set to the authenticating
+// device key's key_id. Every failure is 401 CO_AUT207 (429 CO_AUT501 on
+// lockout).
+func (s *Service) AuthenticateDeviceKeyRFC9421(ctx context.Context, r *http.Request, body []byte) (*SessionInfo, *Fault) {
+	key, p, f := s.verifyDeviceKeyRFC9421(ctx, r, body)
+	if f != nil {
+		return nil, f
+	}
+	return newDeviceKeySession(key, p, AuthMethodDeviceKeyRFC9421, s.nowUnix()), nil
+}
+
+// newDeviceKeySession builds the ephemeral SessionInfo of a per-request
+// device-key authentication. No console_sessions row exists for it.
+func newDeviceKeySession(key store.DeviceKey, p store.Principal, authMethod string, now int64) *SessionInfo {
+	return &SessionInfo{
+		ID:            "",
+		PrincipalID:   p.ID,
+		AuthMethod:    authMethod,
+		KeyID:         key.KeyID,
+		CreatedAt:     now,
+		LastSeenAt:    now,
+		IdleExpiresAt: 0,
+		MaxExpiresAt:  0,
+	}
 }

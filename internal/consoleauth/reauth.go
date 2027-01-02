@@ -73,11 +73,14 @@ type ReauthResult struct {
 	TTLSec      int64  `json:"ttl_sec"`
 }
 
-// IssueReauth verifies a fresh MFA proof (TOTP or WebAuthn) for the session
-// principal and issues a short-lived reauth token (CSPRNG 256 bit, stored as a
-// SHA-256 hash). Single-use scopes require target_id and are bound to it;
-// reusable scopes allow repeated use of the same scope inside the 300 second
-// TTL. The response must be sent with Cache-Control: no-store.
+// IssueReauth verifies a fresh MFA proof (TOTP or WebAuthn — never a device-key
+// proof) for the session principal and issues a short-lived reauth token
+// (CSPRNG 256 bit, stored as a SHA-256 hash). Single-use scopes require
+// target_id and are bound to it; reusable scopes allow repeated use of the same
+// scope inside the 300 second TTL. A Cookie session binds the token to its
+// session_id; a per-request device-key authentication binds it to
+// (principal_id, key_id). The response must be sent with Cache-Control:
+// no-store.
 func (s *Service) IssueReauth(ctx context.Context, sess *SessionInfo, req ReauthRequest, r *http.Request) (*ReauthResult, *Fault) {
 	if sess == nil {
 		return nil, fault("CO_AUT205", "console session required")
@@ -136,8 +139,19 @@ func (s *Service) IssueReauth(ctx context.Context, sess *SessionInfo, req Reauth
 	expires := now + s.reauthTTLSec
 	row := store.ReauthToken{
 		ID: id, TokenHash: sha256Hex(raw), AdminPrincipalID: sess.PrincipalID,
-		SessionID: sess.ID, ActionScope: req.ActionScope, Mode: mode,
+		ActionScope: req.ActionScope, Mode: mode,
 		TargetID: req.TargetID, CreatedAt: now, ExpiresAt: expires,
+	}
+	switch {
+	case sess.ID != "":
+		// Cookie session: bound to session_id (key_id NULL).
+		row.SessionID = sess.ID
+	case sess.KeyID != "":
+		// Per-request device-key authentication: bound to (principal_id, key_id)
+		// (session_id NULL).
+		row.KeyID = sess.KeyID
+	default:
+		return nil, fault("CO_AUT205", "console session required")
 	}
 	if cerr := s.st.CreateReauthToken(ctx, row); cerr != nil {
 		return nil, internalFault("reauth token persistence failed")
@@ -225,7 +239,12 @@ func (s *Service) verifyWebAuthnForReauth(ctx context.Context, p store.Principal
 // CheckReauth validates the X-Suzume-Reauth token for (scope, targetID).
 // Single-use scopes atomically consume the token and require an exact
 // target_id match; reusable scopes allow repeated use of the same scope inside
-// the TTL and refuse a different scope. Every failure is 403 CO_AUT202.
+// the TTL and refuse a different scope. The token must belong to the same
+// principal and to the same authentication binding that issued it: a Cookie
+// session token is bound to session_id (a device-key request or another
+// session cannot use it), and a device-key token is bound to
+// (principal_id, key_id) (a Cookie session or another device key cannot use
+// it). Every failure is 403 CO_AUT202.
 func (s *Service) CheckReauth(ctx context.Context, sess *SessionInfo, token, scope, targetID string) *Fault {
 	deny := fault("CO_AUT202", "reauthentication required for this action")
 	if sess == nil || token == "" {
@@ -241,7 +260,21 @@ func (s *Service) CheckReauth(ctx context.Context, sess *SessionInfo, token, sco
 		}
 		return internalFault("reauth token lookup failed")
 	}
-	if rt.AdminPrincipalID != sess.PrincipalID || rt.SessionID != sess.ID {
+	if rt.AdminPrincipalID != sess.PrincipalID {
+		return deny
+	}
+	switch {
+	case rt.SessionID != "":
+		// Cookie-session token: only the very session that issued it.
+		if rt.KeyID != "" || sess.ID == "" || rt.SessionID != sess.ID {
+			return deny
+		}
+	case rt.KeyID != "":
+		// Device-key token: only the same principal's same device key.
+		if sess.ID != "" || sess.KeyID == "" || rt.KeyID != sess.KeyID {
+			return deny
+		}
+	default:
 		return deny
 	}
 	if rt.ActionScope != scope {

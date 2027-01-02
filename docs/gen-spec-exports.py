@@ -143,7 +143,7 @@ def go_routes(go_dir, register_rel, prefix):
             consts[name] = val
     reg = read_text(register_rel)
     routes = []
-    pat = re.compile(r"r\.HandleFunc\(http\.Method(\w+),\s*(\w+),\s*h\.(?:withSession\(h\.)?(\w+)\)?\)")
+    pat = re.compile(r"r\.HandleFunc\(http\.Method(\w+),\s*(\w+),\s*h\.(?:(?:withSession|withAuth)\(h\.)?(\w+)\)?\)")
     for m in pat.finditer(reg):
         method = m.group(1).upper()
         path = consts[m.group(2)]

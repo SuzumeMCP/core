@@ -22,8 +22,9 @@ import (
 //
 // All six routes require the Console session cookie (401 CO_AUT205 without,
 // 403 CO_AUT201 for Bearer tokens); the POST also passes the CSRF/Origin
-// check (403 CO_AUT203) inside withSession. None of these routes is in the
-// reauth-required list of §2.4, so no X-Suzume-Reauth token is required.
+// check (403 CO_AUT203) inside withAuth when it uses the Cookie session. None
+// of these routes is in the reauth-required list of §2.4, so no
+// X-Suzume-Reauth token is required.
 const (
 	PathAudit            = "/console/v0/audit"
 	PathAuditActionTypes = "/console/v0/audit/action-types"
