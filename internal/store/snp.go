@@ -207,6 +207,7 @@ type ApproveNodeParams struct {
 	Host          string
 	TagsJSON      string
 	KeyID         string // 'sha256:' + hex(sha256(SPKI DER))
+	JKT           string // RFC 7638 JWK thumbprint (HTTP-signature wire keyid)
 	PublicKeySPKI []byte
 	ApprovedBy    string
 	Now           int64
@@ -234,7 +235,7 @@ func (s *Store) CreateNodeFromPairing(ctx context.Context, p ApproveNodeParams) 
 		}
 		var bound int
 		if err := tx.q.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM node_keys WHERE key_id = ?`, p.KeyID).Scan(&bound); err != nil {
+			`SELECT COUNT(*) FROM node_keys WHERE key_id = ? OR jkt = ?`, p.KeyID, p.JKT).Scan(&bound); err != nil {
 			return convertError("count node_keys by key id", err)
 		}
 		if bound > 0 {
@@ -259,9 +260,9 @@ func (s *Store) CreateNodeFromPairing(ctx context.Context, p ApproveNodeParams) 
 			return convertError("insert nodes", err)
 		}
 		if _, err := tx.q.ExecContext(ctx,
-			`INSERT INTO node_keys (node_id, key_id, public_key, alg, status, created_at)
-			 VALUES (?, ?, ?, 'ecdsa-p256-sha256', 'active', ?)`,
-			p.NodeID, p.KeyID, p.PublicKeySPKI, p.Now); err != nil {
+			`INSERT INTO node_keys (node_id, key_id, jkt, public_key, alg, status, created_at)
+			 VALUES (?, ?, ?, ?, 'ecdsa-p256-sha256', 'active', ?)`,
+			p.NodeID, p.KeyID, p.JKT, p.PublicKeySPKI, p.Now); err != nil {
 			return convertError("insert node_keys", err)
 		}
 		if _, err := tx.q.ExecContext(ctx,
@@ -327,6 +328,7 @@ type NodeKeyRef struct {
 	NodeID       string
 	NodeName     string
 	KeyID        string
+	JKT          string
 	PublicKey    []byte
 	Alg          string
 	KeyStatus    string
@@ -343,20 +345,32 @@ func (s *Store) NodeManifestExists(ctx context.Context, nodeID string) (bool, er
 	return n > 0, nil
 }
 
-// NodeKeyByKeyID looks up a node key by its 'sha256:' + hex(sha256(SPKI DER))
-// key id across all
-// nodes (including revoked ones so the caller can answer 401 AUT201).
-// Multiple rows with the same key id cannot be created by this package; when
-// several exist the active key wins.
+// NodeKeyByKeyID looks up a node key by its internal 'sha256:' + hex(sha256(SPKI
+// DER)) key id across all nodes (including revoked ones so the caller can
+// answer 401 AUT201). The wire HTTP-signature keyid is resolved with
+// NodeKeyByJKT instead. Multiple rows with the same key id cannot be created
+// by this package; when several exist the active key wins.
 func (s *Store) NodeKeyByKeyID(ctx context.Context, keyID string) (NodeKeyRef, error) {
+	return s.nodeKeyBy(ctx, "k.key_id = ?", keyID)
+}
+
+// NodeKeyByJKT looks up a node key by its RFC 7638 JWK thumbprint (the SNP
+// v0.2.0 HTTP-signature wire keyid) across all nodes (including revoked ones
+// so the caller can answer 401 AUT201). When several rows exist the active
+// key wins.
+func (s *Store) NodeKeyByJKT(ctx context.Context, jkt string) (NodeKeyRef, error) {
+	return s.nodeKeyBy(ctx, "k.jkt = ?", jkt)
+}
+
+func (s *Store) nodeKeyBy(ctx context.Context, where, value string) (NodeKeyRef, error) {
 	row := s.read.QueryRowContext(ctx,
-		`SELECT k.node_id, n.name, k.key_id, k.public_key, k.alg, k.status, n.status, k.created_at
+		`SELECT k.node_id, n.name, k.key_id, k.jkt, k.public_key, k.alg, k.status, n.status, k.created_at
 		   FROM node_keys k JOIN nodes n ON n.node_id = k.node_id
-		  WHERE k.key_id = ?
+		  WHERE `+where+`
 		  ORDER BY CASE k.status WHEN 'active' THEN 0 WHEN 'next' THEN 1 ELSE 2 END
-		  LIMIT 1`, keyID)
+		  LIMIT 1`, value)
 	var r NodeKeyRef
-	if err := row.Scan(&r.NodeID, &r.NodeName, &r.KeyID, &r.PublicKey, &r.Alg, &r.KeyStatus, &r.NodeStatus, &r.KeyCreatedAt); err != nil {
+	if err := row.Scan(&r.NodeID, &r.NodeName, &r.KeyID, &r.JKT, &r.PublicKey, &r.Alg, &r.KeyStatus, &r.NodeStatus, &r.KeyCreatedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return NodeKeyRef{}, storeErr(KindNotFound, "node key not found")
 		}
@@ -370,6 +384,16 @@ func (s *Store) NodeKeyByKeyID(ctx context.Context, keyID string) (NodeKeyRef, e
 func (s *Store) NodeKeyExists(ctx context.Context, keyID string) (bool, error) {
 	var n int
 	if err := s.read.QueryRowContext(ctx, `SELECT COUNT(*) FROM node_keys WHERE key_id = ?`, keyID).Scan(&n); err != nil {
+		return false, convertError("count node_keys", err)
+	}
+	return n > 0, nil
+}
+
+// NodeKeyExistsByJKT reports whether the RFC 7638 thumbprint jkt is bound to
+// any node (active, next, retired or revoked).
+func (s *Store) NodeKeyExistsByJKT(ctx context.Context, jkt string) (bool, error) {
+	var n int
+	if err := s.read.QueryRowContext(ctx, `SELECT COUNT(*) FROM node_keys WHERE jkt = ?`, jkt).Scan(&n); err != nil {
 		return false, convertError("count node_keys", err)
 	}
 	return n > 0, nil
@@ -501,13 +525,14 @@ func (s *Store) NodeRevoke(ctx context.Context, nodeID, reason string, now int64
 	})
 }
 
-// NodeKeyRotate replaces the active key of nodeID with newKeyID. It fails
-// with KindConflict when newKeyID is already bound to any node (including a
-// revoked one) or when oldKeyID is not the active key of nodeID.
-func (s *Store) NodeKeyRotate(ctx context.Context, nodeID, oldKeyID, newKeyID string, newPublicSPKI []byte, now int64) error {
+// NodeKeyRotate replaces the active key of nodeID (identified on the wire by
+// its old thumbprint oldJKT) with newKeyID / newJKT. It fails with
+// KindConflict when newKeyID or newJKT is already bound to any node
+// (including a revoked one) or when oldJKT is not the active key of nodeID.
+func (s *Store) NodeKeyRotate(ctx context.Context, nodeID, oldJKT, newKeyID, newJKT string, newPublicSPKI []byte, now int64) error {
 	return s.WithImmediateTx(ctx, func(tx *Tx) error {
 		var bound int
-		if err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM node_keys WHERE key_id = ?`, newKeyID).Scan(&bound); err != nil {
+		if err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM node_keys WHERE key_id = ? OR jkt = ?`, newKeyID, newJKT).Scan(&bound); err != nil {
 			return convertError("count rotated node key", err)
 		}
 		if bound > 0 {
@@ -524,8 +549,8 @@ func (s *Store) NodeKeyRotate(ctx context.Context, nodeID, oldKeyID, newKeyID st
 			return storeErr(KindConflict, "node is revoked")
 		}
 		res, err := tx.q.ExecContext(ctx,
-			`UPDATE node_keys SET status = 'retired', rotated_at = ? WHERE node_id = ? AND key_id = ? AND status = 'active'`,
-			now, nodeID, oldKeyID)
+			`UPDATE node_keys SET status = 'retired', rotated_at = ? WHERE node_id = ? AND jkt = ? AND status = 'active'`,
+			now, nodeID, oldJKT)
 		if err != nil {
 			return convertError("retire old node key", err)
 		}
@@ -534,9 +559,9 @@ func (s *Store) NodeKeyRotate(ctx context.Context, nodeID, oldKeyID, newKeyID st
 			return storeErr(KindConflict, "old node key is not the active key")
 		}
 		if _, err := tx.q.ExecContext(ctx,
-			`INSERT INTO node_keys (node_id, key_id, public_key, alg, status, created_at)
-			 VALUES (?, ?, ?, 'ecdsa-p256-sha256', 'active', ?)`,
-			nodeID, newKeyID, newPublicSPKI, now); err != nil {
+			`INSERT INTO node_keys (node_id, key_id, jkt, public_key, alg, status, created_at)
+			 VALUES (?, ?, ?, ?, 'ecdsa-p256-sha256', 'active', ?)`,
+			nodeID, newKeyID, newJKT, newPublicSPKI, now); err != nil {
 			return convertError("insert rotated node key", err)
 		}
 		return nil
@@ -546,7 +571,7 @@ func (s *Store) NodeKeyRotate(ctx context.Context, nodeID, oldKeyID, newKeyID st
 // NodeKeyList returns every key of nodeID ordered by creation.
 func (s *Store) NodeKeyList(ctx context.Context, nodeID string) ([]NodeKeyRef, error) {
 	rows, err := s.read.QueryContext(ctx,
-		`SELECT k.node_id, '', k.key_id, k.public_key, k.alg, k.status, '', k.created_at
+		`SELECT k.node_id, '', k.key_id, k.jkt, k.public_key, k.alg, k.status, '', k.created_at
 		   FROM node_keys k WHERE k.node_id = ? ORDER BY k.created_at, k.key_id`, nodeID)
 	if err != nil {
 		return nil, convertError("select node_keys", err)
@@ -555,7 +580,7 @@ func (s *Store) NodeKeyList(ctx context.Context, nodeID string) ([]NodeKeyRef, e
 	var out []NodeKeyRef
 	for rows.Next() {
 		var r NodeKeyRef
-		if serr := rows.Scan(&r.NodeID, &r.NodeName, &r.KeyID, &r.PublicKey, &r.Alg, &r.KeyStatus, &r.NodeStatus, &r.KeyCreatedAt); serr != nil {
+		if serr := rows.Scan(&r.NodeID, &r.NodeName, &r.KeyID, &r.JKT, &r.PublicKey, &r.Alg, &r.KeyStatus, &r.NodeStatus, &r.KeyCreatedAt); serr != nil {
 			return nil, convertError("scan node_keys", serr)
 		}
 		out = append(out, r)

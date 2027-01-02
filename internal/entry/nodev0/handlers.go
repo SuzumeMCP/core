@@ -95,13 +95,13 @@ func (s *service) handleReveal(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
-	spki, serr := svcrypto.MarshalP256SPKI(pub)
-	if serr != nil {
+	// The wire HTTP-signature keyid is the RFC 7638 JWK thumbprint of node_key
+	// (node_keys.jkt), not the internal 'sha256:' + hex(SPKI) key_id.
+	idKeyID, terr := req.NodeKey.Thumbprint()
+	if terr != nil {
 		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
-	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
-	idKeyID := svcrypto.KeyIDFromSPKI(spki)
 	now := s.now()
 	keyFor := func(_ *http.Request, keyID string) (*ecdsa.PublicKey, *errors.Error) {
 		if keyID != idKeyID {
@@ -212,13 +212,13 @@ func (s *service) handlePutKeys(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
-	newSpki, spkiErr := svcrypto.MarshalP256SPKI(newPub)
-	if spkiErr != nil {
+	// The wire HTTP-signature keyid is the RFC 7638 JWK thumbprint of node_key
+	// (node_keys.jkt), not the internal 'sha256:' + hex(SPKI) key_id.
+	newKeyID, terr := req.NodeKey.Thumbprint()
+	if terr != nil {
 		s.writeError(w, r, errors.New("NP_TRN101").WithDetail("node_key is not a valid P-256 JWK"), binding)
 		return
 	}
-	// node_keys.key_id = 'sha256:' + hex(sha256(SPKI DER)) (plan §2.3.4, Q4 A).
-	newKeyID := svcrypto.KeyIDFromSPKI(newSpki)
 	input, pe := snp.ParseSignatureInput(r.Header.Get(snp.HeaderSignatureInput))
 	if pe != nil {
 		s.writeError(w, r, pe, binding)
@@ -260,7 +260,7 @@ func (s *service) handlePutKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sig2.KeyID != newKeyID {
-		s.writeError(w, r, errors.New("NP_AUT202").WithDetail("sig2 keyid must be the sha256 key id of the new node_key"), binding)
+		s.writeError(w, r, errors.New("NP_AUT202").WithDetail("sig2 keyid must be the RFC 7638 thumbprint of the new node_key"), binding)
 		return
 	}
 	now := s.now()
