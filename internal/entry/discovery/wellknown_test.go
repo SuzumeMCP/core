@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/SuzumeMCP/server/internal/httpapi"
+	"github.com/SuzumeMCP/server/internal/snp"
 )
 
 func sortedKeys(m map[string]any) []string {
@@ -380,7 +382,7 @@ func TestOAuthProtectedResourceMetadata(t *testing.T) {
 	assertCatalogError(t, doGet(rt, "/.well-known/oauth-protected-resource/console"), http.StatusNotFound, "SV_REQ301")
 }
 
-func TestSuzumeNodeDiscoveryStaticPartAndHooks(t *testing.T) {
+func TestSuzumeNodeDiscoveryDefaults(t *testing.T) {
 	cfg := configWith(t, map[string]string{"public_url": "https://suzumemcp.example"})
 	rt := newTestRouter(t, Options{Config: cfg})
 	rec := doGet(rt, "/.well-known/suzume-node")
@@ -388,54 +390,190 @@ func TestSuzumeNodeDiscoveryStaticPartAndHooks(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := decodeJSON(t, rec)
-	if body["schema"] != NodeDiscoverySchema || body["protocol"] != "snp" {
-		t.Errorf("schema/protocol = %v/%v", body["schema"], body["protocol"])
+	// Required discovery_response fields (protocol.json
+	// wire_schemas.endpoints.discovery_response).
+	pv, ok := body["protocol_versions"].([]any)
+	if !ok || len(pv) != 1 || pv[0] != "0.2" {
+		t.Errorf("protocol_versions = %v, want [\"0.2\"]", body["protocol_versions"])
 	}
-	if body["endpoint"] != "https://suzumemcp.example/node/v0" {
-		t.Errorf("endpoint = %v", body["endpoint"])
+	if body["base_url"] != "https://suzumemcp.example/node/v0" {
+		t.Errorf("base_url = %v, want https://suzumemcp.example/node/v0", body["base_url"])
 	}
-	if body["current_contract"] != "0.2.0" || body["supported_range"] != ">=0.2.0 <1.0.0" {
-		t.Errorf("contract = %v / %v", body["current_contract"], body["supported_range"])
+	if body["pairing"] != "approval" {
+		t.Errorf("pairing = %v, want approval", body["pairing"])
 	}
-	// PR-05 publishes the static part: signed_bundle null, disabled [].
-	if v, present := body["signed_bundle"]; !present || v != nil {
-		t.Errorf("signed_bundle = %v (present=%v), want null", v, present)
+	for key, want := range map[string][]any{
+		"transports":  {"http/1.1", "h2", "h3"},
+		"sig_algs":    {"ecdsa-p256-sha256"},
+		"e2ee_suites": {"hpke-base-p256-hkdf-sha256-aes-256-gcm"},
+	} {
+		arr, ok := body[key].([]any)
+		if !ok || len(arr) != len(want) {
+			t.Errorf("%s = %v, want %v", key, body[key], want)
+			continue
+		}
+		for i := range want {
+			if arr[i] != want[i] {
+				t.Errorf("%s[%d] = %v, want %v", key, i, arr[i], want[i])
+			}
+		}
 	}
-	disabled, ok := body["disabled"].([]any)
-	if !ok || len(disabled) != 0 {
+	// Optional members: disabled [], security_advisories [],
+	// experimental_features {}; signed_bundle is omitted without a snapshot.
+	if dis, ok := body["disabled"].([]any); !ok || len(dis) != 0 {
 		t.Errorf("disabled = %v, want [] (not null)", body["disabled"])
 	}
-	if !strings.Contains(rec.Body.String(), `"disabled":[]`) || !strings.Contains(rec.Body.String(), `"signed_bundle":null`) {
-		t.Errorf("body = %s", rec.Body.String())
+	if adv, ok := body["security_advisories"].([]any); !ok || len(adv) != 0 {
+		t.Errorf("security_advisories = %v, want []", body["security_advisories"])
 	}
+	if feat, ok := body["experimental_features"].(map[string]any); !ok || len(feat) != 0 {
+		t.Errorf("experimental_features = %v, want {}", body["experimental_features"])
+	}
+	if _, present := body["signed_bundle"]; present {
+		t.Errorf("signed_bundle must be omitted when no bundle reference is supplied: %v", body["signed_bundle"])
+	}
+	limits, ok := body["limits"].(map[string]any)
+	if !ok {
+		t.Fatalf("limits missing: %s", rec.Body.String())
+	}
+	wantLimits := map[string]float64{
+		"json_max_bytes": 1048576, "content_max_bytes": 1073741824,
+		"chunk_max_bytes": 8388608, "frame_max_bytes": 8388608,
+		"pre_signature_body_max_bytes": 4096, "pending_pairing_max": 128,
+		"heartbeat_sec": 15, "poll_wait_sec": 30, "offline_stop_sec": 45,
+		"live_rate_limit_per_sec": 10,
+	}
+	for key, want := range wantLimits {
+		if limits[key] != want {
+			t.Errorf("limits.%s = %v, want %v", key, limits[key], want)
+		}
+	}
+	if _, present := limits["storage_max_bytes"]; present {
+		t.Errorf("storage_max_bytes must be omitted when no storage quota is enforced: %v", limits)
+	}
+	// Legacy custom-schema fields are gone.
+	for _, legacy := range []string{"schema", "protocol", "endpoint", "current_contract", "supported_range"} {
+		if _, present := body[legacy]; present {
+			t.Errorf("legacy discovery field %q must not be published", legacy)
+		}
+	}
+}
 
-	// The PR-10 hooks feed signed_bundle and disabled[].
-	rtHooks := newTestRouter(t, Options{
-		Config: cfg,
-		Node: NodeDiscoveryHooks{
-			SignedBundle: func() any {
-				return map[string]any{"url": "https://suzumemcp.example/snp/bundle.json", "sha256": "abc"}
-			},
-			Disabled: func() []string { return []string{"dev.shell"} },
+func TestSuzumeNodeDiscoverySnapshot(t *testing.T) {
+	cfg := configWith(t, map[string]string{"public_url": "https://suzumemcp.example"})
+	ref := snp.OfficialSignedBundleRef()
+	snap := NodeDiscoverySnapshot{
+		ProtocolVersions: []string{"0.2"},
+		Pairing:          PairingClosed,
+		ExperimentalFeatures: map[string]bool{
+			"dev.screen.test": true,
 		},
-	})
-	bodyHooks := decodeJSON(t, doGet(rtHooks, "/.well-known/suzume-node"))
-	sb, _ := bodyHooks["signed_bundle"].(map[string]any)
-	if sb == nil || sb["sha256"] != "abc" {
-		t.Errorf("signed_bundle hook not reflected: %v", bodyHooks["signed_bundle"])
+		Disabled: []snp.DisabledEntry{{
+			Kind: "operation", Target: "std.fs.*", Reason: "test advisory",
+			AdvisoryID: "SNP-SA-2027-001", Since: "v0.2.0",
+		}},
+		SecurityAdvisories: []json.RawMessage{json.RawMessage(`{"id":"SNP-SA-2027-001","title":"test","severity":"high","published_at":"2027-01-01T00:00:00Z","affected_versions":["0.2"],"fixed_in":"v0.2.0","disabled":[{"kind":"operation","target":"std.fs.*"}],"url":"https://example.com/advisory"}`)},
+		SignedBundle:       &ref,
+		Limits: NodeDiscoveryLimits{
+			ContentMaxBytes: 2048, ChunkMaxBytes: 1024,
+			PreSignatureBodyMaxBytes: 4096, PendingPairingMax: 7,
+			HeartbeatSec: 5, PollWaitSec: 6, OfflineStopSec: 7,
+			LiveRateLimitPerSec: 8, StorageMaxBytes: 9999,
+		},
 	}
-	dis, _ := bodyHooks["disabled"].([]any)
-	if len(dis) != 1 || dis[0] != "dev.shell" {
-		t.Errorf("disabled hook not reflected: %v", bodyHooks["disabled"])
-	}
-	// A nil Disabled return still publishes [] rather than null.
-	rtNil := newTestRouter(t, Options{
+	rt := newTestRouter(t, Options{
 		Config: cfg,
-		Node:   NodeDiscoveryHooks{Disabled: func() []string { return nil }},
+		Node:   NodeDiscoveryHooks{Snapshot: func() NodeDiscoverySnapshot { return snap }},
 	})
-	if v, ok := decodeJSON(t, doGet(rtNil, "/.well-known/suzume-node"))["disabled"].([]any); !ok || len(v) != 0 {
-		t.Errorf("nil Disabled hook must publish []")
+	rec := doGet(rt, "/.well-known/suzume-node")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
+	body := decodeJSON(t, rec)
+	if body["pairing"] != "closed" {
+		t.Errorf("pairing = %v, want closed", body["pairing"])
+	}
+	dis, _ := body["disabled"].([]any)
+	if len(dis) != 1 {
+		t.Fatalf("disabled = %v, want one disabled_entry object", body["disabled"])
+	}
+	entry, _ := dis[0].(map[string]any)
+	if entry == nil || entry["kind"] != "operation" || entry["target"] != "std.fs.*" || entry["reason"] != "test advisory" || entry["advisory_id"] != "SNP-SA-2027-001" || entry["since"] != "v0.2.0" {
+		t.Errorf("disabled[0] = %v, want the {kind,target,reason,advisory_id,since} object", dis[0])
+	}
+	if adv, ok := body["security_advisories"].([]any); !ok || len(adv) != 1 {
+		t.Errorf("security_advisories = %v, want one advisory object", body["security_advisories"])
+	}
+	if feat, _ := body["experimental_features"].(map[string]any); feat == nil || feat["dev.screen.test"] != true {
+		t.Errorf("experimental_features = %v", body["experimental_features"])
+	}
+	sb, _ := body["signed_bundle"].(map[string]any)
+	if sb == nil || sb["url"] != ref.URL || sb["sha256"] != ref.SHA256 || sb["sig_url"] != ref.SigURL || sb["key_id"] != ref.KeyID || sb["public_key_url"] != ref.PublicKeyURL {
+		t.Errorf("signed_bundle = %v, want %+v", body["signed_bundle"], ref)
+	}
+	limits, _ := body["limits"].(map[string]any)
+	if limits["content_max_bytes"] != float64(2048) || limits["chunk_max_bytes"] != float64(1024) || limits["pending_pairing_max"] != float64(7) || limits["heartbeat_sec"] != float64(5) || limits["poll_wait_sec"] != float64(6) || limits["offline_stop_sec"] != float64(7) || limits["live_rate_limit_per_sec"] != float64(8) || limits["storage_max_bytes"] != float64(9999) {
+		t.Errorf("limits = %v, want the snapshot values", limits)
+	}
+	if limits["json_max_bytes"] != float64(DefaultJSONMaxBytes) || limits["frame_max_bytes"] != float64(DefaultFrameMaxBytes) {
+		t.Errorf("zero snapshot limits must fall back to protocol defaults: %v", limits)
+	}
+	if body["base_url"] != "https://suzumemcp.example/node/v0" {
+		t.Errorf("base_url = %v", body["base_url"])
+	}
+}
+
+// TestSuzumeNodeDiscoveryMatchesProtocolSchema validates the wire response
+// against protocol.json wire_schemas.endpoints.discovery_response (with the
+// shared wire_schemas.$defs) from the embedded signed SNP v0.2.0 bundle.
+func TestSuzumeNodeDiscoveryMatchesProtocolSchema(t *testing.T) {
+	b, err := snp.VerifyEmbedded(snp.VerifyOptions{})
+	if err != nil {
+		t.Fatalf("embedded bundle: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b.ProtocolRaw, &top); err != nil {
+		t.Fatalf("protocol.json: %v", err)
+	}
+	var ws struct {
+		Defs      map[string]json.RawMessage `json:"$defs"`
+		Endpoints map[string]json.RawMessage `json:"endpoints"`
+	}
+	if err := json.Unmarshal(top["wire_schemas"], &ws); err != nil {
+		t.Fatalf("wire_schemas: %v", err)
+	}
+	schema, err := snp.CompileSchemaWithDefs(ws.Endpoints["discovery_response"], ws.Defs)
+	if err != nil {
+		t.Fatalf("compile discovery_response schema: %v", err)
+	}
+	validate := func(name string, body []byte) {
+		t.Helper()
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			t.Fatalf("%s: response is not JSON: %v", name, err)
+		}
+		if err := schema.Validate(v); err != nil {
+			t.Fatalf("%s: discovery_response schema violation: %v\n%s", name, err, body)
+		}
+	}
+	cfg := configWith(t, map[string]string{"public_url": "https://suzumemcp.example"})
+	validate("defaults", doGet(newTestRouter(t, Options{Config: cfg}), "/.well-known/suzume-node").Body.Bytes())
+
+	ref := snp.OfficialSignedBundleRef()
+	snap := NodeDiscoverySnapshot{
+		Pairing:      PairingClosed,
+		Disabled:     []snp.DisabledEntry{{Kind: "e2ee_suite", Target: snp.E2EESuite}},
+		SignedBundle: &ref,
+		Limits:       NodeDiscoveryLimits{ContentMaxBytes: 1, ChunkMaxBytes: 1, FrameMaxBytes: 1, StorageMaxBytes: 1},
+	}
+	rt := newTestRouter(t, Options{Config: cfg, Node: NodeDiscoveryHooks{Snapshot: func() NodeDiscoverySnapshot { return snap }}})
+	validate("snapshot", doGet(rt, "/.well-known/suzume-node").Body.Bytes())
+
+	// A nil snapshot still publishes the schema-valid defaults.
+	rtNil := newTestRouter(t, Options{Config: cfg, Node: NodeDiscoveryHooks{Snapshot: func() NodeDiscoverySnapshot { return NodeDiscoverySnapshot{} }}})
+	validate("empty snapshot", doGet(rtNil, "/.well-known/suzume-node").Body.Bytes())
 }
 
 func TestRegisterNilRouter(t *testing.T) {

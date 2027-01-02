@@ -71,6 +71,10 @@ type Error struct {
 	// LastSeq carries the Server's last contiguous event seq on NP_JOB501
 	// SEQUENCE_GAP responses (SNP v0.2.0 §8: "Error object includes last_seq").
 	LastSeq *int64 `json:"last_seq,omitempty"`
+	// SupportedVersions carries the SNP wire versions the Server accepts on
+	// NP_TRN105 UNSUPPORTED_VERSION responses (SNP v0.2.0 §3/§11: "The error
+	// object includes supported_versions[]").
+	SupportedVersions []string `json:"supported_versions,omitempty"`
 }
 
 // Error implements the error interface. The code is part of the text so a
@@ -135,6 +139,17 @@ func (e *Error) WithLastSeq(seq int64) *Error {
 	cp := *e
 	v := seq
 	cp.LastSeq = &v
+	return &cp
+}
+
+// WithSupportedVersions returns a copy of e carrying supported_versions
+// (NP_TRN105 UNSUPPORTED_VERSION).
+func (e *Error) WithSupportedVersions(versions ...string) *Error {
+	if e == nil {
+		return nil
+	}
+	cp := *e
+	cp.SupportedVersions = append([]string(nil), versions...)
 	return &cp
 }
 

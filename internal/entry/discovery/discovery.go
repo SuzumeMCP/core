@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/SuzumeMCP/server/internal/config"
 	"github.com/SuzumeMCP/server/internal/httpapi"
 	"github.com/SuzumeMCP/server/internal/platform"
+	"github.com/SuzumeMCP/server/internal/snp"
 )
 
 // Discovery route paths (docs/suzumemcp-spec-v0.1.md §2.1).
@@ -65,20 +67,43 @@ func (b BuildInfo) normalized() BuildInfo {
 	return b
 }
 
-// NodeDiscoveryHooks is the extension point through which M3 (PR-10) connects
-// the verified SNP contract bundle to GET /.well-known/suzume-node:
-//
-//   - SignedBundle returns the signed_bundle object (for example a reference
-//     to the Ed25519-signed SNP contract bundle with its verification
-//     material). A nil return publishes "signed_bundle": null.
-//   - Disabled returns the operation names disabled by the verified bundle's
-//     kill switch (disabled[]). A nil return publishes "disabled": [].
-//
-// PR-05 leaves both hooks nil: the endpoint publishes the static discovery
-// fields only.
+// NodeDiscoverySnapshot is the dynamic part of the SNP v0.2.0 §3 discovery
+// response supplied through NodeDiscoveryHooks.Snapshot: the verified signed
+// bundle's security-relevant fields (transports, sig_algs, e2ee_suites,
+// experimental_features, disabled[], security_advisories[] and the
+// signed_bundle pointer), the pairing mode and the Server limits. Zero values
+// fall back to the protocol.json v0.2.0 defaults.
+type NodeDiscoverySnapshot struct {
+	// ProtocolVersions is the offered wire version list (e.g. ["0.2"]).
+	ProtocolVersions []string
+	// Pairing is "approval" or "closed" (anything else publishes "approval").
+	Pairing string
+	// Transports, SigAlgs and E2EESuites mirror the verified signed bundle.
+	Transports []string
+	SigAlgs    []string
+	E2EESuites []string
+	// ExperimentalFeatures is the feature flag map (nil publishes {}).
+	ExperimentalFeatures map[string]bool
+	// Disabled mirrors the verified bundle's disabled[] entries with their
+	// {kind, target, reason?, advisory_id?, since?} objects (nil publishes []).
+	Disabled []snp.DisabledEntry
+	// SecurityAdvisories mirrors the verified bundle's security_advisories[]
+	// objects (nil publishes []).
+	SecurityAdvisories []json.RawMessage
+	// SignedBundle is the pointer to the official signed release bundle; nil
+	// omits the signed_bundle member so the Node fails closed.
+	SignedBundle *snp.SignedBundle
+	// Limits advertises the Server limits; zero values publish the
+	// protocol.json defaults.
+	Limits NodeDiscoveryLimits
+}
+
+// NodeDiscoveryHooks is the extension point through which the Node domain
+// connects the verified SNP contract bundle, pairing mode and limits to
+// GET /.well-known/suzume-node (SNP v0.2.0 §3). A nil Snapshot publishes the
+// protocol.json v0.2.0 defaults (no signed_bundle pointer).
 type NodeDiscoveryHooks struct {
-	SignedBundle func() any
-	Disabled     func() []string
+	Snapshot func() NodeDiscoverySnapshot
 }
 
 // Options configures Register. Zero values fall back to the default

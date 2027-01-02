@@ -22,8 +22,9 @@ func (s *Service) bundleSnapshot() *snp.Bundle {
 func (s *Service) Bundle() *snp.Bundle { return s.bundleSnapshot() }
 
 // SignedBundle returns the discovery signed_bundle pointer published at
-// /.well-known/suzume-node (NodeDiscoveryHooks.SignedBundle).
-func (s *Service) SignedBundle() any {
+// /.well-known/suzume-node (SNP v0.2.0 §3): the official release bundle
+// reference (or the configured override).
+func (s *Service) SignedBundle() snp.SignedBundle {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.ref

@@ -11,6 +11,29 @@ import (
 	"github.com/SuzumeMCP/server/internal/config"
 )
 
+// decodeSNPError returns error.code of an SNP v0.2.0 §11 error envelope and
+// asserts the envelope carries the required name and retryable members with a
+// bare SNP code (no NP_ prefix).
+func decodeSNPError(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	body := decodeError(t, rec)
+	env, ok := body["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("body = %v, want the SNP §11 error envelope", body)
+	}
+	code, _ := env["code"].(string)
+	if code == "" || strings.HasPrefix(code, "NP_") {
+		t.Fatalf("error.code = %q, want a bare SNP code", code)
+	}
+	if name, _ := env["name"].(string); name == "" {
+		t.Fatalf("error.name missing: %v", env)
+	}
+	if _, ok := env["retryable"].(bool); !ok {
+		t.Fatalf("error.retryable missing or not bool: %v", env)
+	}
+	return code
+}
+
 func TestBodyLimitForPath(t *testing.T) {
 	const def int64 = config.DefaultPreSignatureBodyMaxBytes
 	cases := []struct {
@@ -82,14 +105,18 @@ func TestPreSignatureBodyLimitRejectsDeclaredOversize(t *testing.T) {
 		t.Fatalf("413 response lacks baseline security headers: %v", rec.Header())
 	}
 
-	// /node/v0/pair: stricter 4 KiB limit, NP_TRN103.
+	// /node/v0/pair: stricter 4 KiB limit, answered at the /node/v0 boundary
+	// with the SNP v0.2.0 §11 error envelope (bare TRN103, no NP_ prefix).
 	rec = httptest.NewRecorder()
 	rt.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/node/v0/pair", bytes.NewReader(make([]byte, NodePairBodyMaxBytes+1))))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("pair over-limit status = %d, want 413", rec.Code)
 	}
-	if body := decodeError(t, rec); body["code"] != "NP_TRN103" {
-		t.Fatalf("pair body = %v, want NP_TRN103", body)
+	if body := decodeError(t, rec); body["code"] != nil {
+		t.Fatalf("pair body = %v, want the SNP §11 envelope (no flat code)", body)
+	}
+	if code := decodeSNPError(t, rec); code != "TRN103" {
+		t.Fatalf("pair SNP error code = %q, want TRN103", code)
 	}
 	rec = httptest.NewRecorder()
 	rt.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/node/v0/pair", bytes.NewReader(make([]byte, NodePairBodyMaxBytes))))
@@ -97,14 +124,14 @@ func TestPreSignatureBodyLimitRejectsDeclaredOversize(t *testing.T) {
 		t.Fatalf("pair at-limit status = %d, want 200", rec.Code)
 	}
 
-	// Other /node/v0 routes answer NP_TRN103 at the general pre-signature limit.
+	// Other /node/v0 routes answer TRN103 at the general pre-signature limit.
 	rec = httptest.NewRecorder()
 	rt.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/node/v0/heartbeat", bytes.NewReader(big)))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("node over-limit status = %d, want 413", rec.Code)
 	}
-	if body := decodeError(t, rec); body["code"] != "NP_TRN103" {
-		t.Fatalf("node body = %v, want NP_TRN103", body)
+	if code := decodeSNPError(t, rec); code != "TRN103" {
+		t.Fatalf("node SNP error code = %q, want TRN103", code)
 	}
 }
 

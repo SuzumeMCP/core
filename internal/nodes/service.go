@@ -345,17 +345,17 @@ func (s *Service) AcceptNodeProtocol(ctx context.Context, nodeID, header string)
 	}
 	major, minor, patch, ok := parseNodeProtocol(header)
 	if !ok {
-		return npErr("NP_TRN105", "Node-Protocol header is malformed; supported_versions: [0.2]")
+		return npErr("NP_TRN105", "Node-Protocol header is malformed; supported_versions: [0.2]").WithSupportedVersions(SupportedProtocolWire)
 	}
 	if !snp.ProtocolAllowed(major, minor) || major != 0 || (minor != 2 && minor != 3) {
-		return npErr("NP_TRN105", "Node-Protocol version is not supported; supported_versions: [0.2]")
+		return npErr("NP_TRN105", "Node-Protocol version is not supported; supported_versions: [0.2]").WithSupportedVersions(SupportedProtocolWire)
 	}
 	node, err := s.st.NodeGet(ctx, nodeID)
 	if err != nil {
 		return npErr("NP_AUT201", "node is not available")
 	}
 	if snp.CompareProtocol(major, minor, patch, node.VerifiedMajor, node.VerifiedMinor, node.VerifiedPatch) < 0 {
-		return npErr("NP_TRN105", "protocol downgrade refused; verified protocol is newer")
+		return npErr("NP_TRN105", "protocol downgrade refused; verified protocol is newer").WithSupportedVersions(SupportedProtocolWire)
 	}
 	if snp.CompareProtocol(major, minor, patch, node.VerifiedMajor, node.VerifiedMinor, node.VerifiedPatch) > 0 {
 		if err := s.st.NodeSetVerifiedProtocol(ctx, nodeID, major, minor, patch); err != nil {

@@ -38,7 +38,7 @@ func TestManifestEndpointsOverHTTP(t *testing.T) {
 
 	// GET before any declaration: 404 NP_TRN106, signed.
 	resp, body, req := env.signedJSON(http.MethodGet, "/node/v0/manifest", nil, node)
-	if resp.StatusCode != http.StatusNotFound || errCode(t, resp, body) != "NP_TRN106" {
+	if resp.StatusCode != http.StatusNotFound || errCode(t, resp, body) != "TRN106" {
 		t.Fatalf("GET manifest (none) = %d %s, want 404 NP_TRN106", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -105,7 +105,7 @@ func TestManifestEndpointsOverHTTP(t *testing.T) {
 	// Invalid manifest (bad schema type) is rejected before any approval.
 	bad, _ := json.Marshal(map[string]any{"operations": []any{map[string]any{"name": "dev.acme.bad", "input_schema": map[string]any{"type": "nope"}}}})
 	resp, body, _ = env.signedJSON(http.MethodPut, "/node/v0/manifest", bad, node)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "NP_TRN101" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "TRN101" {
 		t.Errorf("PUT invalid manifest = %d %s, want 400 NP_TRN101", resp.StatusCode, body)
 	}
 	// The rejected manifest changed nothing.
@@ -161,19 +161,19 @@ func TestNodeRequestsOverHTTP(t *testing.T) {
 	approval["title"] = "Different?"
 	diffBody, _ := json.Marshal(approval)
 	resp, respBody, _ = env.signedJSON(http.MethodPost, "/node/v0/requests", diffBody, node)
-	if resp.StatusCode != http.StatusConflict || errCode(t, resp, respBody) != "NP_TRN107" {
+	if resp.StatusCode != http.StatusConflict || errCode(t, resp, respBody) != "TRN107" {
 		t.Errorf("conflicting request_key = %d %s, want 409 NP_TRN107", resp.StatusCode, respBody)
 	}
 
 	// Validation: approval without a reject option; input with options.
 	badApproval, _ := json.Marshal(map[string]any{"type": "approval", "options": []any{map[string]any{"id": "ok", "kind": "allow_once", "label": "Allow"}}})
 	resp, respBody, _ = env.signedJSON(http.MethodPost, "/node/v0/requests", badApproval, node)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "NP_TRN101" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "TRN101" {
 		t.Errorf("approval without reject option = %d %s, want 400 NP_TRN101", resp.StatusCode, respBody)
 	}
 	badInput, _ := json.Marshal(map[string]any{"type": "input", "input_schema": map[string]any{"type": "object"}, "options": []any{}})
 	resp, respBody, _ = env.signedJSON(http.MethodPost, "/node/v0/requests", badInput, node)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "NP_TRN101" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "TRN101" {
 		t.Errorf("input with options = %d %s, want 400 NP_TRN101", resp.StatusCode, respBody)
 	}
 
@@ -241,13 +241,13 @@ func TestNodeRequestsOverHTTP(t *testing.T) {
 	}
 	// Unknown request id -> 404 NP_TRN106.
 	resp, respBody, _ = env.signedJSON(http.MethodGet, "/node/v0/requests/nreq_01MISSING000000000000000000", nil, node)
-	if resp.StatusCode != http.StatusNotFound || errCode(t, resp, respBody) != "NP_TRN106" {
+	if resp.StatusCode != http.StatusNotFound || errCode(t, resp, respBody) != "TRN106" {
 		t.Errorf("GET unknown request = %d %s, want 404 NP_TRN106", resp.StatusCode, respBody)
 	}
 	// Another node cannot see this node's request.
 	other := env.approvedNode("request-http-other")
 	resp, respBody, _ = env.signedJSON(http.MethodGet, "/node/v0/requests/"+created.RequestID, nil, other)
-	if resp.StatusCode != http.StatusNotFound || errCode(t, resp, respBody) != "NP_TRN106" {
+	if resp.StatusCode != http.StatusNotFound || errCode(t, resp, respBody) != "TRN106" {
 		t.Errorf("other node GET request = %d %s, want 404 NP_TRN106", resp.StatusCode, respBody)
 	}
 }
@@ -285,7 +285,7 @@ func TestNodeEventsOverHTTP(t *testing.T) {
 		map[string]any{"event_id": "ev-4", "type": "bogus"},
 	}})
 	resp, respBody, _ = env.signedJSON(http.MethodPost, "/node/v0/events", badBatch, node)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "NP_TRN101" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "TRN101" {
 		t.Errorf("batch with an unknown type = %d %s, want 400 NP_TRN101", resp.StatusCode, respBody)
 	}
 	stored, _ = env.st.NodeEventsList(ctx, node.nodeID, 100)
@@ -300,7 +300,7 @@ func TestNodeEventsOverHTTP(t *testing.T) {
 	}
 	manyBody, _ := json.Marshal(map[string]any{"events": many})
 	resp, respBody, _ = env.signedJSON(http.MethodPost, "/node/v0/events", manyBody, node)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "NP_TRN101" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, respBody) != "TRN101" {
 		t.Errorf("257-event batch = %d %s, want 400 NP_TRN101", resp.StatusCode, respBody)
 	}
 	// Unsigned events are refused.

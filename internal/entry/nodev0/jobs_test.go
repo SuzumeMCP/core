@@ -121,14 +121,16 @@ func TestJobsHTTPDeliveryEventsAndResult(t *testing.T) {
 	// Events gap: seq 2 first -> 409 NP_JOB501 carrying last_seq 0.
 	resp, body, req = env.signedJSON(http.MethodPost, "/node/v0/jobs/"+res.Job.ID+"/events",
 		[]byte(`{"events":[{"seq":2,"type":"output","stream":"stdout","encoding":"utf8","data":"x"}]}`), node)
-	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "NP_JOB501" {
+	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "JOB501" {
 		t.Fatalf("gap events = %d %s", resp.StatusCode, body)
 	}
 	var gapErr struct {
-		LastSeq *int64 `json:"last_seq"`
+		Error struct {
+			LastSeq *int64 `json:"last_seq"`
+		} `json:"error"`
 	}
-	if err := json.Unmarshal(body, &gapErr); err != nil || gapErr.LastSeq == nil || *gapErr.LastSeq != 0 {
-		t.Fatalf("NP_JOB501 body = %s, want last_seq 0", body)
+	if err := json.Unmarshal(body, &gapErr); err != nil || gapErr.Error.LastSeq == nil || *gapErr.Error.LastSeq != 0 {
+		t.Fatalf("JOB501 envelope body = %s, want error.last_seq 0", body)
 	}
 	env.verifyResp(resp, body, req, nil)
 
@@ -157,7 +159,7 @@ func TestJobsHTTPDeliveryEventsAndResult(t *testing.T) {
 	if resp, body, _ = env.signedJSON(http.MethodPost, "/node/v0/jobs/"+res.Job.ID+"/result", resBody, node); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("result replay = %d %s", resp.StatusCode, body)
 	}
-	if resp, body, _ = env.signedJSON(http.MethodPost, "/node/v0/jobs/"+res.Job.ID+"/result", []byte(`{"state":"failed","last_seq":2,"error":{"code":"OPS708"}}`), node); resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "NP_TRN107" {
+	if resp, body, _ = env.signedJSON(http.MethodPost, "/node/v0/jobs/"+res.Job.ID+"/result", []byte(`{"state":"failed","last_seq":2,"error":{"code":"OPS708"}}`), node); resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "TRN107" {
 		t.Fatalf("result conflict = %d %s", resp.StatusCode, body)
 	}
 
@@ -231,7 +233,7 @@ func TestJobsHTTPContent(t *testing.T) {
 	env.verifyResp(resp, body, req, nil)
 	// Gap chunk 8-11 -> 416 NP_DAT602 with Node-Offset 6.
 	resp, body, req = putChunk("bytes 8-11/12", data[8:])
-	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable || errCode(t, resp, body) != "NP_DAT602" || resp.Header.Get("Node-Offset") != "6" {
+	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable || errCode(t, resp, body) != "DAT602" || resp.Header.Get("Node-Offset") != "6" {
 		t.Fatalf("gap chunk = %d Node-Offset=%q %s", resp.StatusCode, resp.Header.Get("Node-Offset"), body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -272,7 +274,7 @@ func TestJobsHTTPContent(t *testing.T) {
 	r.Header.Set("Node-Range", "bytes 0-5/12")
 	env.sign(r, data[:6], "sig1", node.keyID, node.priv, nonce(t))
 	resp, body = env.do(r)
-	if resp.StatusCode != http.StatusRequestEntityTooLarge || errCode(t, resp, body) != "NP_TRN103" {
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || errCode(t, resp, body) != "TRN103" {
 		t.Fatalf("content_max_bytes exceeded = %d %s", resp.StatusCode, body)
 	}
 }
@@ -366,7 +368,7 @@ func TestJobsHTTPLive(t *testing.T) {
 		return rs, b, r
 	}
 	// Missing Node-Frame-Meta -> 400 NP_TRN101.
-	if resp, body, _ := postFrame(1, ""); resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "NP_TRN101" {
+	if resp, body, _ := postFrame(1, ""); resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "TRN101" {
 		t.Fatalf("frame without meta = %d %s", resp.StatusCode, body)
 	}
 	for i := 1; i <= 10; i++ {
@@ -378,7 +380,7 @@ func TestJobsHTTPLive(t *testing.T) {
 	}
 	// 11th frame within the same second -> 429 NP_SYS801 with Retry-After: 0.
 	resp, body, req := postFrame(11, meta)
-	if resp.StatusCode != http.StatusTooManyRequests || errCode(t, resp, body) != "NP_SYS801" {
+	if resp.StatusCode != http.StatusTooManyRequests || errCode(t, resp, body) != "SYS801" {
 		t.Fatalf("11th frame = %d %s", resp.StatusCode, body)
 	}
 	if ra := resp.Header.Get("Retry-After"); !strings.HasPrefix(ra, "0") {

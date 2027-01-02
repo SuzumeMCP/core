@@ -239,15 +239,30 @@ func (e *testEnv) verifyResp(resp *http.Response, body []byte, req *http.Request
 	return sig
 }
 
+// errCode returns the SNP error code of a /node/v0 error response. The body
+// MUST be the SNP v0.2.0 §11 envelope {"error":{"code":...}} and the code MUST
+// be the bare SNP code without the internal NP_ namespace prefix.
 func errCode(t *testing.T, resp *http.Response, body []byte) string {
 	t.Helper()
-	var e struct {
+	var env struct {
+		Error *struct {
+			Code string `json:"code"`
+		} `json:"error"`
 		Code string `json:"code"`
 	}
-	if err := json.Unmarshal(body, &e); err != nil {
+	if err := json.Unmarshal(body, &env); err != nil {
 		t.Fatalf("error body is not JSON: %s", string(body))
 	}
-	return e.Code
+	if env.Code != "" {
+		t.Fatalf("error body is flat JSON, want the SNP §11 envelope: %s", string(body))
+	}
+	if env.Error == nil || env.Error.Code == "" {
+		t.Fatalf("error body has no error.code: %s", string(body))
+	}
+	if strings.HasPrefix(env.Error.Code, "NP_") {
+		t.Fatalf("SNP wire error code carries the internal NP_ prefix: %s", string(body))
+	}
+	return env.Error.Code
 }
 
 func TestPairFlowOverHTTP(t *testing.T) {
@@ -313,7 +328,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	env.sign(req, revealBody, "sig1", spkiKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Fatalf("reveal signed with sha256 SPKI keyid = %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -322,7 +337,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
 	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Fatalf("pre-reveal GET = %d %s", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -345,7 +360,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID, nil)
 	env.sign(req, nil, "sig1", spkiKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Fatalf("GET pair with sha256 SPKI keyid = %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -386,7 +401,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	req = env.newReq(http.MethodGet, "/node/v0/pair/"+pairResp.PairingID+"?wait=-1", nil)
 	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "NP_TRN101" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "TRN101" {
 		t.Fatalf("wait=-1 -> %d %s", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -395,7 +410,7 @@ func TestPairFlowOverHTTP(t *testing.T) {
 	req = env.newReq(http.MethodGet, "/node/v0/pair/pair_01ARZ3NDEKTSV4RRFFQ69G5FAV", nil)
 	env.sign(req, nil, "sig1", nodeIDKeyID, nodePriv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusGone || errCode(t, resp, body) != "NP_AUT206" {
+	if resp.StatusCode != http.StatusGone || errCode(t, resp, body) != "AUT206" {
 		t.Fatalf("unknown pairing -> %d %s", resp.StatusCode, body)
 	}
 }
@@ -422,7 +437,7 @@ func TestUnsignedAndOversizedPairBody(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("huge Content-Length POST /pair -> %d %s, want 413", resp.StatusCode, body)
 	}
-	if errCode(t, resp, body) != "NP_TRN103" {
+	if errCode(t, resp, body) != "TRN103" {
 		t.Errorf("huge Content-Length code = %s, want NP_TRN103", errCode(t, resp, body))
 	}
 	// The error response is itself signed (no request binding: unsigned request).
@@ -438,19 +453,19 @@ func TestUnsignedAndOversizedPairBody(t *testing.T) {
 	req := env.newReq(http.MethodPost, "/node/v0/pair", big)
 	req.ContentLength = -1 // chunked
 	resp2, body2 := env.do(req)
-	if resp2.StatusCode != http.StatusRequestEntityTooLarge || errCode(t, resp2, body2) != "NP_TRN103" {
+	if resp2.StatusCode != http.StatusRequestEntityTooLarge || errCode(t, resp2, body2) != "TRN103" {
 		t.Errorf("oversized chunked /pair -> %d %s, want 413 NP_TRN103", resp2.StatusCode, body2)
 	}
 	// Unsigned small invalid POST /pair -> 400 NP_TRN101 (signed).
 	req = env.newReq(http.MethodPost, "/node/v0/pair", []byte("{not json"))
 	resp3, body3 := env.do(req)
-	if resp3.StatusCode != http.StatusBadRequest || errCode(t, resp3, body3) != "NP_TRN101" {
+	if resp3.StatusCode != http.StatusBadRequest || errCode(t, resp3, body3) != "TRN101" {
 		t.Errorf("bad JSON /pair -> %d %s", resp3.StatusCode, body3)
 	}
 	// Unsigned signed-route request -> 401 NP_AUT201.
 	req = env.newReq(http.MethodPost, "/node/v0/ping", []byte(`{"nonce":"abc"}`))
 	resp4, body4 := env.do(req)
-	if resp4.StatusCode != http.StatusUnauthorized || errCode(t, resp4, body4) != "NP_AUT201" {
+	if resp4.StatusCode != http.StatusUnauthorized || errCode(t, resp4, body4) != "AUT201" {
 		t.Errorf("unsigned ping -> %d %s", resp4.StatusCode, body4)
 	}
 	env.verifyResp(resp4, body4, req, nil)
@@ -487,7 +502,7 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 
 	// Nonce replay: send the exact same request again -> 401 NP_AUT203.
 	resp, body = env.do(req.Clone(context.Background()))
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT203" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT203" {
 		t.Errorf("replayed nonce -> %d %s, want 401 NP_AUT203", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -498,16 +513,18 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT204" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT204" {
 		t.Fatalf("clock skew -> %d %s, want 401 NP_AUT204", resp.StatusCode, body)
 	}
 	var errObj struct {
-		Code       string `json:"code"`
-		ServerTime string `json:"server_time"`
+		Error struct {
+			Code       string `json:"code"`
+			ServerTime string `json:"server_time"`
+		} `json:"error"`
 	}
 	_ = json.Unmarshal(body, &errObj)
-	if errObj.ServerTime != env.clock.Now().Format(time.RFC3339) {
-		t.Errorf("AUT204 server_time = %q, want %q", errObj.ServerTime, env.clock.Now().Format(time.RFC3339))
+	if errObj.Error.ServerTime != env.clock.Now().Format(time.RFC3339) {
+		t.Errorf("AUT204 server_time = %q, want %q", errObj.Error.ServerTime, env.clock.Now().Format(time.RFC3339))
 	}
 	env.verifyResp(resp, body, req, nil)
 
@@ -516,7 +533,7 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 	env.sign(req, pingBody, "sig1", n.keyID, n.priv, nonce(t))
 	req.Header.Set(snp.HeaderContentDigest, snp.ContentDigestSHA256([]byte("other")))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT202" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT202" {
 		t.Errorf("tampered digest -> %d %s, want 401 NP_AUT202", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -528,7 +545,7 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 	req = env.newReq(http.MethodPost, "/node/v0/ping", pingBody)
 	env.sign(req, pingBody, "sig1", otherID, otherPriv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Errorf("unknown key -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
 
@@ -536,7 +553,7 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 	req = env.newReq(http.MethodPost, "/node/v0/ping", pingBody)
 	env.sign(req, pingBody, "sig1", nodeKeyID(t, n.jwk), n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Errorf("ping with sha256 SPKI keyid -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -546,7 +563,7 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 	req.Header.Set("Node-Protocol", "1.0")
 	env.sign(req, pingBody, "sig1", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUpgradeRequired || errCode(t, resp, body) != "NP_TRN105" {
+	if resp.StatusCode != http.StatusUpgradeRequired || errCode(t, resp, body) != "TRN105" {
 		t.Errorf("Node-Protocol 1.0 -> %d %s, want 426 NP_TRN105", resp.StatusCode, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -556,7 +573,7 @@ func TestSignedEndpointAuthErrorsAndPing(t *testing.T) {
 	req = env.newReq(http.MethodPost, "/node/v0/ping", badPing)
 	env.sign(req, badPing, "sig1", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "NP_TRN101" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "TRN101" {
 		t.Errorf("bad ping nonce -> %d %s", resp.StatusCode, body)
 	}
 	if strings.Contains(string(body), "<script>") {
@@ -592,7 +609,7 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	req = env.newReq(http.MethodGet, "/node/v0/keys", nil)
 	env.sign(req, nil, "sig1", nodeKeyID(t, n.jwk), n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Errorf("GET /keys with sha256 SPKI keyid -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
 
@@ -614,26 +631,26 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	single := env.newReq(http.MethodPut, "/node/v0/keys", putBody)
 	env.sign(single, putBody, "sig1", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(single)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT202" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT202" {
 		t.Errorf("single-signed PUT /keys -> %d %s, want 401 NP_AUT202", resp.StatusCode, body)
 	}
 	// sig2 signed by the wrong key -> 401 NP_AUT202.
 	req, _ = makeDual(n.keyID, n.priv, newID, n.priv)
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT202" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT202" {
 		t.Errorf("sig2 wrong key -> %d %s, want 401 NP_AUT202", resp.StatusCode, body)
 	}
 	// sig1 using the sha256:hex(SPKI) key id of the old key -> 401 NP_AUT201.
 	req, _ = makeDual(nodeKeyID(t, n.jwk), n.priv, newID, newPriv)
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Errorf("PUT /keys sig1 with sha256 SPKI keyid -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
 	// sig2 keyid must be the RFC 7638 thumbprint of the new node_key; the
 	// sha256:hex(SPKI) key id of the new key -> 401 NP_AUT202.
 	req, _ = makeDual(n.keyID, n.priv, nodeKeyID(t, newJWK), newPriv)
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT202" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT202" {
 		t.Errorf("PUT /keys sig2 with sha256 SPKI keyid -> %d %s, want 401 NP_AUT202", resp.StatusCode, body)
 	}
 	// Identical new key -> 409 NP_TRN107.
@@ -644,7 +661,7 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	env.sign(req, sameBody, "sig1", n.keyID, n.priv, nonce(t))
 	env.sign(req, sameBody, "sig2", sameID, n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "NP_TRN107" {
+	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "TRN107" {
 		t.Errorf("identical key rotation -> %d %s, want 409 NP_TRN107", resp.StatusCode, body)
 	}
 
@@ -660,7 +677,7 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	req = env.newReq(http.MethodGet, "/node/v0/keys", nil)
 	env.sign(req, nil, "sig1", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT201" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT201" {
 		t.Errorf("old key after rotation -> %d %s, want 401 NP_AUT201", resp.StatusCode, body)
 	}
 	req = env.newReq(http.MethodGet, "/node/v0/keys", nil)
@@ -680,11 +697,11 @@ func TestKeysEndpointsAndDualSignature(t *testing.T) {
 	env.sign(replay, conflictBody, "sig1", newID, newPriv, nonce(t))
 	env.sign(replay, conflictBody, "sig2", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(replay)
-	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "NP_TRN107" {
+	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "TRN107" {
 		t.Fatalf("bound-key rotation = %d %s, want 409 NP_TRN107", resp.StatusCode, body)
 	}
 	resp, body = env.do(replay.Clone(context.Background()))
-	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "NP_AUT203" {
+	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp, body) != "AUT203" {
 		t.Errorf("replayed PUT /keys -> %d %s, want 401 NP_AUT203", resp.StatusCode, body)
 	}
 	_ = ctx
@@ -713,7 +730,7 @@ func TestE2EEEndpointsAndHeartbeatEncryption(t *testing.T) {
 		Error *string `json:"error"`
 	}
 	_ = json.Unmarshal(body, &e2eeResp)
-	if e2eeResp.Mode != "blocked" || e2eeResp.Error == nil || *e2eeResp.Error != "NP_CRP302" || !e2eeResp.Server.Supported || e2eeResp.Server.E2EEKey == nil {
+	if e2eeResp.Mode != "blocked" || e2eeResp.Error == nil || *e2eeResp.Error != "CRP302" || !e2eeResp.Server.Supported || e2eeResp.Server.E2EEKey == nil {
 		t.Fatalf("initial e2ee = %+v (body %s)", e2eeResp, body)
 	}
 	env.verifyResp(resp, body, req, nil)
@@ -724,7 +741,7 @@ func TestE2EEEndpointsAndHeartbeatEncryption(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	env.sign(req, hbBody, "sig1", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusNotImplemented || errCode(t, resp, body) != "NP_CRP302" {
+	if resp.StatusCode != http.StatusNotImplemented || errCode(t, resp, body) != "CRP302" {
 		t.Errorf("plaintext heartbeat while blocked -> %d %s, want 501 NP_CRP302", resp.StatusCode, body)
 	}
 
@@ -761,7 +778,7 @@ func TestE2EEEndpointsAndHeartbeatEncryption(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	env.sign(req, hbBody, "sig1", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusForbidden || errCode(t, resp, body) != "NP_CRP301" {
+	if resp.StatusCode != http.StatusForbidden || errCode(t, resp, body) != "CRP301" {
 		t.Errorf("plaintext heartbeat under e2ee -> %d %s, want 403 NP_CRP301", resp.StatusCode, body)
 	}
 
@@ -828,7 +845,7 @@ func TestE2EEEndpointsAndHeartbeatEncryption(t *testing.T) {
 	req.Header.Set(snp.HeaderContentDigest, snp.ContentDigestSHA256(badWire))
 	env.sign(req, badWire, "sig1", n.keyID, n.priv, non2)
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "NP_CRP303" {
+	if resp.StatusCode != http.StatusBadRequest || errCode(t, resp, body) != "CRP303" {
 		t.Errorf("corrupted encrypted heartbeat -> %d %s, want 400 NP_CRP303", resp.StatusCode, body)
 	}
 	// Stale kid -> 409 NP_CRP304.
@@ -839,7 +856,7 @@ func TestE2EEEndpointsAndHeartbeatEncryption(t *testing.T) {
 	req.Header.Set(snp.HeaderContentDigest, snp.ContentDigestSHA256(wire))
 	env.sign(req, wire, "sig1", n.keyID, n.priv, nonce(t))
 	resp, body = env.do(req)
-	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "NP_CRP304" {
+	if resp.StatusCode != http.StatusConflict || errCode(t, resp, body) != "CRP304" {
 		t.Errorf("stale kid heartbeat -> %d %s, want 409 NP_CRP304", resp.StatusCode, body)
 	}
 
