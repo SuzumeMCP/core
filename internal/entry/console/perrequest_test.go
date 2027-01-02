@@ -373,6 +373,12 @@ func TestPerRequestRFC9421HTTP(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("RFC9421 POST /auth/logout = %d %s, want 200", rec.Code, rec.Body.String())
 	}
+	if sessionCookie(rec) != nil {
+		t.Fatalf("device-key logout must not emit Set-Cookie")
+	}
+	if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+		t.Fatalf("device-key logout must not emit Set-Cookie, got %v", sc)
+	}
 
 	// --- rejections -------------------------------------------------------
 	// After every rejection a valid request clears the failure counter.
@@ -573,6 +579,25 @@ func TestPerRequestDPoPAndAccessTokenHTTP(t *testing.T) {
 	rec = e.do(http.MethodGet, PathMe, "", header{"DPoP": proof, "Authorization": "DPoP " + unknownRaw})
 	if rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "CO_AUT206" {
 		t.Fatalf("unknown token = %d %s, want 401 CO_AUT206", rec.Code, rec.Body.String())
+	}
+
+	// --- POST /console/v0/auth/logout (DPoP-signed, no Cookie) ----------
+	// Device-key logout is a safe no-op and must not emit any Set-Cookie.
+	nonce = nextNonce("logout")
+	proof = signDPoPWithATH(t, key, http.MethodPost, testOrigin+PathLogout,
+		e.clock.Now().Unix(), "jti-pr-10-logout", nonce, "")
+	rec = e.do(http.MethodPost, PathLogout, "", header{"DPoP": proof})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DPoP POST %s = %d %s, want 200", PathLogout, rec.Code, rec.Body.String())
+	}
+	if decodeBody(t, rec)["logged_out"] != true {
+		t.Fatalf("DPoP POST %s body = %s, want logged_out true", PathLogout, rec.Body.String())
+	}
+	if sessionCookie(rec) != nil {
+		t.Fatalf("device-key logout must not emit Set-Cookie")
+	}
+	if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+		t.Fatalf("device-key logout must not emit Set-Cookie, got %v", sc)
 	}
 	if got := e.sessionCount(); got != sessionsBefore {
 		t.Fatalf("console_sessions count = %d, want %d", got, sessionsBefore)

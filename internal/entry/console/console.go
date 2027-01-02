@@ -486,7 +486,11 @@ func (h *handler) handleLogout(w http.ResponseWriter, r *http.Request, sess *con
 		writeFault(w, f)
 		return
 	}
-	consoleauth.ClearSessionCookie(w)
+	// Only a Cookie session has a cookie to clear. A per-request device-key
+	// authentication has no session (ID is empty) and must emit no Set-Cookie.
+	if sess.ID != "" {
+		consoleauth.ClearSessionCookie(w)
+	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"logged_out": true})
 }
 
