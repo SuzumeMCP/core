@@ -5,7 +5,7 @@ openapi: "3.1.0"
 info:
   title: "SuzumeMCP Console API"
   version: "0.1.0"
-  description: "SuzumeMCP Console Profile（ベースパス /console/v0）の機械可読仕様。正本は docs/suzumemcp-spec-v0.1.md §2.4 と docs/suzumemcp-spec-oauth-and-files.md（reauth・認証）。本書は docs/gen-spec-exports.py が実装のルート登録と正本から決定的に生成する。\n認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。認証済み全ルートは Cookie セッションまたは毎リクエスト端末鍵認証（RFC 9421 推奨 / DPoP）を受理し、毎リクエスト端末鍵認証はセッションを偽造しない。AI 主体のトークン（Authorization: Bearer）は 403 CO_AUT201。Cookie セッションと端末鍵認証ヘッダ（DPoP / Signature-Input / Signature / Authorization: DPoP）の混在は 400 SV_REQ102 で即拒否。不安全メソッド（POST/PUT/DELETE/PATCH）の X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証は Cookie セッション時のみ必須（403 CO_AUT203）。端末鍵登録 POST /console/v0/auth/device-keys は 201 CredentialView（key_id=sha256:+hex(SHA-256(SPKI DER))、jkt=RFC 7638 thumbprint）で、単発 reauth keys.manage（target_id=\"new\"）必須、alg 排他（ES256=DPoP 専用 / ecdsa-p256-sha256=RFC 9421 専用）、非 P-256・重複は 400 SV_REQ102。単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\nx-suzume-implementation は internal/entry/console に登録済みのルートが registered、未登録の正本ルートが spec-only（現時点は POST /console/v0/auth/device-keys の 1 本のみ・PR-S2 で registered 予定）。"
+  description: "SuzumeMCP Console Profile（ベースパス /console/v0）の機械可読仕様。正本は docs/suzumemcp-spec-v0.1.md §2.4 と docs/suzumemcp-spec-oauth-and-files.md（reauth・認証）。本書は docs/gen-spec-exports.py が実装のルート登録と正本から決定的に生成する。\n認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。認証済み全ルートは Cookie セッションまたは毎リクエスト端末鍵認証（RFC 9421 推奨 / DPoP）を受理し、毎リクエスト端末鍵認証はセッションを偽造しない。AI 主体のトークン（Authorization: Bearer）は 403 CO_AUT201。Cookie セッションと端末鍵認証ヘッダ（DPoP / Signature-Input / Signature / Authorization: DPoP）の混在は 400 SV_REQ102 で即拒否。不安全メソッド（POST/PUT/DELETE/PATCH）の X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証は Cookie セッション時のみ必須（403 CO_AUT203）。端末鍵登録 POST /console/v0/auth/device-keys は 201 CredentialView（key_id=sha256:+hex(SHA-256(SPKI DER))、jkt=RFC 7638 thumbprint）で、単発 reauth keys.manage（target_id=\"new\"）必須、alg 排他（ES256=DPoP 専用 / ecdsa-p256-sha256=RFC 9421 専用）、非 P-256・重複は 400 SV_REQ102。単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\nx-suzume-implementation は internal/entry/console に登録済みのルートが registered、未登録の正本ルートが spec-only（現時点で spec-only 0 本・正本の全ルートが実装済み）。"
 servers:
   - url: "/"
     description: "同一オリジン（public_url）"
@@ -433,14 +433,14 @@ paths:
     post:
       tags:
         - "認証"
-      summary: "端末鍵登録（認証済み管理者＋`reauth` 単発 `keys.manage`・`target_id`=`\"new\"`）。`{label?, alg, public_key}` → `201 CredentialView`（`key_id`=`sha256:`+hex(SHA-256(SPKI DER))、`jkt`=RFC 7638 thumbprint）。`alg` は排他（`ES256`=DPoP 専用、`ecdsa-p256-sha256`=RFC 9421 専用）、非 P-256・重複は `400 SV_REQ102`、監査記録必須。Go 実装は PR-S2（`spec-only`）"
+      summary: "端末鍵登録（認証済み管理者＋`reauth` 単発 `keys.manage`・`target_id`=`\"new\"`）。`{label?, alg, public_key}` → `201 CredentialView`（`key_id`=`sha256:`+hex(SHA-256(SPKI DER))、`jkt`=RFC 7638 thumbprint）。`alg` は排他（`ES256`=DPoP 専用、`ecdsa-p256-sha256`=RFC 9421 専用）、非 P-256・重複は `400 SV_REQ102`、監査記録必須。Go 実装済み（PR-S2）"
       operationId: "console_auth_device_keys_post"
       security:
         - ConsoleSession: []
           ConsoleCSRF: []
         - DeviceKeyDPoP: []
         - DeviceKeyRFC9421: []
-      x-suzume-implementation: "spec-only"
+      x-suzume-implementation: "registered"
       requestBody:
         required: true
         content:

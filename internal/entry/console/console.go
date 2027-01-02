@@ -2,6 +2,7 @@ package consoleentry
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	stderrors "errors"
 	"io"
@@ -29,6 +30,7 @@ const (
 	PathMe                = "/console/v0/auth/me"
 	PathCredentials       = "/console/v0/auth/credentials"
 	PathCredential        = "/console/v0/auth/credentials/{id}"
+	PathDeviceKeys        = "/console/v0/auth/device-keys"
 	PathCredentialDisable = "/console/v0/auth/credentials/{id}/disable"
 	PathWebAuthnRegBegin  = "/console/v0/auth/webauthn/register/begin"
 	PathWebAuthnRegFinish = "/console/v0/auth/webauthn/register/finish"
@@ -83,6 +85,7 @@ type handler struct {
 //	GET    /console/v0/auth/credentials                credential list
 //	DELETE /console/v0/auth/credentials/{id}           credential deletion (single-use reauth admin.credential.manage, target_id={id}; 409 CO_RES402 on last)
 //	POST   /console/v0/auth/credentials/{id}/disable   credential disable (same reauth; 409 CO_RES402 on last)
+//	POST   /console/v0/auth/device-keys                device key registration (single-use reauth keys.manage, target_id="new"; 201 CredentialView)
 //	POST   /console/v0/auth/webauthn/register/begin    passkey enrollment begin (single-use reauth keys.manage, target_id="new")
 //	POST   /console/v0/auth/webauthn/register/finish   passkey enrollment finish (same reauth)
 //	POST   /console/v0/auth/totp/enroll/begin          TOTP enrollment begin (same reauth)
@@ -142,6 +145,7 @@ func Register(r *httpapi.Router, opts Options) error {
 	r.HandleFunc(http.MethodGet, PathCredentials, h.withSession(h.handleCredentials))
 	r.HandleFunc(http.MethodDelete, PathCredential, h.withSession(h.handleCredentialDelete))
 	r.HandleFunc(http.MethodPost, PathCredentialDisable, h.withSession(h.handleCredentialDisable))
+	r.HandleFunc(http.MethodPost, PathDeviceKeys, h.withSession(h.handleDeviceKeyRegister))
 	r.HandleFunc(http.MethodPost, PathWebAuthnRegBegin, h.withSession(h.handleWebAuthnRegBegin))
 	r.HandleFunc(http.MethodPost, PathWebAuthnRegFinish, h.withSession(h.handleWebAuthnRegFinish))
 	r.HandleFunc(http.MethodPost, PathTOTPEnrollBegin, h.withSession(h.handleTOTPEnrollBegin))
@@ -454,6 +458,51 @@ func (h *handler) handleCredentialDisable(w http.ResponseWriter, r *http.Request
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"credential_id": id, "status": "disabled"})
 }
 
+// handleDeviceKeyRegister is POST /console/v0/auth/device-keys: registers a
+// P-256 device key (ES256 for DPoP, ecdsa-p256-sha256 for RFC 9421) for the
+// session principal and answers 201 CredentialView (key_id, jkt). The client
+// must present a single-use keys.manage reauth token bound to target_id
+// "new"; the body is {label?, alg, public_key} with public_key the base64
+// standard (padded) SPKI DER of a P-256 key. Invalid JSON is 400 SV_REQ101,
+// an invalid base64 public_key, invalid alg, non-P-256 key or duplicate key is
+// 400 SV_REQ102, and bodies over 64 KiB are 413 SV_REQ501.
+func (h *handler) handleDeviceKeyRegister(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
+	body, ok := readJSONBody(w, r, false)
+	if !ok {
+		return
+	}
+	var req struct {
+		Label     string `json:"label,omitempty"`
+		Alg       string `json:"alg"`
+		PublicKey string `json:"public_key"`
+	}
+	if err := decodeStrictJSON(body, &req); err != nil {
+		h.recordAudit(r.Context(), sess.PrincipalID, audit.ActionConsoleDeviceKeyDenied, "device_key", "",
+			audit.OutcomeDenied, map[string]any{"reason": "invalid_request"}, h.svc.BucketIP(r))
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ101", "request body is not valid JSON"))
+		return
+	}
+	// Single-use reauth scope keys.manage with target_id "new".
+	if !h.requireReauth(w, r, sess, consoleauth.ScopeKeysManage, reauthNewCredentialTarget) {
+		return
+	}
+	spki, err := base64.StdEncoding.DecodeString(req.PublicKey)
+	if err != nil {
+		h.recordAudit(r.Context(), sess.PrincipalID, audit.ActionConsoleDeviceKeyDenied, "device_key", "",
+			audit.OutcomeDenied, map[string]any{"reason": "invalid_base64"}, h.svc.BucketIP(r))
+		writeFault(w, consoleauth.FaultFromCode("SV_REQ102", "public_key must be base64 standard encoded SPKI DER"))
+		return
+	}
+	ctx := consoleauth.WithAuditMeta(r.Context(), httpapi.RequestID(r.Context()), h.svc.BucketIP(r))
+	view, f := h.svc.RegisterDeviceKey(ctx, sess, req.Label, req.Alg, spki)
+	if f != nil {
+		writeFault(w, f)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpapi.WriteJSON(w, http.StatusCreated, view)
+}
+
 func (h *handler) handleWebAuthnRegBegin(w http.ResponseWriter, r *http.Request, sess *consoleauth.SessionInfo) {
 	var req struct {
 		Name string `json:"name,omitempty"`
@@ -609,6 +658,21 @@ func decodeJSON(body []byte, dst any) error {
 		return err
 	}
 	// Reject trailing non-whitespace data.
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		return stderrors.New("trailing data after JSON value")
+	}
+	return nil
+}
+
+// decodeStrictJSON decodes exactly one JSON value and rejects unknown fields
+// (DeviceKeyRegisterRequest declares additionalProperties: false).
+func decodeStrictJSON(body []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
 	var extra json.RawMessage
 	if err := dec.Decode(&extra); err != io.EOF {
 		return stderrors.New("trailing data after JSON value")

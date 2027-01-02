@@ -12,6 +12,7 @@ import (
 	stderrors "errors"
 	"math/big"
 
+	"github.com/SuzumeMCP/server/internal/audit"
 	"github.com/SuzumeMCP/server/internal/crypto"
 	"github.com/SuzumeMCP/server/internal/platform"
 	"github.com/SuzumeMCP/server/internal/store"
@@ -25,6 +26,7 @@ type CredentialView struct {
 	Label      string `json:"label,omitempty"`
 	Alg        string `json:"alg,omitempty"`
 	KeyID      string `json:"key_id,omitempty"`
+	JKT        string `json:"jkt,omitempty"`
 	Status     string `json:"status"`
 	CreatedAt  int64  `json:"created_at"`
 	LastUsedAt *int64 `json:"last_used_at,omitempty"`
@@ -74,7 +76,7 @@ func (s *Service) ListCredentials(ctx context.Context, sess *SessionInfo) (*Cred
 	}
 	for _, k := range dk {
 		out.DeviceKeys = append(out.DeviceKeys, CredentialView{
-			ID: k.ID, Type: "device_key", Label: k.Label, Alg: k.Alg, KeyID: k.KeyID,
+			ID: k.ID, Type: "device_key", Label: k.Label, Alg: k.Alg, KeyID: k.KeyID, JKT: k.JKT,
 			Status: k.Status, CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt,
 		})
 	}
@@ -179,16 +181,20 @@ func sameP256PublicKey(a, b *ecdsa.PublicKey) bool {
 
 // RegisterDeviceKey registers a P-256 device key for the session principal.
 // alg must be one of ecdsa-p256-sha256 / ES256; an Ed25519 or otherwise
-// non-P-256 public key is rejected (400 SV_REQ102).
+// non-P-256 public key is rejected (400 SV_REQ102). Every accepted
+// registration and every rejected attempt is written to the append-only audit
+// log (console.device_key.registered / console.device_key.denied).
 func (s *Service) RegisterDeviceKey(ctx context.Context, sess *SessionInfo, label, alg string, spkiDER []byte) (*CredentialView, *Fault) {
 	if sess == nil {
 		return nil, fault("CO_AUT205", "console session required")
 	}
 	if alg != AlgDeviceRFC9421 && alg != AlgDeviceDPoP {
+		s.auditDeviceKey(ctx, sess, audit.OutcomeDenied, "", map[string]any{"reason": "invalid_alg"})
 		return nil, fault("SV_REQ102", "device key alg must be ecdsa-p256-sha256 or ES256")
 	}
 	pub, ok := p256PublicKeyFromSPKI(spkiDER)
 	if !ok {
+		s.auditDeviceKey(ctx, sess, audit.OutcomeDenied, "", map[string]any{"reason": "invalid_public_key", "alg": alg})
 		return nil, fault("SV_REQ102", "device key must be an ECDSA P-256 public key")
 	}
 	id, err := s.ids.New(platform.PrefixDeviceKey)
@@ -204,14 +210,50 @@ func (s *Service) RegisterDeviceKey(ctx context.Context, sess *SessionInfo, labe
 	}
 	if cerr := s.st.CreateDeviceKey(ctx, row); cerr != nil {
 		if store.IsKind(cerr, store.KindConstraint) {
+			s.auditDeviceKey(ctx, sess, audit.OutcomeDenied, "", map[string]any{
+				"reason": "duplicate", "alg": alg, "key_id": row.KeyID, "jkt": row.JKT,
+			})
 			return nil, fault("SV_REQ102", "device key is already registered")
 		}
+		s.auditDeviceKey(ctx, sess, audit.OutcomeFailure, "", map[string]any{"reason": "persistence_failed", "alg": alg})
 		return nil, internalFault("device key persistence failed")
 	}
+	s.auditDeviceKey(ctx, sess, audit.OutcomeSuccess, id, map[string]any{
+		"alg": alg, "key_id": row.KeyID, "jkt": row.JKT,
+	})
 	return &CredentialView{
-		ID: id, Type: "device_key", Label: label, Alg: alg, KeyID: row.KeyID,
+		ID: id, Type: "device_key", Label: label, Alg: alg, KeyID: row.KeyID, JKT: row.JKT,
 		Status: "active", CreatedAt: now,
 	}, nil
+}
+
+// auditDeviceKey appends one device-key registration audit row. Accepted
+// registrations use console.device_key.registered; rejected or failed attempts
+// use console.device_key.denied. An audit write failure is logged but never
+// masks the registration outcome.
+func (s *Service) auditDeviceKey(ctx context.Context, sess *SessionInfo, outcome, targetID string, detail map[string]any) {
+	rec := s.auditor
+	if rec == nil {
+		rec = audit.NewRecorder(s.clock)
+	}
+	action := audit.ActionConsoleDeviceKeyRegistered
+	if outcome != audit.OutcomeSuccess {
+		action = audit.ActionConsoleDeviceKeyDenied
+	}
+	meta := auditMetaFromContext(ctx)
+	if _, err := rec.Record(ctx, s.st, audit.Entry{
+		ActorType:  audit.ActorOwner,
+		ActorID:    sess.PrincipalID,
+		Action:     action,
+		TargetType: "device_key",
+		TargetID:   targetID,
+		Outcome:    outcome,
+		RequestID:  meta.RequestID,
+		IPHash:     meta.IPHash,
+		Detail:     detail,
+	}); err != nil {
+		s.log.Error("console device key audit failed", "action", action)
+	}
 }
 
 // parseDPoPPublicJWK parses the public EC P-256 JWK of a DPoP proof. Any

@@ -192,13 +192,14 @@ func FaultFromCode(code, detail string) *Fault { return fault(code, detail) }
 
 // Service is the Console authentication domain service.
 type Service struct {
-	st    *store.Store
-	cfg   *config.Config
-	clock platform.Clock
-	ids   *platform.Generator
-	kek   *crypto.KEK
-	salt  []byte
-	log   *slog.Logger
+	st      *store.Store
+	cfg     *config.Config
+	clock   platform.Clock
+	ids     *platform.Generator
+	kek     *crypto.KEK
+	salt    []byte
+	log     *slog.Logger
+	auditor *audit.Recorder
 
 	idleTTLSec      int64
 	maxTTLSec       int64
@@ -253,6 +254,7 @@ func NewService(opts Options) (*Service, error) {
 		kek:             opts.KEK,
 		salt:            append([]byte(nil), opts.IPHashSalt...),
 		log:             logger,
+		auditor:         audit.NewRecorder(clock),
 		idleTTLSec:      cfg.Console.SessionIdleTTLSec,
 		maxTTLSec:       cfg.Console.SessionMaxTTLSec,
 		reauthTTLSec:    cfg.Console.ReauthTTLSec,
