@@ -143,7 +143,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | 認証 | POST | `/console/v0/auth/webauthn/register/finish` | WebAuthn/Passkey 登録完了（同上の `reauth`・`target_id`=`"new"`）。`{challenge_id, credential, name?}` を受け資格情報を作成 |
 | 認証 | POST | `/console/v0/auth/totp/enroll/begin` | TOTP 登録開始（`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。`challenge_id`・`secret`・`otpauth_uri` を返す（`Cache-Control: no-store`） |
 | 認証 | POST | `/console/v0/auth/totp/enroll/finish` | TOTP 登録完了（同上の `reauth`・`target_id`=`"new"`）。`{challenge_id, code}` を検証して有効化 |
-| 認証 | POST | `/console/v0/auth/device-keys` | 端末鍵登録（認証済み管理者＋`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。`{label?, alg, public_key}` → `201 CredentialView`（`key_id`=`sha256:`+hex(SHA-256(SPKI DER))、`jkt`=RFC 7638 thumbprint）。`alg` は排他（`ES256`=DPoP 専用、`ecdsa-p256-sha256`=RFC 9421 専用）、非 P-256・重複は `400 SV_REQ102`、監査記録必須。Go 実装は PR-S2（`spec-only`） |
+| 認証 | POST | `/console/v0/auth/device-keys` | 端末鍵登録（認証済み管理者＋`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。`{label?, alg, public_key}` → `201 CredentialView`（`key_id`=`sha256:`+hex(SHA-256(SPKI DER))、`jkt`=RFC 7638 thumbprint）。`alg` は排他（`ES256`=DPoP 専用、`ecdsa-p256-sha256`=RFC 9421 専用）、非 P-256・重複は `400 SV_REQ102`、監査記録必須。Go 実装済み（PR-S2） |
 | 監視・SSE | GET | `/console/v0/overview` | 全体サマリー |
 | 監視・SSE | GET | `/console/v0/dashboard` | ダッシュボード情報 |
 | 監視・SSE | GET | `/console/v0/badges` | 未承認・停止等のバッジ件数 |

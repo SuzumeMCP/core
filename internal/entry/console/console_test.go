@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
@@ -950,5 +951,274 @@ func TestLoginLockoutHTTP(t *testing.T) {
 	rec = e.do(http.MethodPost, PathLogin, fmt.Sprintf(`{"method":"totp","principal":%q,"code":%q}`, testAdminNm, code), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login after lock release = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// ---------------------------------------------------------------- device key registration over HTTP (PR-S2)
+
+func deviceKeyRegisterBody(t *testing.T, alg, pub, label string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"label": label, "alg": alg, "public_key": pub})
+	if err != nil {
+		t.Fatalf("marshal device key body: %v", err)
+	}
+	return string(b)
+}
+
+// expectedDeviceKeyJKT independently computes the RFC 7638 JWK thumbprint of
+// a P-256 public key: base64url(sha256(`{"crv":"P-256","kty":"EC","x":"...","y":"..."}`)).
+func expectedDeviceKeyJKT(key *ecdsa.PrivateKey) string {
+	x := base64.RawURLEncoding.EncodeToString(pad32(key.PublicKey.X.Bytes()))
+	y := base64.RawURLEncoding.EncodeToString(pad32(key.PublicKey.Y.Bytes()))
+	canonical := `{"crv":"P-256","kty":"EC","x":"` + x + `","y":"` + y + `"}`
+	sum := sha256.Sum256([]byte(canonical))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// TestDeviceKeyRegisterHTTP drives POST /console/v0/auth/device-keys over HTTP:
+// reauth gating (single-use keys.manage target_id "new"), both algorithms,
+// 201 CredentialView with key_id and jkt, the 400 SV_REQ102 / SV_REQ101
+// validation rejections, the auth envelope (401 CO_AUT205, 403 CO_AUT201,
+// 403 CO_AUT203), the 64 KiB body bound (413 SV_REQ501), the audit records
+// (console.device_key.registered / console.device_key.denied), and a login
+// with each HTTP-registered key (DPoP 2-step nonce challenge and RFC 9421).
+func TestDeviceKeyRegisterHTTP(t *testing.T) {
+	e := newEnv(t, nil)
+	secret := randomSecret(t)
+	e.seedTOTP("totp_01JQZ0000000000000000001", secret)
+	ls := e.loginWithTOTP(secret)
+
+	dpopKey, dpopSPKI := deviceKey(t)
+	dpopBody := deviceKeyRegisterBody(t, consoleauth.AlgDeviceDPoP, base64.StdEncoding.EncodeToString(dpopSPKI), "phone")
+
+	// --- authentication envelope ------------------------------------------
+	// No cookie -> 401 CO_AUT205.
+	rec := e.do(http.MethodPost, PathDeviceKeys, dpopBody, nil)
+	if rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "CO_AUT205" {
+		t.Fatalf("device-keys without cookie = %d %s, want 401 CO_AUT205", rec.Code, rec.Body.String())
+	}
+	// AI Bearer token -> 403 CO_AUT201 before any session check.
+	now := e.clock.Now().Unix()
+	rawToken := "ai-device-key-token-0123456789abcdef"
+	if err := e.st.InsertToken(e.ctx, store.Token{
+		ID: "tok_01JQZ00000000000000000093", TokenHash: testSHA256Hex(rawToken),
+		TokenType: store.TokenTypeAccess, PrincipalID: testAdminID, Audience: "mcp",
+		Scope: "mcp", IssuedAt: now, ExpiresAt: now + 3600,
+	}); err != nil {
+		t.Fatalf("InsertToken: %v", err)
+	}
+	rec = e.do(http.MethodPost, PathDeviceKeys, dpopBody, header{"Authorization": "Bearer " + rawToken})
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "CO_AUT201" {
+		t.Fatalf("device-keys with Bearer = %d %s, want 403 CO_AUT201", rec.Code, rec.Body.String())
+	}
+	// Cookie session without CSRF/Origin/Sec-Fetch-Site -> 403 CO_AUT203.
+	rec = e.do(http.MethodPost, PathDeviceKeys, dpopBody, nil, ls.cookie)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "CO_AUT203" {
+		t.Fatalf("device-keys without CSRF = %d %s, want 403 CO_AUT203", rec.Code, rec.Body.String())
+	}
+
+	// --- reauth gating (single-use keys.manage, target_id "new") -----------
+	// No X-Suzume-Reauth header -> 403 CO_AUT202.
+	rec = e.do(http.MethodPost, PathDeviceKeys, dpopBody, ls.secureHeaders(), ls.cookie)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "CO_AUT202" {
+		t.Fatalf("device-keys without reauth = %d %s, want 403 CO_AUT202", rec.Code, rec.Body.String())
+	}
+	// A keys.manage token bound to another target_id -> 403 CO_AUT202.
+	wrongTarget := e.reauth(ls, secret, consoleauth.ScopeKeysManage, "other")
+	rec = e.do(http.MethodPost, PathDeviceKeys, dpopBody, withReauth(ls, wrongTarget), ls.cookie)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "CO_AUT202" {
+		t.Fatalf("device-keys wrong target_id = %d %s, want 403 CO_AUT202", rec.Code, rec.Body.String())
+	}
+
+	// --- success: ES256 (DPoP) --------------------------------------------
+	tok := e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathDeviceKeys, dpopBody, withReauth(ls, tok), ls.cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("device-keys ES256 = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("device-keys Cache-Control = %q, want no-store", cc)
+	}
+	view := decodeBody(t, rec)
+	wantKeyID := crypto.KeyIDFromSPKI(dpopSPKI)
+	wantJKT := expectedDeviceKeyJKT(dpopKey)
+	if view["type"] != "device_key" || view["alg"] != consoleauth.AlgDeviceDPoP || view["label"] != "phone" || view["status"] != "active" {
+		t.Fatalf("device-keys ES256 view = %v", view)
+	}
+	if !strings.HasPrefix(wantKeyID, "sha256:") || view["key_id"] != wantKeyID || view["jkt"] != wantJKT {
+		t.Fatalf("device-keys ES256 key_id/jkt = %v / %v, want %s / %s", view["key_id"], view["jkt"], wantKeyID, wantJKT)
+	}
+	dpopID, _ := view["id"].(string)
+	if dpopID == "" || !strings.HasPrefix(dpopID, "dk_") {
+		t.Fatalf("device-keys ES256 id = %q", dpopID)
+	}
+	if int64(view["created_at"].(float64)) != e.clock.Now().Unix() {
+		t.Fatalf("device-keys created_at = %v, want %d", view["created_at"], e.clock.Now().Unix())
+	}
+	// Reusing the spent single-use reauth token -> 403 CO_AUT202.
+	rec = e.do(http.MethodPost, PathDeviceKeys, dpopBody, withReauth(ls, tok), ls.cookie)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "CO_AUT202" {
+		t.Fatalf("device-keys reused reauth = %d %s, want 403 CO_AUT202", rec.Code, rec.Body.String())
+	}
+
+	// --- success: ecdsa-p256-sha256 (RFC 9421) ----------------------------
+	rfcKey, rfcSPKI := deviceKey(t)
+	rfcBody := deviceKeyRegisterBody(t, consoleauth.AlgDeviceRFC9421, base64.StdEncoding.EncodeToString(rfcSPKI), "cli")
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathDeviceKeys, rfcBody, withReauth(ls, tok), ls.cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("device-keys ecdsa-p256-sha256 = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	view = decodeBody(t, rec)
+	if view["alg"] != consoleauth.AlgDeviceRFC9421 || view["label"] != "cli" || view["status"] != "active" || view["type"] != "device_key" {
+		t.Fatalf("device-keys RFC9421 view = %v", view)
+	}
+	rfcKeyID := crypto.KeyIDFromSPKI(rfcSPKI)
+	if view["key_id"] != rfcKeyID || view["jkt"] != expectedDeviceKeyJKT(rfcKey) {
+		t.Fatalf("device-keys RFC9421 key_id/jkt = %v / %v, want %s / %s", view["key_id"], view["jkt"], rfcKeyID, expectedDeviceKeyJKT(rfcKey))
+	}
+
+	// --- validation rejections ---------------------------------------------
+	tryRegister := func(alg string, spki []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		b := deviceKeyRegisterBody(t, alg, base64.StdEncoding.EncodeToString(spki), "bad")
+		tk := e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+		return e.do(http.MethodPost, PathDeviceKeys, b, withReauth(ls, tk), ls.cookie)
+	}
+	want102 := func(name string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "SV_REQ102" {
+			t.Fatalf("%s = %d %s, want 400 SV_REQ102", name, rec.Code, rec.Body.String())
+		}
+	}
+	// Ed25519 public key.
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("ed25519.GenerateKey: %v", err)
+	}
+	edSPKI, err := x509.MarshalPKIXPublicKey(edPub)
+	if err != nil {
+		t.Fatalf("MarshalPKIXPublicKey(ed25519): %v", err)
+	}
+	want102("Ed25519 public_key", tryRegister(consoleauth.AlgDeviceDPoP, edSPKI))
+	// Unknown alg.
+	_, otherSPKI := deviceKey(t)
+	want102("invalid alg", tryRegister("EdDSA", otherSPKI))
+	// Invalid base64 public_key.
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathDeviceKeys,
+		deviceKeyRegisterBody(t, consoleauth.AlgDeviceDPoP, "!!!not-base64!!!", "bad"), withReauth(ls, tok), ls.cookie)
+	want102("invalid base64", rec)
+	// Duplicate key (key_id/jkt already registered): same alg and the other alg.
+	want102("duplicate ES256", tryRegister(consoleauth.AlgDeviceDPoP, dpopSPKI))
+	want102("duplicate ecdsa-p256-sha256", tryRegister(consoleauth.AlgDeviceRFC9421, dpopSPKI))
+
+	// Malformed JSON and unknown fields -> 400 SV_REQ101.
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathDeviceKeys, `{not json`, withReauth(ls, tok), ls.cookie)
+	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "SV_REQ101" {
+		t.Fatalf("malformed JSON = %d %s, want 400 SV_REQ101", rec.Code, rec.Body.String())
+	}
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	rec = e.do(http.MethodPost, PathDeviceKeys,
+		`{"alg":"ES256","public_key":"AAAA","extra":true}`, withReauth(ls, tok), ls.cookie)
+	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "SV_REQ101" {
+		t.Fatalf("unknown field = %d %s, want 400 SV_REQ101", rec.Code, rec.Body.String())
+	}
+
+	// Body over the 64 KiB bound -> 413 SV_REQ501.
+	tok = e.reauth(ls, secret, consoleauth.ScopeKeysManage, "new")
+	huge := `{"alg":"ES256","public_key":"` + strings.Repeat("A", 70*1024) + `"}`
+	rec = e.do(http.MethodPost, PathDeviceKeys, huge, withReauth(ls, tok), ls.cookie)
+	if rec.Code != http.StatusRequestEntityTooLarge || errorCode(t, rec) != "SV_REQ501" {
+		t.Fatalf("oversized body = %d %s, want 413 SV_REQ501", rec.Code, rec.Body.String())
+	}
+
+	// --- audit records -----------------------------------------------------
+	rows, err := e.st.ListAuditLogs(e.ctx, 500)
+	if err != nil {
+		t.Fatalf("ListAuditLogs: %v", err)
+	}
+	var registered, denied int
+	sawDPoP := false
+	for _, row := range rows {
+		switch row.Action {
+		case audit.ActionConsoleDeviceKeyRegistered:
+			registered++
+			if row.Outcome != audit.OutcomeSuccess || row.ActorType != audit.ActorOwner || row.ActorID != testAdminID || row.TargetType != "device_key" {
+				t.Errorf("registered audit row = %+v", row.AuditLog)
+			}
+			if row.TargetID == dpopID {
+				sawDPoP = true
+				if row.RequestID == "" || row.IPHash == "" {
+					t.Errorf("registered audit row missing request_id/ip_hash: %+v", row.AuditLog)
+				}
+				if !strings.Contains(row.DetailJSON, wantKeyID) || !strings.Contains(row.DetailJSON, wantJKT) || !strings.Contains(row.DetailJSON, `"alg":"ES256"`) {
+					t.Errorf("registered audit detail = %s", row.DetailJSON)
+				}
+				if strings.Contains(row.DetailJSON, base64.StdEncoding.EncodeToString(dpopSPKI)) {
+					t.Errorf("registered audit detail leaks the public key: %s", row.DetailJSON)
+				}
+			}
+		case audit.ActionConsoleDeviceKeyDenied:
+			denied++
+			if row.Outcome != audit.OutcomeDenied && row.Outcome != audit.OutcomeFailure {
+				t.Errorf("denied audit outcome = %q", row.Outcome)
+			}
+		}
+	}
+	if registered != 2 {
+		t.Errorf("console.device_key.registered rows = %d, want 2", registered)
+	}
+	if !sawDPoP {
+		t.Errorf("no registered audit row for the ES256 device key %s", dpopID)
+	}
+	if denied != 7 {
+		t.Errorf("console.device_key.denied rows = %d, want 7", denied)
+	}
+
+	// --- login with the HTTP-registered keys ------------------------------
+	// DPoP ES256: missing nonce -> 401 CO_AUT208 + DPoP-Nonce, retry -> 200.
+	loginNow := e.clock.Now().Unix()
+	htu := testOrigin + PathLogin
+	proof := signDPoP(t, dpopKey, "POST", htu, loginNow, "jti-reg-dpop-1", "")
+	rec = e.do(http.MethodPost, PathLogin, "", header{"DPoP": proof})
+	if rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "CO_AUT208" {
+		t.Fatalf("DPoP login without nonce = %d %s, want 401 CO_AUT208", rec.Code, rec.Body.String())
+	}
+	nonce := rec.Header().Get("DPoP-Nonce")
+	if nonce == "" {
+		t.Fatalf("DPoP-Nonce header is missing")
+	}
+	proof = signDPoP(t, dpopKey, "POST", htu, loginNow, "jti-reg-dpop-2", nonce)
+	rec = e.do(http.MethodPost, PathLogin, "", header{"DPoP": proof})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DPoP login with HTTP-registered key = %d %s", rec.Code, rec.Body.String())
+	}
+	if decodeBody(t, rec)["session"].(map[string]any)["auth_method"] != "device_key_dpop" {
+		t.Fatalf("DPoP auth_method = %s", rec.Body.String())
+	}
+	if sessionCookie(rec) == nil {
+		t.Fatalf("DPoP login with HTTP-registered key did not set the session cookie")
+	}
+
+	// RFC 9421 ecdsa-p256-sha256: signed login -> 200.
+	loginBody := `{}`
+	sum := sha256.Sum256([]byte(loginBody))
+	digest := "sha-256=:" + base64.StdEncoding.EncodeToString(sum[:]) + ":"
+	rfcNonce := "nonce-hw-reg-16bytes"
+	rec = e.do(http.MethodPost, PathLogin, loginBody, header{
+		"Content-Digest":  digest,
+		"Signature-Input": rfcInput(rfcKeyID, loginNow, rfcNonce, consoleauth.AlgDeviceRFC9421, consoleauth.RFC9421TagConsole),
+		"Signature":       rfcSignature(t, rfcKey, http.MethodPost, testOrigin+PathLogin, loginBody, rfcKeyID, loginNow, rfcNonce, consoleauth.AlgDeviceRFC9421, consoleauth.RFC9421TagConsole, "raw"),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("RFC9421 login with HTTP-registered key = %d %s", rec.Code, rec.Body.String())
+	}
+	if decodeBody(t, rec)["session"].(map[string]any)["auth_method"] != "device_key_rfc9421" {
+		t.Fatalf("RFC9421 auth_method = %s", rec.Body.String())
+	}
+	if sessionCookie(rec) == nil {
+		t.Fatalf("RFC9421 login with HTTP-registered key did not set the session cookie")
 	}
 }

@@ -68,7 +68,7 @@
   - リクエスト JSON: `{ "label"?: string, "alg": "ecdsa-p256-sha256" | "ES256", "public_key": string }`。`public_key` は **base64 standard（パディング付き）の SPKI DER**（P-256 のみ）。
   - レスポンス: **`201 CredentialView`**（`type: "device_key"`、`key_id = "sha256:" + hex(SHA-256(SPKI DER))`、`jkt` = RFC 7638 thumbprint）。
   - `alg` 排他（`ES256`＝DPoP 専用、`ecdsa-p256-sha256`＝RFC 9421 専用）。非 P-256 鍵・重複（`key_id` または `jkt` の既存一致）・不正 `alg` は **`400 SV_REQ102`**。登録・拒否は監査記録必須。
-  - Go 実装は PR-S2（正本先行。`docs/openapi-console.yaml` では `x-suzume-implementation: spec-only` 1 本。PR-S2 で `registered` にする）。
+  - Go 実装済み（PR-S2）。`docs/openapi-console.yaml` では `x-suzume-implementation: registered`（正本 §2.4 の全ルートが実装済み・`spec-only` 0 本）。
 - **Cookie なし API 環境の毎リクエスト端末鍵認証（案1）**:
   - Console Profile の認証済み全ルートは **Cookie セッション（`__Host-suzume_session`）** または **毎リクエスト端末鍵認証（RFC 9421 / DPoP）** を受理する。`POST /console/v0/auth/login` でのログインも引き続き可能。
   - 毎リクエスト端末鍵認証は**セッションを偽造しない**（`console_sessions` 行も `Set-Cookie` も作らない）。リクエストごとに端末鍵署名を検証する。

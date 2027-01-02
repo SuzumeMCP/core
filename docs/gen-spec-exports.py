@@ -898,7 +898,7 @@ def build_console_openapi():
                 "不安全メソッド（POST/PUT/DELETE/PATCH）の X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証は Cookie セッション時のみ必須（403 CO_AUT203）。"
                 "端末鍵登録 POST /console/v0/auth/device-keys は 201 CredentialView（key_id=sha256:+hex(SHA-256(SPKI DER))、jkt=RFC 7638 thumbprint）で、単発 reauth keys.manage（target_id=\"new\"）必須、alg 排他（ES256=DPoP 専用 / ecdsa-p256-sha256=RFC 9421 専用）、非 P-256・重複は 400 SV_REQ102。"
                 "単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\n"
-                "x-suzume-implementation は internal/entry/console に登録済みのルートが registered、未登録の正本ルートが spec-only（現時点は POST /console/v0/auth/device-keys の 1 本のみ・PR-S2 で registered 予定）。"
+                "x-suzume-implementation は internal/entry/console に登録済みのルートが registered、未登録の正本ルートが spec-only（現時点で spec-only 0 本・正本の全ルートが実装済み）。"
             ),
         },
         "servers": [{"url": "/", "description": "同一オリジン（public_url）"}],

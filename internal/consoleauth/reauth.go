@@ -27,6 +27,26 @@ func SessionFromContext(ctx context.Context) (*SessionInfo, bool) {
 	return sess, ok && sess != nil
 }
 
+type auditMetaCtxKey struct{}
+
+// AuditMeta carries optional request metadata (request id and pseudonymised
+// client IP hash) attached by the Console entry so service-level audit rows
+// carry the same request_id / ip_hash as the request-scoped audit rows.
+type AuditMeta struct {
+	RequestID string
+	IPHash    string
+}
+
+// WithAuditMeta attaches request metadata to ctx for service-level audits.
+func WithAuditMeta(ctx context.Context, requestID, ipHash string) context.Context {
+	return context.WithValue(ctx, auditMetaCtxKey{}, AuditMeta{RequestID: requestID, IPHash: ipHash})
+}
+
+func auditMetaFromContext(ctx context.Context) AuditMeta {
+	m, _ := ctx.Value(auditMetaCtxKey{}).(AuditMeta)
+	return m
+}
+
 // MFAProof is the fresh MFA verification supplied to POST /auth/reauth.
 type MFAProof struct {
 	Method      string          `json:"method"`
