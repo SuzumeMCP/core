@@ -1,6 +1,6 @@
 # SuzumeMCP 仕様 正本（OAuth・Console 認証・ファイル系）
 
-更新日: 2027-01-01  
+更新日: 2027-01-02  
 状態: 確定仕様
 
 ## 1. OAuth & トークン
@@ -61,24 +61,42 @@
 - **端末鍵署名アルゴリズム（ECDSA P-256 のみ）**:
   - `device_key_rfc9421`: **`ecdsa-p256-sha256`**（SNP `v0.2.0` と同一。raw `r||s` 64 byte 統一、DER 混在禁止）。
   - `DPoP`（RFC 9449）: **`ES256`**（`none` / `HS*` 禁止、秘密鍵パラメータ `d` 混入拒否）。
+  - **`alg` は排他**: **`ES256` は DPoP 専用、`ecdsa-p256-sha256` は RFC 9421 専用**。
   - Ed25519 は契約署名鍵・製品リリース署名鍵専用であり、端末鍵署名には使わない。
-- **DPoP 検証必須項目**: `typ: "dpop+jwt"`、`htm`、`htu`（query/fragment 除外・`public_url` 基準）、`jti`（リプレイ検知）、`iat`（±60 秒）、`ath`（定数時間比較）、`DPoP-Nonce`（`401 CO_AUT208` / `SV_OAU208`、`retryable: true`）、`cnf.jkt` 紐付け。
-- **RFC 9421 検証必須項目**: `@method`, `@authority`, `@path`, `@query`（存在時）, `content-digest`（ボディ有時は RFC 9530 SHA-256）, `authorization`（Bearer 併用時）、`created`（±60 秒）、`nonce`（16 byte 以上・単発消費）、`keyid`、`alg`、**`tag: "suzume-console"`**（SNP の `"suzume-node"` と分離してクロスプロトコルリプレイを防止）。
+- **端末鍵登録（`POST /console/v0/auth/device-keys`）**:
+  - ガード: 認証済み管理者 ＋ **単発 `reauth`（`action_scope: "keys.manage"`, `target_id: "new"`）**。
+  - リクエスト JSON: `{ "label"?: string, "alg": "ecdsa-p256-sha256" | "ES256", "public_key": string }`。`public_key` は **base64 standard（パディング付き）の SPKI DER**（P-256 のみ）。
+  - レスポンス: **`201 CredentialView`**（`type: "device_key"`、`key_id = "sha256:" + hex(SHA-256(SPKI DER))`、`jkt` = RFC 7638 thumbprint）。
+  - `alg` 排他（`ES256`＝DPoP 専用、`ecdsa-p256-sha256`＝RFC 9421 専用）。非 P-256 鍵・重複（`key_id` または `jkt` の既存一致）・不正 `alg` は **`400 SV_REQ102`**。登録・拒否は監査記録必須。
+  - Go 実装は PR-S2（正本先行。`docs/openapi-console.yaml` では `x-suzume-implementation: spec-only` 1 本。PR-S2 で `registered` にする）。
+- **Cookie なし API 環境の毎リクエスト端末鍵認証（案1）**:
+  - Console Profile の認証済み全ルートは **Cookie セッション（`__Host-suzume_session`）** または **毎リクエスト端末鍵認証（RFC 9421 / DPoP）** を受理する。`POST /console/v0/auth/login` でのログインも引き続き可能。
+  - 毎リクエスト端末鍵認証は**セッションを偽造しない**（`console_sessions` 行も `Set-Cookie` も作らない）。リクエストごとに端末鍵署名を検証する。
+  - **RFC 9421（推奨）**: `Signature-Input` ＋ `Signature` ヘッダ。`alg="ecdsa-p256-sha256"`、`tag="suzume-console"`、raw `r||s` 64 byte のみ（DER 拒否）、`nonce` は **16〜512 文字**を DB で単発消費、`created` ±60 秒、covered コンポーネントは `@method` / `@authority` / `@path` 必須 ＋ query あり時 `@query` 必須 ＋ ボディあり時 `content-digest`（RFC 9530 SHA-256）必須。
+  - **DPoP**: `DPoP` ヘッダ（`typ=dpop+jwt`、`alg=ES256`、登録済み `jkt` 一致）、単発 `DPoP-Nonce`（欠落・不正時は **`401 CO_AUT208`（`retryable: true`）＋新しい `DPoP-Nonce`**）、`jti` 単発、`htm` / `htu` / `iat`（±60 秒）。`Authorization: DPoP <aud=console トークン>` を併用する場合は **`ath`（定数時間比較）＋ `cnf.jkt` 紐付け必須**。
+  - **混在認証の拒否**: Cookie セッション（`__Host-suzume_session`）と端末鍵認証ヘッダ（`DPoP` / `Signature-Input` / `Signature` / `Authorization: DPoP`）が**同時に**送られた場合は曖昧さ排除のため **`400 SV_REQ102` で即拒否**（混在すり抜けゼロ）。
+  - **`Authorization: Bearer`** は引き続き即 **`403 CO_AUT201`**（混在判定の対象外）。
+  - **CSRF / Origin の線引き**: `X-Suzume-CSRF`・`Origin`・`Sec-Fetch-Site` 検証は **Cookie セッション時のみ必須**。非 Cookie 端末鍵認証では不要（毎リクエスト署名＋単発 nonce＋`content-digest` が代替）。
+  - **監査・識別**: セッションを偽造せず、`auth_method`（`session_cookie` / `device_key_rfc9421` / `device_key_dpop`）＋端末鍵時は **`key_id`** を監査ログに必ず記録する（`audit_logs.detail_json` の `auth_method` / `key_id`）。
+- **DPoP 検証必須項目**: `typ: "dpop+jwt"`、`alg: "ES256"`、`htm`、`htu`（query/fragment 除外・`public_url` 基準）、`jti`（単発・リプレイ検知）、`iat`（±60 秒）、`ath`（定数時間比較）、登録済み `jkt` 一致、`DPoP-Nonce`（`401 CO_AUT208` / `SV_OAU208`、`retryable: true`。単発で、欠落・不正時は新しい `DPoP-Nonce` を付与）、`cnf.jkt` 紐付け（`Authorization: DPoP` 併用時）。
+- **RFC 9421 検証必須項目**: `@method`, `@authority`, `@path`, `@query`（query あり時は必須）, `content-digest`（ボディあり時は RFC 9530 SHA-256 必須）, `authorization`（`Authorization: DPoP` 併用時）, `created`（±60 秒）, `nonce`（16 byte 以上・単発消費）（16〜512 文字・DB で単発消費）, `keyid`, `alg`（`ecdsa-p256-sha256`）, **`tag: "suzume-console"`**（SNP の `"suzume-node"` と分離してクロスプロトコルリプレイを防止）。raw `r||s` 64 byte のみ・DER 拒否。
 - **トークン・セッション寿命**:
   - `oauth.access_token_ttl_sec`（MCP/API/Board 向け）: 既定 `3600` 秒。
   - `console.access_token_ttl_sec`（`aud=console`）: 既定 `600` 秒（`300〜900` 秒）。
   - `console.session_idle_ttl_sec`: 既定 `43200` 秒（12 時間）/ `console.session_max_ttl_sec`: 既定 `86400` 秒（上限 7 日）。
 - **`reauth` プロトコル（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth` ヘッダ）**:
   - 入力: `{ action_scope, target_id?, challenge_id?, mfa_proof }` → 出力: 短命 `reauth_token`（CSPRNG 256 bit・DB はハッシュ保存・`Cache-Control: no-store`）。
+  - **`reauth` は二要素維持**: `mfa_proof.method` は引き続き **`totp` または `webauthn` のみ**。端末鍵 proof 単体での `reauth` 発行は禁止（鍵 1 本の漏えいで新鍵登録・他鍵削除まで行かれるのを防ぐ）。
   - **単発消費＋`target_id` バインド必須**: `oauth.decide`（8 桁コード決裁および **DCR クライアント承認/却下**、`target_id` = `request_id` または `client_id`）、`keys.manage`（鍵/MFA 登録・削除）、`stops.release`（緊急停止解除）、`admin.credential.manage`。
   - **同一 `action_scope` で 300 秒再利用可**: `grants.write`、`guardrails.write`、`settings.write`、`features.write`、`mcp_aliases.write`、`manifest.approve`、`files.force_delete`、`nodes.revoke`、`principals.wake`、`screenshots.delete`。
   - **単発スコープの `target_id`（Q8 確定）**: `keys.manage` は新規登録なので `"new"`（`POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`）、`admin.credential.manage` は対象 credential の `{id}`（`DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`）。`GET /console/v0/auth/credentials` はセッションのみで reauth 不要。
+  - **`reauth` トークンの束縛**: Cookie セッション時は **`session_id` に束縛**。非 Cookie 端末鍵時は **`(principal_id, key_id)` に束縛**（別端末鍵・別主体での流用不可）＋単発/短命 TTL（既定 300 秒）。CLI 等から利用する場合は TOTP を非エコー入力して `POST /console/v0/auth/reauth` を呼ぶ。
 - **MFA 紛失時リカバリ & ロックアウト防止**:
   - **使い捨てリカバリコードは不要**（サーバー SSH 経由のローカル `suzumectl admin recover --principal <id>` で復旧。全既存セッション/RT を強制失効し、監査ログに `recovery_via_cli` を記録）。実行権限は §1 末尾のとおり `suzumemcp` OS ユーザー／root 限定。
   - 最後の Console 資格情報・最後の MFA 要素の削除/停止は `CO_RES402`（409）で拒否。
   - 失敗ロックアウト（`CO_AUT501`）は `(principal_id, IP)` 単位の段階バックオフ（例: 5 回失敗→60 秒、倍増・上限 15 分）で**時間経過による自動解除**を必須とし、DoS による恒久ロックを防ぐ。
 - **クライアント別保管**:
-  - `console-web`: 同一オリジン配信での `__Host-` プレフィックス付き `HttpOnly; Secure; SameSite=Strict` Cookie＋CSRF/`Origin` 検証（別オリジン時のみ `allowed_origins` 明示）。
+  - `console-web`: 同一オリジン配信での `__Host-` プレフィックス付き `HttpOnly; Secure; SameSite=Strict` Cookie＋CSRF/`Origin` 検証（別オリジン時のみ `allowed_origins` 明示）。CSRF/`Origin`/`Sec-Fetch-Site` は Cookie セッション時のみ必須で、非 Cookie 端末鍵認証には不要。
   - **`console-web` の Cookie セッションは sender-constrained ではない（明示的な例外）**: ブラウザの標準 Cookie モデルに依存し、端末鍵を要求する DPoP / RFC 9421（`console-android` / `console-cli`）と同等の「最高水準」要件の対象外であると明記する。緩和策として `__Host-` 付き Cookie、`SameSite=Strict`、`Origin` / `Sec-Fetch-Site` 検証、CSRF トークン、アイドル 12h／最大 24h、`reauth` の単発・`target_id` バインド、セッションへの端末情報（UA ハッシュ＋初回 IP）紐付けと変化時の再認証を必須とする。
   - `console-android` / `console-cli`: OS キーストア＋端末鍵（P-256）。
 

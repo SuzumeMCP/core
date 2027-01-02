@@ -1,6 +1,6 @@
 # SuzumeMCP 全体設計・規約（親文書）
 
-更新日: 2027-01-01  
+更新日: 2027-01-02  
 状態: 確定仕様  
 前提: **`DTT-JP/mcphub` との後方互換性は一切持たない完全新規設計**。  
 正本群（すべて `server/docs/` に配置）:
@@ -52,12 +52,16 @@
   - **DCR `approval_required`**: 未承認クライアントは `/authorize` 不可（`403 SV_OAU203`）。承認/却下は Console API `GET /console/v0/oauth/dcr/pending`・`GET /console/v0/oauth/dcr/{client_id}`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（認証済み Console セッション＋`reauth` 単発消費 `oauth.decide`、`target_id`=`client_id`）、またはローカル `suzumectl oauth dcr ...`。未承認のまま 24 時間で自動削除。
   - ローカル `suzumectl` CLI は **Unix ドメインソケット `/run/suzumemcp/console.sock`（`0600`、owner=`suzumemcp`）** 経由のみ、`SO_PEERCRED` でサービス OS ユーザー（または root）に限定。
 - **トークン**: **Opaque 統一**（CSPRNG 256 bit・DB ハッシュ保存）。RT 再利用検知は **即失効（0 秒グレース）**。`console-web` は **Web Locks API / `BroadcastChannel`** でタブ間リフレッシュを 1 本化。
-- **Console 認証（完全パスワードレス）**: WebAuthn / Passkey 優先＋TOTP（フォールバック）＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）のみ**（DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。パスワード認証 API および使い捨てリカバリコードは不要（MFA 紛失時はサーバー SSH → `suzumectl admin recover`）。
+- **Console 認証（完全パスワードレス）**: WebAuthn / Passkey 優先＋TOTP（フォールバック）＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）のみ**（DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。端末鍵登録は `POST /console/v0/auth/device-keys`（認証済み管理者＋単発 `reauth` `keys.manage`・`target_id="new"`、`201 CredentialView`、`key_id="sha256:"+hex(SHA-256(SPKI DER))`、`jkt`=RFC 7638 thumbprint、`alg` 排他（`ES256`=DPoP 専用 / `ecdsa-p256-sha256`=RFC 9421 専用）、非 P-256・重複は `400 SV_REQ102`、監査必須。Go 実装は PR-S2（`spec-only` 1 本））。パスワード認証 API および使い捨てリカバリコードは不要（MFA 紛失時はサーバー SSH → `suzumectl admin recover`）。
+  - **Cookie なし API 環境の毎リクエスト端末鍵認証（案1）**: Console Profile の認証済み全ルートは Cookie セッション（`__Host-suzume_session`）または毎リクエスト端末鍵認証（RFC 9421 推奨 / DPoP）を受理し、毎リクエスト認証はセッションを偽造しない。RFC 9421 は `Signature-Input`＋`Signature`（`alg="ecdsa-p256-sha256"`、`tag="suzume-console"`、raw `r||s` 64B のみ・DER 拒否、`nonce` 16〜512 文字単発、`created` ±60 秒、`@method`/`@authority`/`@path` 必須＋query 時 `@query` 必須＋body 時 `content-digest` SHA-256 必須）。DPoP は `DPoP`（`typ=dpop+jwt`、`alg=ES256`、登録済み `jkt` 一致、単発 `DPoP-Nonce`・欠落/不正は `401 CO_AUT208`（`retryable: true`）＋新 `DPoP-Nonce`、`jti` 単発、`htm`/`htu`/`iat` ±60 秒）。`Authorization: DPoP` 併用時は `ath`（定数時間比較）＋`cnf.jkt` 紐付け必須。
+  - **混在認証の拒否**: Cookie セッションと端末鍵認証ヘッダ（`DPoP` / `Signature-Input` / `Signature` / `Authorization: DPoP`）の同時送信は `400 SV_REQ102` で即拒否。`Authorization: Bearer` は即 `403 CO_AUT201`。`X-Suzume-CSRF`・`Origin`・`Sec-Fetch-Site` 検証は Cookie セッション時のみ必須（非 Cookie 端末鍵認証では不要）。監査ログには `auth_method`（`session_cookie` / `device_key_rfc9421` / `device_key_dpop`）＋端末鍵時は `key_id` を必ず記録。
   - `console-web` の同一オリジン Cookie セッションは sender-constrained ではない**明示的な例外**（`__Host-` 付き `HttpOnly; Secure; SameSite=Strict`、CSRF/`Origin` 検証、`reauth` 単発バインドで緩和）。
 - **`reauth`（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth`）**:
+  - **二要素維持**: `mfa_proof` は `totp` または `webauthn` のみ（端末鍵 proof 単体での `reauth` 発行は禁止）。
+  - **束縛**: Cookie セッション時は `session_id`、非 Cookie 端末鍵時は `(principal_id, key_id)` に束縛（別端末鍵・別主体での流用不可）＋単発/短命 TTL。CLI 等からは TOTP を非エコー入力して `POST /console/v0/auth/reauth` を呼ぶ。
   - **単発消費＋`target_id` バインド必須**: `oauth.decide`（8 桁コード決裁・DCR クライアント承認/却下）, `keys.manage`, `stops.release`, `admin.credential.manage`。
   - **同一 `action_scope` で 300 秒再利用可**: `grants.write`, `guardrails.write`, `settings.write`, `features.write`, `mcp_aliases.write`, `manifest.approve`, `files.force_delete`, `nodes.revoke`, `principals.wake`, `screenshots.delete`。
-  - **単発スコープの `target_id`**: `keys.manage` は `"new"`（`POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`）、`admin.credential.manage` は credential `{id}`（`DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`）。`GET /console/v0/auth/credentials` はセッションのみ。
+  - **単発スコープの `target_id`**: `keys.manage` は `"new"`（`POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`・`POST /console/v0/auth/device-keys`）、`admin.credential.manage` は credential `{id}`（`DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`）。`GET /console/v0/auth/credentials` はセッションのみ。
 
 ---
 

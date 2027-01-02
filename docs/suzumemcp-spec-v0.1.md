@@ -1,6 +1,6 @@
 # SuzumeMCP 完全版 機能一覧・エンドポイント一覧（v0.1）
 
-更新日: 2027-01-01  
+更新日: 2027-01-02  
 状態: 確定仕様  
 前提: 既存 MCPHub との後方互換性は考慮しない完全新規設計。Node 側プロトコルは **Suzume Node Protocol (SNP) `v0.2.0`**（`/node/v0`、当面 `live_options.fps` 上限 10）に準拠し、将来の minor 更新（`v0.3.0` 予定）で上限 20 fps へ引き上げる方針（`snp-fps-roadmap-note.md`）。
 
@@ -22,7 +22,7 @@
 - **認証の一本化と Audience 分離**:
   - Node 登録: SNP `/node/v0/pair`（RFC 9421 署名＋任意 HPKE E2EE）
   - AI / クライアント登録: OAuth 2.0（事前登録 `client_id`+`secret`、および DCR/CIMD＋PKCE `S256` 必須・`plain` 拒否。**MCP `2026-07-28` で DCR は非推奨（互換用）・CIMD を推奨**）。RFC 8707 `resource` による Audience 分離を強制し、`/mcp`・`/api/v0`・`/dav/` 間のトークン流用を禁止する。
-  - 管理者（Console: WebUI / CLI / 将来のネイティブアプリ）: **完全パスワードレス**な Console 認証（WebAuthn/Passkey 優先＋TOTP フォールバック＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）**。DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。重要操作は `POST /console/v0/auth/reauth`（`X-Suzume-Reauth`）必須。リカバリコードは不要（サーバー SSH → `suzumectl admin recover`）。
+  - 管理者（Console: WebUI / CLI / 将来のネイティブアプリ）: **完全パスワードレス**な Console 認証（WebAuthn/Passkey 優先＋TOTP フォールバック＋端末鍵 **`ecdsa-p256-sha256`（ECDSA P-256）**。DPoP `ES256` / RFC 9421 `tag: "suzume-console"`）。重要操作は `POST /console/v0/auth/reauth`（`X-Suzume-Reauth`）必須。端末鍵の登録は `POST /console/v0/auth/device-keys`（認証済み管理者＋`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。Console Profile の認証済み全ルートは Cookie セッションまたは毎リクエスト端末鍵認証（RFC 9421 推奨／DPoP）を受理し、混在時は `400 SV_REQ102`、`Authorization: Bearer` は `403 CO_AUT201`。リカバリコードは不要（サーバー SSH → `suzumectl admin recover`）。
   - トークン形式: 全 Access / Refresh Token を **Opaque トークン**（CSPRNG 256 bit・DB ハッシュ保存）に統一。JWT は使わず、公開鍵配布エンドポイント（JWKS）も提供しない。
   - **OAuth 承認・DCR**: 8 桁コードは数字 `0-9` の 8 桁固定（CSPRNG・HMAC-SHA-256 保存）・TTL 600 秒・単回使用・照会失敗 5 回 / 15 分で `429 CO_AUT501`（単位 `(admin_principal_id, IP)`・上限 15 分で自動解除）。`lookup` は認証済み Console セッション必須で、`client_name` / `redirect_uri` / `redirect_host` / `resource`（`aud`）/ `registration_method`（`pre_registered` / `dcr` / `cimd`）/ `scope` / 作成時刻・残り時間 / `phishing_warning` を必ず返す。**DCR / CIMD クライアントには `aud=console` を絶対に発行しない**。DCR `approval_required` は Console API（`GET /console/v0/oauth/dcr/pending`・`POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`、`reauth` 単発消費 `oauth.decide`）で承認し、承認前の `/authorize` は `403 SV_OAU203`。待機画面は `HttpOnly; Secure; SameSite=Lax` Cookie `suzume_oauth_wait` と `GET /authorize/status` で承認結果と紐付け、ローカル `suzumectl` CLI は `/run/suzumemcp/console.sock`（`0600`・owner `suzumemcp`・`SO_PEERCRED`）で OS ユーザーを限定する。詳細は `suzumemcp-spec-oauth-and-files.md` §1。
   - RO WebDAV: スコープ限定アプリパスワード（Basic Auth + HTTPS 必須 + ブルートフォース防御）。
@@ -118,8 +118,17 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 人間の管理者（Console: WebUI / CLI / 将来のネイティブアプリ）専用。OpenAPI（`docs/openapi-console.yaml`、SSE イベント定義を含む）として分離公開する。AI 主体のトークンではアクセス不可。Console は Web / CLI に加え将来 Android / iOS などのネイティブアプリを作る予定で、古いネイティブアプリのサポート期間は**廃止告知から 6 か月以上**。リアルタイム配信は**必要になるまで SSE のみ**（`/console/v0/events`）。Console クライアントは接続時に `GET /api/v0/meta` で Server の `api_version`・`features` を確認する。詳細は `suzumemcp-compatibility.md`。
 
 **再認証（`reauth`）必須範囲（`POST /console/v0/auth/reauth` → `X-Suzume-Reauth` ヘッダ、既定 TTL 300 秒）**:
-- **単発消費＋`target_id` バインド必須**: `POST /console/v0/oauth/code/decide`（`oauth.decide`、`target_id`=`request_id`）、**DCR 承認/却下 `POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（`oauth.decide`、`target_id`=`client_id`）**、端末鍵・MFA 登録（`keys.manage`、`target_id`=`"new"`）: `POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`、`stops` 解除（`DELETE /console/v0/stops/{id}`、`stops.release`、`target_id`=`{id}`）、Console 資格情報管理（`admin.credential.manage`、`target_id`=credential `{id}`）: `DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`。
+- **単発消費＋`target_id` バインド必須**: `POST /console/v0/oauth/code/decide`（`oauth.decide`、`target_id`=`request_id`）、**DCR 承認/却下 `POST /console/v0/oauth/dcr/{client_id}/approve` / `deny`（`oauth.decide`、`target_id`=`client_id`）**、端末鍵・MFA 登録（`keys.manage`、`target_id`=`"new"`）: `POST /console/v0/auth/webauthn/register/{begin,finish}`・`POST /console/v0/auth/totp/enroll/{begin,finish}`・`POST /console/v0/auth/device-keys`、`stops` 解除（`DELETE /console/v0/stops/{id}`、`stops.release`、`target_id`=`{id}`）、Console 資格情報管理（`admin.credential.manage`、`target_id`=credential `{id}`）: `DELETE /console/v0/auth/credentials/{id}`・`POST /console/v0/auth/credentials/{id}/disable`。
 - **同一 `action_scope` で 300 秒再利用可**: `grants` / `guardrails` / `settings`（`PUT /console/v0/settings`・`PUT /console/v0/board/schema`）/ `features` / `mcp-aliases` 変更、`manifest/operations`・`manifest/docs` 承認、`/console/v0/files` 強制削除、Node 失効/削除（`DELETE /console/v0/nodes/{id}`）、WakeUP 設定変更（`PUT /console/v0/principals/{id}/wake`）、画面ログ即時削除（`DELETE /console/v0/screenshots/{id}`）。
+
+**Console Profile の認証方式（Cookie なし API 環境の毎リクエスト端末鍵認証・案1）**:
+- **認証済み全ルート**は **Cookie セッション（`__Host-suzume_session`）** または **毎リクエスト端末鍵認証（RFC 9421 / DPoP）** を受理する。`POST /console/v0/auth/login` でのログインも引き続き可能。毎リクエスト端末鍵認証はセッションを偽造しない（`console_sessions` 行・`Set-Cookie` なし）。
+- **RFC 9421（推奨）**: `Signature-Input` ＋ `Signature`（`alg="ecdsa-p256-sha256"`, `tag="suzume-console"`, raw `r||s` 64 byte のみ・DER 拒否, `nonce` 16〜512 文字・DB で単発消費, `created` ±60 秒, covered `@method`/`@authority`/`@path` 必須 ＋ query あり時 `@query` 必須 ＋ ボディあり時 `content-digest` SHA-256 必須）。
+- **DPoP**: `DPoP`（`typ=dpop+jwt`, `alg=ES256`, 登録済み `jkt` 一致, 単発 `DPoP-Nonce`・欠落/不正時は `401 CO_AUT208`（`retryable: true`）＋新 `DPoP-Nonce`, `jti` 単発, `htm`/`htu`/`iat` ±60 秒）。`Authorization: DPoP <aud=console トークン>` 併用時は `ath`（定数時間比較）＋ `cnf.jkt` 紐付け必須。
+- **混在認証の拒否**: Cookie セッションと端末鍵認証ヘッダ（`DPoP` / `Signature-Input` / `Signature` / `Authorization: DPoP`）が同時に送られた場合は **`400 SV_REQ102` で即拒否**。`Authorization: Bearer` は引き続き即 `403 CO_AUT201`。
+- **CSRF / Origin**: `X-Suzume-CSRF`・`Origin`・`Sec-Fetch-Site` 検証は **Cookie セッション時のみ必須**。非 Cookie 端末鍵認証では不要（毎リクエスト署名＋単発 nonce＋`content-digest` が代替）。
+- **監査**: セッションを偽造せず、`auth_method`（`session_cookie` / `device_key_rfc9421` / `device_key_dpop`）＋端末鍵時は `key_id` を監査ログに必ず記録。
+- **`reauth` の二要素維持と束縛**: `mfa_proof.method` は **`totp` または `webauthn` のみ**（端末鍵 proof 単体での `reauth` 発行は禁止）。`reauth` トークンは Cookie セッション時は `session_id` に束縛、非 Cookie 端末鍵時は `(principal_id, key_id)` に束縛（別端末鍵・別主体での流用不可）＋単発/短命 TTL。CLI 等からは TOTP を非エコー入力して `POST /console/v0/auth/reauth` を呼ぶ。
 
 | 分類 | Method | Path | 役割 |
 | :--- | :--- | :--- | :--- |
@@ -134,6 +143,7 @@ Request に署名がないのは `GET /.well-known/suzume-node` と `POST /node/
 | 認証 | POST | `/console/v0/auth/webauthn/register/finish` | WebAuthn/Passkey 登録完了（同上の `reauth`・`target_id`=`"new"`）。`{challenge_id, credential, name?}` を受け資格情報を作成 |
 | 認証 | POST | `/console/v0/auth/totp/enroll/begin` | TOTP 登録開始（`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。`challenge_id`・`secret`・`otpauth_uri` を返す（`Cache-Control: no-store`） |
 | 認証 | POST | `/console/v0/auth/totp/enroll/finish` | TOTP 登録完了（同上の `reauth`・`target_id`=`"new"`）。`{challenge_id, code}` を検証して有効化 |
+| 認証 | POST | `/console/v0/auth/device-keys` | 端末鍵登録（認証済み管理者＋`reauth` 単発 `keys.manage`・`target_id`=`"new"`）。`{label?, alg, public_key}` → `201 CredentialView`（`key_id`=`sha256:`+hex(SHA-256(SPKI DER))、`jkt`=RFC 7638 thumbprint）。`alg` は排他（`ES256`=DPoP 専用、`ecdsa-p256-sha256`=RFC 9421 専用）、非 P-256・重複は `400 SV_REQ102`、監査記録必須。Go 実装は PR-S2（`spec-only`） |
 | 監視・SSE | GET | `/console/v0/overview` | 全体サマリー |
 | 監視・SSE | GET | `/console/v0/dashboard` | ダッシュボード情報 |
 | 監視・SSE | GET | `/console/v0/badges` | 未承認・停止等のバッジ件数 |

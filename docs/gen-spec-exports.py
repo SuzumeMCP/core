@@ -414,13 +414,27 @@ CONSOLE_SCHEMAS = {
             "preferred": {"type": "string"},
         },
     },
+    "DeviceKeyRegisterRequest": {
+        "type": "object",
+        "required": ["alg", "public_key"],
+        "additionalProperties": False,
+        "properties": {
+            "label": {"type": "string", "description": "端末鍵の識別名（任意）"},
+            "alg": {"type": "string", "enum": ["ecdsa-p256-sha256", "ES256"],
+                    "description": "排他: ES256=DPoP 専用、ecdsa-p256-sha256=RFC 9421 専用"},
+            "public_key": {"type": "string",
+                           "description": "base64 standard（パディング付き）の SPKI DER（P-256 のみ）"},
+        },
+    },
     "CredentialView": {
         "type": "object",
         "required": ["id", "type", "status", "created_at"],
         "properties": {
             "id": {"type": "string"}, "type": {"type": "string", "enum": ["webauthn", "totp", "device_key"]},
             "name": {"type": "string"}, "label": {"type": "string"}, "alg": {"type": "string"},
-            "key_id": {"type": "string"}, "status": {"type": "string", "enum": ["active", "disabled", "revoked"]},
+            "key_id": {"type": "string"},
+            "jkt": {"type": "string", "description": "RFC 7638 JWK thumbprint（端末鍵登録応答で返る。cnf_jkt と照合）"},
+            "status": {"type": "string", "enum": ["active", "disabled", "revoked"]},
             "created_at": {"type": "integer"}, "last_used_at": {"type": "integer"},
         },
     },
@@ -612,6 +626,7 @@ REAUTH = {
     ("POST", "/console/v0/auth/webauthn/register/finish"): ("keys.manage", "\"new\"", "single_use"),
     ("POST", "/console/v0/auth/totp/enroll/begin"): ("keys.manage", "\"new\"", "single_use"),
     ("POST", "/console/v0/auth/totp/enroll/finish"): ("keys.manage", "\"new\"", "single_use"),
+    ("POST", "/console/v0/auth/device-keys"): ("keys.manage", "\"new\"", "single_use"),
     ("DELETE", "/console/v0/auth/credentials/{id}"): ("admin.credential.manage", "{id}", "single_use"),
     ("POST", "/console/v0/auth/credentials/{id}/disable"): ("admin.credential.manage", "{id}", "single_use"),
     ("DELETE", "/console/v0/stops/{id}"): ("stops.release", "{id}", "single_use"),
@@ -638,6 +653,7 @@ REQUEST_BODY_REFS = {
     ("POST", "/console/v0/auth/reauth"): "ReauthRequest",
     ("POST", "/console/v0/auth/webauthn/register/finish"): "WebAuthnRegisterFinishRequest",
     ("POST", "/console/v0/auth/totp/enroll/finish"): "TOTPEnrollFinishRequest",
+    ("POST", "/console/v0/auth/device-keys"): "DeviceKeyRegisterRequest",
     ("POST", "/console/v0/oauth/code/lookup"): "CodeLookupRequest",
     ("POST", "/console/v0/oauth/code/decide"): "DecideRequest",
     ("POST", "/console/v0/oauth/dcr/{client_id}/approve"): "DCRApproveRequest",
@@ -652,6 +668,7 @@ RESPONSE_REFS = {
     ("GET", "/console/v0/auth/me"): "MeResult",
     ("GET", "/console/v0/auth/credentials"): "CredentialList",
     ("POST", "/console/v0/auth/webauthn/register/begin"): "WebAuthnRegisterBegin",
+    ("POST", "/console/v0/auth/device-keys"): "CredentialView",
     ("POST", "/console/v0/oauth/code/lookup"): "CodeLookupResult",
     ("POST", "/console/v0/oauth/code/decide"): "DecideResult",
     ("GET", "/console/v0/oauth/dcr/{client_id}"): "DCRClientView",
@@ -679,6 +696,7 @@ CREATED_ROUTES = {
     ("POST", "/console/v0/node-groups/{gid}/stop"),
     ("POST", "/console/v0/guides"),
     ("POST", "/console/v0/dav/app-passwords"),
+    ("POST", "/console/v0/auth/device-keys"),
 }
 
 EXTRA_QUERY = {
@@ -874,10 +892,13 @@ def build_console_openapi():
             "description": (
                 "SuzumeMCP Console Profile（ベースパス /console/v0）の機械可読仕様。正本は docs/suzumemcp-spec-v0.1.md §2.4 と "
                 "docs/suzumemcp-spec-oauth-and-files.md（reauth・認証）。本書は docs/gen-spec-exports.py が実装のルート登録と正本から決定的に生成する。\n"
-                "認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。AI 主体のトークンは 403 CO_AUT201。"
-                "不安全メソッド（POST/PUT/DELETE/PATCH）は Cookie セッション時 X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証が必須（403 CO_AUT203）。"
+                "認証は完全パスワードレス（WebAuthn/Passkey・TOTP・P-256 端末鍵 DPoP/RFC 9421）。認証済み全ルートは Cookie セッションまたは毎リクエスト端末鍵認証（RFC 9421 推奨 / DPoP）を受理し、毎リクエスト端末鍵認証はセッションを偽造しない。"
+                "AI 主体のトークン（Authorization: Bearer）は 403 CO_AUT201。"
+                "Cookie セッションと端末鍵認証ヘッダ（DPoP / Signature-Input / Signature / Authorization: DPoP）の混在は 400 SV_REQ102 で即拒否。"
+                "不安全メソッド（POST/PUT/DELETE/PATCH）の X-Suzume-CSRF と Origin/Sec-Fetch-Site 検証は Cookie セッション時のみ必須（403 CO_AUT203）。"
+                "端末鍵登録 POST /console/v0/auth/device-keys は 201 CredentialView（key_id=sha256:+hex(SHA-256(SPKI DER))、jkt=RFC 7638 thumbprint）で、単発 reauth keys.manage（target_id=\"new\"）必須、alg 排他（ES256=DPoP 専用 / ecdsa-p256-sha256=RFC 9421 専用）、非 P-256・重複は 400 SV_REQ102。"
                 "単発/再利用の reauth は各操作の x-suzume-reauth（action_scope / target_id / mode）を参照。\n"
-                "x-suzume-implementation は全ルート registered（internal/entry/console に登録済み・spec-only は 0 本）。"
+                "x-suzume-implementation は internal/entry/console に登録済みのルートが registered、未登録の正本ルートが spec-only（現時点は POST /console/v0/auth/device-keys の 1 本のみ・PR-S2 で registered 予定）。"
             ),
         },
         "servers": [{"url": "/", "description": "同一オリジン（public_url）"}],
@@ -888,13 +909,13 @@ def build_console_openapi():
         "components": {
             "securitySchemes": {
                 "ConsoleSession": {"type": "apiKey", "in": "cookie", "name": "__Host-suzume_session",
-                                   "description": "Console セッション Cookie（HttpOnly; Secure; SameSite=Strict; Path=/）"},
+                                   "description": "Console セッション Cookie（HttpOnly; Secure; SameSite=Strict; Path=/）。端末鍵認証ヘッダ（DPoP / Signature-Input / Signature / Authorization: DPoP）との混在は 400 SV_REQ102 で即拒否"},
                 "ConsoleCSRF": {"type": "apiKey", "in": "header", "name": "X-Suzume-CSRF",
-                                "description": "セッションの csrf_token。不安全メソッドで必須（403 CO_AUT203）"},
+                                "description": "セッションの csrf_token。Cookie セッションの不安全メソッドでのみ必須（403 CO_AUT203）。非 Cookie 端末鍵認証では不要"},
                 "DeviceKeyDPoP": {"type": "apiKey", "in": "header", "name": "DPoP",
-                                  "description": "P-256 端末鍵の DPoP 証明（ES256、aud=console）。毎リクエスト DPoP ヘッダ＋必要時 Authorization: DPoP <token>"},
+                                  "description": "P-256 端末鍵の毎リクエスト DPoP 証明（ES256、aud=console。セッションを偽造しない）。DPoP ヘッダ＋単発 DPoP-Nonce（欠落/不正は 401 CO_AUT208 retryable:true ＋新 DPoP-Nonce）、必要時 Authorization: DPoP <token>（ath 定数時間比較＋cnf.jkt 紐付け必須）。Cookie セッションとの混在は 400 SV_REQ102"},
                 "DeviceKeyRFC9421": {"type": "apiKey", "in": "header", "name": "Signature-Input",
-                                     "description": "RFC 9421 端末鍵署名（ecdsa-p256-sha256、tag=\"suzume-console\"）。Signature-Input と Signature の両ヘッダが必要"},
+                                     "description": "RFC 9421 端末鍵署名（ecdsa-p256-sha256、tag=\"suzume-console\"、raw r||s 64B・DER 拒否、nonce 16〜512 文字単発、created ±60s、@method/@authority/@path 必須＋query 時 @query＋body 時 content-digest SHA-256 必須）。Signature-Input と Signature の両ヘッダが必要。Cookie セッションとの混在は 400 SV_REQ102"},
                 "ReauthHeader": {"type": "apiKey", "in": "header", "name": "X-Suzume-Reauth",
                                  "description": "POST /console/v0/auth/reauth で得た短命 reauth_token（既定 TTL 300 秒）。x-suzume-reauth 付き操作で必須"},
             },
