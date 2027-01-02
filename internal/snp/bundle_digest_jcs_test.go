@@ -63,6 +63,45 @@ func TestJCSKnownValues(t *testing.T) {
 	}
 }
 
+func TestJCSStringLineSeparatorsRaw(t *testing.T) {
+	// RFC 8785 §3.2.2.2 (ECMAScript JSON.stringify) escapes only U+0000..U+001F,
+	// U+0022 and U+005C: U+2028 and U+2029 stay as raw UTF-8, matching the
+	// node-windows implementation so manifest/operation hashes agree.
+	s := "a\u2028b\u2029c"
+	got, err := JCS(map[string]any{"k": s})
+	if err != nil {
+		t.Fatalf("JCS: %v", err)
+	}
+	want := "{\"k\":\"a\u2028b\u2029c\"}"
+	if string(got) != want {
+		t.Errorf("JCS string = %q, want %q", got, want)
+	}
+	if bytes.Contains(got, []byte(`\u2028`)) || bytes.Contains(got, []byte(`\u2029`)) {
+		t.Errorf("JCS escaped U+2028/U+2029: %q", got)
+	}
+	if bytes.Contains(got, []byte(`\u202`)) {
+		t.Errorf("JCS output contains a \\u202 escape: %q", got)
+	}
+	// JSON input written with escape sequences canonicalizes to raw UTF-8.
+	got, err = JCSFromJSON([]byte(`{"k":"a\u2028b\u2029c"}`))
+	if err != nil {
+		t.Fatalf("JCSFromJSON: %v", err)
+	}
+	if string(got) != want {
+		t.Errorf("JCSFromJSON = %q, want %q", got, want)
+	}
+	// Members are ordered by UTF-16 code units: U+2028 sorts before U+2029
+	// and after U+007F.
+	got, err = JCS(map[string]any{"\u2029": 2, "\u2028": 1, "\u007f": 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOrder := "{\"\u007f\":0,\"\u2028\":1,\"\u2029\":2}"
+	if string(got) != wantOrder {
+		t.Errorf("JCS ordering = %q, want %q", got, wantOrder)
+	}
+}
+
 func TestDigestAndContentDigest(t *testing.T) {
 	if got := ContentDigestSHA256(nil); got != EmptyBodyContentDigest {
 		t.Errorf("empty digest = %s, want %s", got, EmptyBodyContentDigest)

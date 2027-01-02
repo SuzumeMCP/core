@@ -201,14 +201,9 @@ func writeJCSString(b *bytes.Buffer, s string) {
 				const hexDigits = "0123456789abcdef"
 				b.WriteByte(hexDigits[(r>>4)&0xF])
 				b.WriteByte(hexDigits[r&0xF])
-			case r == '\u2028' || r == '\u2029':
-				b.WriteString(`\u202`)
-				if r == '\u2028' {
-					b.WriteByte('8')
-				} else {
-					b.WriteByte('9')
-				}
 			default:
+				// U+2028 and U+2029 are emitted as raw UTF-8 per RFC 8785
+				// §3.2.2.2 (ECMAScript JSON.stringify does not escape them).
 				b.WriteRune(r)
 			}
 		}
