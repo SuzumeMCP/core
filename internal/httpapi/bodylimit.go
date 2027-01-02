@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"net/http"
@@ -109,23 +108,26 @@ func preSignatureBodyLimit(defaultMax int64, signer func() ErrorResponseSigner) 
 			if r.ContentLength > limit {
 				setSecurityHeaders(w.Header(), SecurityPolicyForPath(r.URL.Path))
 				e := errors.New(code).WithDetail(fmt.Sprintf("request body limit is %d bytes", limit))
-				if signer != nil {
-					if s := signer(); s != nil && strings.HasPrefix(r.URL.Path, "/node/v0/") {
-						if body, err := json.Marshal(e); err == nil {
-							body = append(body, '\n')
-							status := e.HTTPStatus
-							if status < 100 || status > 599 {
-								status = http.StatusInternalServerError
-							}
-							h := w.Header()
-							h.Set("Cache-Control", "no-transform")
-							if s(r, h, status, body) {
-								h.Set("Content-Type", "application/json; charset=utf-8")
-								w.WriteHeader(status)
-								_, _ = w.Write(body)
-								return
+				status := e.HTTPStatus
+				if status < 100 || status > 599 {
+					status = http.StatusInternalServerError
+				}
+				// The /node/v0 boundary answers the SNP v0.2.0 §11 error envelope
+				// with the bare SNP code; every other path keeps the flat Server
+				// error object.
+				if strings.HasPrefix(r.URL.Path, "/node/v0/") {
+					if body, err := errors.MarshalSNPEnvelope(e); err == nil {
+						h := w.Header()
+						h.Set("Cache-Control", "no-transform")
+						if signer != nil {
+							if s := signer(); s != nil {
+								s(r, h, status, body)
 							}
 						}
+						h.Set("Content-Type", "application/json; charset=utf-8")
+						w.WriteHeader(status)
+						_, _ = w.Write(body)
+						return
 					}
 				}
 				errors.WriteHTTP(w, e)

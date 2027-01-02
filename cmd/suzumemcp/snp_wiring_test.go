@@ -110,8 +110,9 @@ func TestSuzumeNodeDiscoveryHooksAndKillSwitchWiring(t *testing.T) {
 		Config: cfg,
 		Clock:  clock,
 		Node: discovery.NodeDiscoveryHooks{
-			SignedBundle: svc.SignedBundle,
-			Disabled:     svc.Disabled,
+			Snapshot: func() discovery.NodeDiscoverySnapshot {
+				return nodeDiscoverySnapshot(cfg, svc)
+			},
 		},
 	})
 	if err != nil {
@@ -128,9 +129,12 @@ func TestSuzumeNodeDiscoveryHooksAndKillSwitchWiring(t *testing.T) {
 		t.Fatalf("GET /.well-known/suzume-node = %d %s", rec.Code, rec.Body.String())
 	}
 	var doc struct {
-		SignedBundle map[string]any `json:"signed_bundle"`
-		Disabled     []string       `json:"disabled"`
-		Endpoint     string         `json:"endpoint"`
+		SignedBundle     map[string]any      `json:"signed_bundle"`
+		Disabled         []snp.DisabledEntry `json:"disabled"`
+		BaseURL          string              `json:"base_url"`
+		Pairing          string              `json:"pairing"`
+		ProtocolVersions []string            `json:"protocol_versions"`
+		Limits           map[string]any      `json:"limits"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 		t.Fatalf("well-known body: %v", err)
@@ -138,11 +142,24 @@ func TestSuzumeNodeDiscoveryHooksAndKillSwitchWiring(t *testing.T) {
 	if doc.SignedBundle["key_id"] != pin.KeyID || doc.SignedBundle["sha256"] != ref.SHA256 || doc.SignedBundle["url"] != ref.URL || doc.SignedBundle["sig_url"] != ref.SigURL {
 		t.Errorf("signed_bundle = %v", doc.SignedBundle)
 	}
-	if len(doc.Disabled) != 2 || doc.Disabled[0] != "std.fs.*" || doc.Disabled[1] != snp.E2EESuite {
-		t.Errorf("well-known disabled = %v, want [std.fs.* %s]", doc.Disabled, snp.E2EESuite)
+	if len(doc.Disabled) != 2 || doc.Disabled[0].Kind != "operation" || doc.Disabled[0].Target != "std.fs.*" ||
+		doc.Disabled[0].Reason != "test advisory" || doc.Disabled[0].AdvisoryID != "SNP-SA-2027-001" ||
+		doc.Disabled[1].Kind != "e2ee_suite" || doc.Disabled[1].Target != snp.E2EESuite {
+		t.Errorf("well-known disabled = %+v, want [{operation std.fs.* ...} {e2ee_suite %s}]", doc.Disabled, snp.E2EESuite)
 	}
-	if doc.Endpoint != "https://suzumemcp.example/node/v0" {
-		t.Errorf("endpoint = %s", doc.Endpoint)
+	if doc.BaseURL != "https://suzumemcp.example/node/v0" {
+		t.Errorf("base_url = %s, want https://suzumemcp.example/node/v0", doc.BaseURL)
+	}
+	if doc.Pairing != discovery.PairingApproval {
+		t.Errorf("pairing = %q, want %q", doc.Pairing, discovery.PairingApproval)
+	}
+	if len(doc.ProtocolVersions) != 1 || doc.ProtocolVersions[0] != "0.2" {
+		t.Errorf("protocol_versions = %v, want [\"0.2\"]", doc.ProtocolVersions)
+	}
+	if doc.Limits["pending_pairing_max"] != float64(128) || doc.Limits["pre_signature_body_max_bytes"] != float64(4096) ||
+		doc.Limits["heartbeat_sec"] != float64(15) || doc.Limits["poll_wait_sec"] != float64(30) ||
+		doc.Limits["offline_stop_sec"] != float64(45) || doc.Limits["live_rate_limit_per_sec"] != float64(10) {
+		t.Errorf("limits = %v", doc.Limits)
 	}
 	// The /node/v0 routes are registered on the same router.
 	routes := strings.Join(rt.Routes(), " ")
@@ -162,7 +179,7 @@ func TestSuzumeNodeDiscoveryHooksAndKillSwitchWiring(t *testing.T) {
 	rt.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/suzume-node", nil))
 	doc.Disabled = nil
 	_ = json.Unmarshal(rec.Body.Bytes(), &doc)
-	if len(doc.Disabled) != 2 || doc.Disabled[0] != "std.fs.*" || doc.Disabled[1] != snp.E2EESuite {
-		t.Errorf("disabled after failed reload = %v, want sticky [std.fs.* %s]", doc.Disabled, snp.E2EESuite)
+	if len(doc.Disabled) != 2 || doc.Disabled[0].Target != "std.fs.*" || doc.Disabled[1].Target != snp.E2EESuite {
+		t.Errorf("disabled after failed reload = %+v, want sticky [std.fs.* %s]", doc.Disabled, snp.E2EESuite)
 	}
 }

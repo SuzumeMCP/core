@@ -18,7 +18,8 @@ type E2EEServerInfo struct {
 
 // E2EEResponse is the GET/PUT /node/v0/e2ee 200 body. It is always HTTP 200
 // when the negotiation request is valid, including mode "blocked" (error is
-// then NP_CRP301 or NP_CRP302).
+// then the SNP v0.2.0 §5 wire code "CRP301" or "CRP302", without the internal
+// "NP_" namespace prefix).
 type E2EEResponse struct {
 	Server E2EEServerInfo `json:"server"`
 	Mode   string         `json:"mode"`
@@ -69,7 +70,9 @@ func (s *Service) e2eeResponse(node snp.PeerState) *E2EEResponse {
 	neg := s.negotiateWith(node)
 	resp.Mode = neg.Mode
 	if neg.Mode == snp.ModeBlocked {
-		code := neg.ErrorCode
+		// The /e2ee body is SNP wire data (§5): error carries the bare SNP code
+		// ("CRP301" / "CRP302"), not the internal NP_ namespace.
+		code := errors.SNPCode(neg.ErrorCode)
 		resp.Error = &code
 	}
 	return resp

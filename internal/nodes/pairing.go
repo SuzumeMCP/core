@@ -219,7 +219,7 @@ func (s *Service) Pair(ctx context.Context, req PairRequest) (*PairResponse, *er
 		return nil, npErr("NP_TRN101", "protocol_versions is malformed")
 	}
 	if !compat {
-		return nil, npErr("NP_TRN105", "no mutually supported protocol version; supported_versions: [0.2]")
+		return nil, npErr("NP_TRN105", "no mutually supported protocol version; supported_versions: [0.2]").WithSupportedVersions(SupportedProtocolWire)
 	}
 	commit, derr := base64.RawURLEncoding.DecodeString(req.NodeCommit)
 	if derr != nil || len(commit) != sha256.Size || len(req.NodeCommit) != 43 {

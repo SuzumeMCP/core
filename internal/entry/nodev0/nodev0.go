@@ -248,28 +248,37 @@ func (s *service) writeResponseExtra(w http.ResponseWriter, r *http.Request, sta
 
 func writeUnsignedInternal(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", httpapi.ContentTypeJSON)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusInternalServerError)
-	_, _ = w.Write([]byte(`{"code":"NP_SYS803","name":"INTERNAL_ERROR","http_status":500,"retryable":false}` + "\n"))
+	body, err := errors.MarshalSNPEnvelope(errors.New("NP_SYS803"))
+	if err != nil {
+		// *errors.Error contains only strings, ints and bools, so this cannot
+		// happen; keep a minimal SNP §11 envelope fallback instead of panicking.
+		body = []byte(`{"error":{"code":"SYS803","name":"INTERNAL_ERROR","retryable":true}}` + "\n")
+	}
+	_, _ = w.Write(body)
 }
 
 // writeError sends a signed JSON error response. Errors are always plaintext
 // so a peer that failed negotiation or authentication can read the code.
+// The body is the SNP v0.2.0 §11 error envelope with the bare SNP code (no
+// "NP_" namespace prefix); this conversion happens only at the /node/v0
+// boundary and never changes the flat Server error format of other entries.
 func (s *service) writeError(w http.ResponseWriter, r *http.Request, e *errors.Error, binding *snp.ResponseBinding) {
 	s.writeErrorExtra(w, r, e, binding, nil)
 }
 
 // writeErrorExtra is writeError with additional signed response headers
-// (Node-Offset on 416 NP_DAT602, Retry-After on 429 NP_SYS801).
+// (Node-Offset on 416 DAT602, Retry-After on 429 SYS801).
 func (s *service) writeErrorExtra(w http.ResponseWriter, r *http.Request, e *errors.Error, binding *snp.ResponseBinding, extra http.Header) {
 	if e == nil {
 		e = errors.New("NP_SYS803")
 	}
-	body, err := json.Marshal(e)
+	body, err := errors.MarshalSNPEnvelope(e)
 	if err != nil {
 		writeUnsignedInternal(w)
 		return
 	}
-	body = append(body, '\n')
 	status := e.HTTPStatus
 	if status < 100 || status > 599 {
 		status = http.StatusInternalServerError

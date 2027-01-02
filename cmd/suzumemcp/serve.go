@@ -108,8 +108,9 @@ func buildServeRouter(cfg *config.Config, clock platform.Clock, logger *slog.Log
 		Lifecycle: lifecycle,
 		Gate:      gate,
 		Node: discovery.NodeDiscoveryHooks{
-			SignedBundle: svc.Nodes.SignedBundle,
-			Disabled:     svc.Nodes.Disabled,
+			Snapshot: func() discovery.NodeDiscoverySnapshot {
+				return nodeDiscoverySnapshot(cfg, svc.Nodes)
+			},
 		},
 	}); err != nil {
 		return nil, fmt.Errorf("serve: register discovery: %w", err)

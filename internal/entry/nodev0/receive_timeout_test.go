@@ -36,23 +36,25 @@ func (e *testEnv) stalledSignedReq(method, path string, body []byte, headers map
 }
 
 // assertReceiveTimeout checks a receive-timeout response: HTTP 408 with
-// NP_TRN102 (retryable) and a valid server_key response signature bound to the
-// request signature.
+// TRN102 (retryable) in the SNP v0.2.0 §11 error envelope and a valid
+// server_key response signature bound to the request signature.
 func (e *testEnv) assertReceiveTimeout(resp *http.Response, body []byte, req *http.Request, start time.Time, timeout time.Duration) {
 	e.t.Helper()
 	if resp.StatusCode != http.StatusRequestTimeout {
-		e.t.Fatalf("%s %s = %d %s, want 408 NP_TRN102", req.Method, req.URL.Path, resp.StatusCode, body)
+		e.t.Fatalf("%s %s = %d %s, want 408 TRN102", req.Method, req.URL.Path, resp.StatusCode, body)
 	}
-	var werr struct {
-		Code       string `json:"code"`
-		HTTPStatus int    `json:"http_status"`
-		Retryable  bool   `json:"retryable"`
+	var env struct {
+		Error *struct {
+			Code      string `json:"code"`
+			Name      string `json:"name"`
+			Retryable bool   `json:"retryable"`
+		} `json:"error"`
 	}
-	if err := json.Unmarshal(body, &werr); err != nil {
+	if err := json.Unmarshal(body, &env); err != nil {
 		e.t.Fatalf("error body is not JSON: %s", body)
 	}
-	if werr.Code != "NP_TRN102" || werr.HTTPStatus != http.StatusRequestTimeout || !werr.Retryable {
-		e.t.Fatalf("timeout error = %+v (%s), want NP_TRN102 408 retryable", werr, body)
+	if env.Error == nil || env.Error.Code != "TRN102" || env.Error.Name != "REQUEST_TIMEOUT" || !env.Error.Retryable {
+		e.t.Fatalf("timeout error = %+v (%s), want TRN102 REQUEST_TIMEOUT retryable", env.Error, body)
 	}
 	if elapsed := time.Since(start); elapsed < timeout/2 {
 		e.t.Fatalf("%s %s answered 408 after %v, before the %v receive deadline", req.Method, req.URL.Path, elapsed, timeout)

@@ -685,13 +685,13 @@ func TestE2EENegotiationPoliciesAndGrace(t *testing.T) {
 	// Server policy require: off(true) -> blocked CRP301, unsupported -> blocked CRP302.
 	reqEnv := newTestEnv(t, func(o *Options) { o.E2EEPolicy = snp.PolicyRequire })
 	reqNode, _, _ := reqEnv.approvedNode(t, "desk")
-	if resp, e := reqEnv.svc.GetE2EE(ctx, reqNode); e != nil || resp.Mode != snp.ModeBlocked || resp.Error == nil || *resp.Error != "NP_CRP302" {
+	if resp, e := reqEnv.svc.GetE2EE(ctx, reqNode); e != nil || resp.Mode != snp.ModeBlocked || resp.Error == nil || *resp.Error != "CRP302" {
 		t.Errorf("require initial GET = %+v %v", resp, e)
 	}
-	if resp, e := reqEnv.svc.PutE2EE(ctx, reqNode, E2EEPutRequest{Supported: false, Policy: "off"}); e != nil || resp.Mode != snp.ModeBlocked || *resp.Error != "NP_CRP302" {
+	if resp, e := reqEnv.svc.PutE2EE(ctx, reqNode, E2EEPutRequest{Supported: false, Policy: "off"}); e != nil || resp.Mode != snp.ModeBlocked || *resp.Error != "CRP302" {
 		t.Errorf("require x unsupported = %+v %v", resp, e)
 	}
-	if resp, e := reqEnv.svc.PutE2EE(ctx, reqNode, E2EEPutRequest{Supported: true, Policy: "off"}); e != nil || resp.Mode != snp.ModeBlocked || *resp.Error != "NP_CRP301" {
+	if resp, e := reqEnv.svc.PutE2EE(ctx, reqNode, E2EEPutRequest{Supported: true, Policy: "off"}); e != nil || resp.Mode != snp.ModeBlocked || *resp.Error != "CRP301" {
 		t.Errorf("require x off = %+v %v", resp, e)
 	}
 	if resp, e := reqEnv.svc.PutE2EE(ctx, reqNode, E2EEPutRequest{Supported: true, Policy: "prefer", E2EEKey: &nodeJWK}); e != nil || resp.Mode != snp.ModeE2EE || resp.Error != nil {
@@ -703,7 +703,7 @@ func TestE2EENegotiationPoliciesAndGrace(t *testing.T) {
 	if resp, e := offEnv.svc.PutE2EE(ctx, offNode, E2EEPutRequest{Supported: true, Policy: "prefer", E2EEKey: &nodeJWK}); e != nil || resp.Mode != snp.ModePlaintext {
 		t.Errorf("off x prefer = %+v %v", resp, e)
 	}
-	if resp, e := offEnv.svc.PutE2EE(ctx, offNode, E2EEPutRequest{Supported: true, Policy: "require", E2EEKey: &nodeJWK}); e != nil || resp.Mode != snp.ModeBlocked || *resp.Error != "NP_CRP301" {
+	if resp, e := offEnv.svc.PutE2EE(ctx, offNode, E2EEPutRequest{Supported: true, Policy: "require", E2EEKey: &nodeJWK}); e != nil || resp.Mode != snp.ModeBlocked || *resp.Error != "CRP301" {
 		t.Errorf("off x require = %+v %v", resp, e)
 	}
 }
@@ -877,10 +877,7 @@ func TestHeartbeatFlagsAndSecurityReload(t *testing.T) {
 
 func TestSignedBundleHookShape(t *testing.T) {
 	env := newTestEnv(t, nil)
-	sb, ok := env.svc.SignedBundle().(snp.SignedBundle)
-	if !ok {
-		t.Fatalf("SignedBundle hook type = %T", env.svc.SignedBundle())
-	}
+	sb := env.svc.SignedBundle()
 	if sb.KeyID != snp.EmbeddedReleaseKeyID || sb.SHA256 != snp.ReleaseProtocolSHA256 {
 		t.Errorf("signed bundle ref = %+v", sb)
 	}

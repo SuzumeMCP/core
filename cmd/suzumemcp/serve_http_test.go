@@ -171,27 +171,48 @@ func TestServeHTTPAllEntriesOverOneRouter(t *testing.T) {
 		}
 	})
 
-	// 2. discovery: GET /.well-known/suzume-node carries the signed bundle
-	// pointer (SNP v0.2.0 official release asset) and the kill switch list.
+	// 2. discovery: GET /.well-known/suzume-node carries the SNP v0.2.0 §3
+	// discovery_response fields (protocol.json) with the signed bundle pointer
+	// (SNP v0.2.0 official release asset) and the disabled[] kill switch list
+	// as disabled_entry objects.
 	t.Run("suzume-node signed bundle", func(t *testing.T) {
 		resp, body := do(http.MethodGet, "/.well-known/suzume-node", "", "", nil)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /.well-known/suzume-node = %d %s", resp.StatusCode, body)
 		}
 		var doc struct {
-			Protocol     string         `json:"protocol"`
-			Endpoint     string         `json:"endpoint"`
-			SignedBundle map[string]any `json:"signed_bundle"`
-			Disabled     []string       `json:"disabled"`
+			ProtocolVersions []string         `json:"protocol_versions"`
+			BaseURL          string           `json:"base_url"`
+			Pairing          string           `json:"pairing"`
+			Transports       []string         `json:"transports"`
+			SigAlgs          []string         `json:"sig_algs"`
+			E2EESuites       []string         `json:"e2ee_suites"`
+			SignedBundle     map[string]any   `json:"signed_bundle"`
+			Disabled         []map[string]any `json:"disabled"`
+			Limits           map[string]any   `json:"limits"`
 		}
 		if err := json.Unmarshal(body, &doc); err != nil {
 			t.Fatalf("suzume-node body: %v", err)
 		}
-		if doc.Protocol != "snp" || !strings.HasSuffix(doc.Endpoint, "/node/v0") {
-			t.Errorf("suzume-node protocol/endpoint = %q/%q", doc.Protocol, doc.Endpoint)
+		if len(doc.ProtocolVersions) == 0 || doc.ProtocolVersions[0] != "0.2" {
+			t.Errorf("protocol_versions = %v, want [\"0.2\"]", doc.ProtocolVersions)
+		}
+		if !strings.HasSuffix(doc.BaseURL, "/node/v0") {
+			t.Errorf("base_url = %q, want a .../node/v0 base URL", doc.BaseURL)
+		}
+		if doc.Pairing != "approval" && doc.Pairing != "closed" {
+			t.Errorf("pairing = %q, want approval or closed", doc.Pairing)
+		}
+		if len(doc.Transports) == 0 || len(doc.SigAlgs) == 0 || len(doc.E2EESuites) == 0 {
+			t.Errorf("transports/sig_algs/e2ee_suites = %v / %v / %v", doc.Transports, doc.SigAlgs, doc.E2EESuites)
+		}
+		for _, key := range []string{"json_max_bytes", "content_max_bytes", "chunk_max_bytes", "frame_max_bytes"} {
+			if _, ok := doc.Limits[key]; !ok {
+				t.Errorf("limits.%s missing: %v", key, doc.Limits)
+			}
 		}
 		if doc.SignedBundle == nil {
-			t.Fatalf("signed_bundle is null: %s", body)
+			t.Fatalf("signed_bundle is absent: %s", body)
 		}
 		for _, key := range []string{"url", "sha256", "sig_url", "key_id"} {
 			if v, _ := doc.SignedBundle[key].(string); v == "" {
